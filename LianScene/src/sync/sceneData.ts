@@ -65,6 +65,10 @@ function parseNode(value: unknown): SceneNode | null {
         facing,
         role: kind === "roomBox" ? "ground" : kind === "skybox" || kind === "light" ? "prop" : role,
     };
+    if (typeof value.name === "string") {
+        const name = value.name.trim().slice(0, 24);
+        if (name) node.name = name;
+    }
     if (typeof value.parent === "string" && value.parent && value.parent !== node.id) node.parent = value.parent.slice(0, 40);
     if (kind === "roomBox") {
         const corners = Array.isArray(value.corners) ? value.corners.map(point).filter((p): p is ImagePoint => p !== null) : [];
@@ -232,6 +236,21 @@ function sanitizeParents(nodes: SceneNode[]): void {
 
 export function cloneScene(scene: SceneData): SceneData {
     return JSON.parse(JSON.stringify(scene)) as SceneData;
+}
+
+/** 把场景写成可读的文本。导入时再解析回来。 */
+export function sceneText(scene: SceneData): string {
+    return JSON.stringify(cloneScene(scene), null, 2);
+}
+
+export function sceneFromText(text: string): SceneData | null {
+    const trimmed = text.trim();
+    if (!trimmed) return null;
+    try {
+        return parseScene(JSON.parse(trimmed));
+    } catch {
+        return null;
+    }
 }
 
 export function readPose(map: ChatRoomMapData | undefined): ScenePose | null {

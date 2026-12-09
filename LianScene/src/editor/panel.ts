@@ -1,7 +1,8 @@
-import { descendantOf } from "../sync/sceneData";
+import { descendantOf, sceneText } from "../sync/sceneData";
 import { DEFAULT_FIXED_PITCH, PITCH_MAX, PITCH_MIN, type ImageFacing, type LightType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type Vec3 } from "../types";
 import { onlineAsset } from "../assetUrl";
 import { dismissPicker, imageCaption, pickImage, type ImageRef } from "./picker";
+import { dismissSceneTransfer, openSceneTransfer } from "./transfer";
 
 export const SPAWN_ID = "__spawn";
 const SCENE_ROOT = "__scene";
@@ -28,6 +29,7 @@ export interface EditorActions {
     setLight(id: string, light: LightType, color: string, intensity: number, distance: number, angle: number): void;
     setUrl(id: string, url: string): void;
     setTransform(id: string, part: TransformPart, axis: Axis, value: number): void;
+    setName(id: string, name: string): void;
     closeFront(id: string, closed: boolean): void;
     setFrontColor(id: string, color: string): void;
     setMode(mode: "translate" | "rotate" | "scale"): void;
@@ -40,6 +42,7 @@ export interface EditorActions {
     clearSpawn(): void;
     resetLineup(): void;
     setFacing(id: string, facing: ImageFacing): void;
+    replaceScene(scene: SceneData): void;
 }
 
 const KIND_LABEL: Record<NodeKind, string> = {
@@ -83,10 +86,11 @@ const STYLE = `
 .lse{position:fixed;left:12px;top:12px;z-index:100000;width:max-content;max-height:calc(100vh - 24px);display:flex;flex-direction:column;gap:0;box-sizing:border-box;color:#ece8e1;background:#16161a;border:1px solid rgba(255,255,255,.08);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.35);font:13px/1.4 "Segoe UI",sans-serif;overflow:hidden}
 .lse.lse-on{width:min(720px,calc(100vw - 24px))}
 .lse *{box-sizing:border-box}
-.lse-head{display:flex;align-items:center;gap:8px;padding:6px 8px;background:#1d1d22;border-bottom:1px solid rgba(255,255,255,.06);cursor:grab;user-select:none;touch-action:none}
+.lse-head{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:6px 8px;background:#1d1d22;border-bottom:1px solid rgba(255,255,255,.06);cursor:grab;user-select:none;touch-action:none}
 .lse-head:active{cursor:grabbing}
-.lse-title{font-size:12px;font-weight:650;letter-spacing:.08em;color:#a8a39a}
-.lse-head-actions{display:flex;gap:6px;margin-left:auto}
+.lse-title{font-size:12px;font-weight:650;letter-spacing:.08em;color:#a8a39a;justify-self:start}
+.lse-head-center{display:flex;justify-content:center;align-items:center}
+.lse-head-actions{display:flex;gap:6px;justify-self:end}
 .lse-btn{border:1px solid transparent;border-radius:7px;padding:5px 10px;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .lse-btn:hover{background:rgba(255,255,255,.06)}
 .lse-btn-primary{background:#e7b15a;color:#241c10;font-weight:650}
@@ -136,9 +140,9 @@ const STYLE = `
 .lse-hint{color:#a8a39a;font-size:12px}
 .lse-field{display:grid;grid-template-columns:64px minmax(0,1fr);gap:8px;align-items:center}
 .lse-field>span{color:#c8c2b8}
-.lse input,.lse select{width:100%;border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:6px 8px;background-color:#070709;color:#f7f4ee;color-scheme:dark;-webkit-text-fill-color:#f7f4ee;font:inherit}
+.lse input,.lse select{width:100%;border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:6px 8px;background-color:#070709;color:#f7f4ee;color-scheme:dark;-webkit-text-fill-color:#f7f4ee;caret-color:#f7f4ee;font:inherit}
 .lse input[type="number"]{appearance:textfield;-webkit-appearance:none;background-color:#070709}
-.lse input:hover,.lse input:focus,.lse input:active,.lse select:hover,.lse select:focus,.lse select:active{background-color:#070709;color:#f7f4ee;-webkit-text-fill-color:#f7f4ee}
+.lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]),.lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]):hover,.lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]):focus,.lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]):active,.lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]):valid,.lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]):invalid,.lse select,.lse select:hover,.lse select:focus,.lse select:active{background-color:#070709 !important;color:#f7f4ee !important;-webkit-text-fill-color:#f7f4ee !important;caret-color:#f7f4ee;box-shadow:0 0 0 1000px #070709 inset !important;-webkit-box-shadow:0 0 0 1000px #070709 inset !important}
 .lse input:focus,.lse select:focus{outline:2px solid rgba(231,177,90,.45);border-color:transparent}
 .lse input:-webkit-autofill,.lse input:-webkit-autofill:hover,.lse input:-webkit-autofill:focus,.lse input:-webkit-autofill:active,.lse input:autofill{background-color:#070709 !important;color:#f7f4ee !important;-webkit-text-fill-color:#f7f4ee !important;caret-color:#f7f4ee;box-shadow:0 0 0 1000px #070709 inset !important;-webkit-box-shadow:0 0 0 1000px #070709 inset !important;transition:background-color 99999s ease-out 0s}
 .lse-vec{display:grid;grid-template-columns:36px repeat(3,minmax(0,1fr));gap:6px;align-items:center}
@@ -171,6 +175,7 @@ export class EditorPanel {
     private readonly edit = document.createElement("button");
     private readonly classic = document.createElement("button");
     private readonly save = document.createElement("button");
+    private readonly transfer = document.createElement("button");
     private readonly editorBody = document.createElement("div");
     private readonly list = document.createElement("div");
     private readonly inspector = document.createElement("div");
@@ -201,21 +206,30 @@ export class EditorPanel {
         this.edit.className = "lse-btn";
         this.classic.className = "lse-btn";
         this.save.className = "lse-btn lse-btn-primary";
+        this.transfer.className = "lse-btn";
         this.edit.textContent = "编辑场景";
         this.classic.textContent = "原版横排";
         this.save.textContent = "保存";
+        this.transfer.textContent = "导入 / 导出";
         this.edit.onclick = () => this.actions.toggleEdit();
         this.classic.onclick = () => this.actions.toggleClassic();
         this.save.onclick = () => this.actions.save();
+        this.transfer.onclick = () => {
+            if (!this.scene) return;
+            openSceneTransfer(() => sceneText(this.scene as SceneData), (scene) => this.actions.replaceScene(scene));
+        };
         const head = document.createElement("div");
         head.className = "lse-head";
         const title = document.createElement("span");
         title.className = "lse-title";
         title.textContent = "场景";
+        const center = document.createElement("div");
+        center.className = "lse-head-center";
+        center.append(this.transfer);
         const actionsBar = document.createElement("div");
         actionsBar.className = "lse-head-actions";
         actionsBar.append(this.edit, this.classic, this.save);
-        head.append(title, actionsBar);
+        head.append(title, center, actionsBar);
         const listColumn = document.createElement("div");
         listColumn.className = "lse-list-col";
         listColumn.append(this.addBar(), this.list);
@@ -258,6 +272,7 @@ export class EditorPanel {
         this.edit.textContent = editing ? "退出编辑" : "编辑场景";
         this.edit.style.display = admin ? "" : "none";
         this.save.style.display = editing ? "" : "none";
+        this.transfer.style.display = editing ? "" : "none";
         this.root.classList.toggle("lse-on", editing);
         if (!editing) {
             this.listKey = "";
@@ -267,6 +282,7 @@ export class EditorPanel {
             this.liveInputs.clear();
             this.setupStep = null;
             dismissPicker();
+            dismissSceneTransfer();
         }
     }
 
@@ -334,7 +350,7 @@ export class EditorPanel {
         this.tree = scene.nodes;
         const listKey = [
             scene.spawn ? `${scene.spawn.x.toFixed(1)},${scene.spawn.z.toFixed(1)}` : "",
-            ...scene.nodes.map((node) => `${node.id}:${node.parent ?? ""}:${node.kind}:${node.role}:${node.url}:${node.shape ?? ""}:${node.light ?? ""}`),
+            ...scene.nodes.map((node) => `${node.id}:${node.parent ?? ""}:${node.kind}:${node.role}:${node.url}:${node.shape ?? ""}:${node.light ?? ""}:${node.name ?? ""}`),
             selected ?? "",
         ].join("|");
         if (listKey !== this.listKey) {
@@ -346,7 +362,7 @@ export class EditorPanel {
         const inspectorKey = this.setupStep ? `setup:${this.setupStep}`
             : !selected ? `settings:${scene.mode ?? "free"}:${hasRoom ? 1 : 0}:${scene.pitch ?? ""}`
             : selected === SPAWN_ID ? `spawn:${scene.spawn ? 1 : 0}`
-            : node ? `${node.id}:${node.role}:${node.frontClosed ? 1 : 0}:${node.frontColor ?? ""}:${node.shape ?? ""}:${node.light ?? ""}:${node.url}:${node.facing ?? ""}` : "missing";
+            : node ? `${node.id}:${node.role}:${node.frontClosed ? 1 : 0}:${node.frontColor ?? ""}:${node.shape ?? ""}:${node.light ?? ""}:${node.url}:${node.facing ?? ""}:${node.name ?? ""}` : "missing";
         if (this.holdInspector) {
             if (!this.anchorReady) {
                 this.anchorReady = true;
@@ -472,13 +488,16 @@ export class EditorPanel {
             this.list.appendChild(empty);
         }
         for (const item of flatten(scene.nodes, null, 1, this.collapsed)) {
-            const detail = item.node.kind === "roomBox" ? "远处墙面"
+            const kindTitle = item.node.kind === "mesh" ? SHAPE_LABEL[item.node.shape ?? "box"]
+                : item.node.kind === "light" ? LIGHT_LABEL[item.node.light ?? "point"]
+                : KIND_LABEL[item.node.kind];
+            const custom = item.node.name?.trim() ?? "";
+            const detail = custom ? kindTitle
+                : item.node.kind === "roomBox" ? "远处墙面"
                 : item.node.kind === "skybox" ? "全景"
                 : item.node.kind === "light" ? "朝下"
                 : ROLE_LABEL[item.node.role];
-            const title = item.node.kind === "mesh" ? SHAPE_LABEL[item.node.shape ?? "box"]
-                : item.node.kind === "light" ? LIGHT_LABEL[item.node.light ?? "point"]
-                : KIND_LABEL[item.node.kind];
+            const title = custom || kindTitle;
             this.list.append(this.row({
                 id: item.node.id,
                 kind: item.node.kind,
@@ -633,12 +652,12 @@ export class EditorPanel {
             const rotation = spawn?.rotation ?? { x: 0, y: spawn?.yaw ?? 0, z: 0 };
             const scale = spawn?.scale ?? { x: 1, y: 1, z: 1 };
             const body = [
-                hint(spawn ? "长方体范围，要罩住一块地面。缩放 X、Y、Z 是宽、高、深。只要中间有地面就行，否则标红。没进过地图的人按聊天室横排两行站在这里，之后用插件进来也是这个位置。旋转决定横排朝向。" : "还没有入口。在地面上放置或改变换都会创建一块长方体范围。"),
+                hint(spawn ? "长方体范围，要罩住一块地面。缩放 X、Y、Z 是宽、高、深。只要中间有地面就行，否则标红。没进过地图的人先在入口中间横排，这一排排不下才换到下一排。旋转决定横排朝向。" : "还没有入口。在地面上放置或改变换都会创建一块长方体范围。"),
                 button(spawn ? "在地面上重新放置" : "在地面上放置", () => this.actions.placeSpawn(), "primary"),
             ];
             if (spawn) {
                 body.push(button("按入口重排没位置的人", () => this.actions.resetLineup(), "primary"));
-                body.push(hint("没有地图位置的人，包括没用插件的，按现在的入口两行重新站好。已经有位置的人不动。"));
+                body.push(hint("没有地图位置的人，包括没用插件的，按现在的入口从左到右排，排不下再换下一排。已经有位置的人不动。"));
                 body.push(button("清除入口", () => this.actions.clearSpawn()));
             }
             this.inspector.append(
@@ -800,7 +819,19 @@ export class EditorPanel {
     }
 
     private transformSection(node: SceneNode): HTMLElement {
-        return this.transformVectors(node.id, node.position, node.rotation, node.scale);
+        const wrap = document.createElement("div");
+        wrap.style.display = "contents";
+        wrap.append(this.nameSection(node), this.transformVectors(node.id, node.position, node.rotation, node.scale));
+        return wrap;
+    }
+
+    private nameSection(node: SceneNode): HTMLElement {
+        const field = input("留空则用类型名");
+        field.maxLength = 24;
+        field.value = node.name ?? "";
+        field.autocomplete = "off";
+        field.onchange = () => this.actions.setName(node.id, field.value.trim());
+        return section("名称", labeled("名称", field));
     }
 
     private transformVectors(id: string, position: Vec3, rotation: Vec3, scale: Vec3): HTMLElement {
@@ -978,6 +1009,7 @@ export class EditorPanel {
         const el = document.createElement("input");
         el.type = "number";
         el.step = "0.1";
+        el.autocomplete = "off";
         el.value = formatNum(degrees ? value * 180 / Math.PI : value);
         el.title = axis.toUpperCase();
         el.onchange = () => {

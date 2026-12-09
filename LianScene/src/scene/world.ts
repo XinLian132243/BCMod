@@ -47,6 +47,10 @@ import { FLOOR_D, buildRoomBox, pointOnFloor } from "./roomBox";
 import { DEFAULT_FIXED_PITCH, defaultImageMaterial, defaultMaterial, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn } from "../types";
 
 const PORTRAIT_H = 1.3;
+/** 人物脚底高度，单位米。负数是往地面里压，鞋子才会踩实。数值越小，人越往下。 */
+const BODY_Y = -0.03;
+/** 阴影和移动落点贴在地面上，不跟着人物下压。 */
+const GROUND_Y = 0.02;
 /** 画布是 1:2，按原样贴会又高又瘦。再放大宽度，接近聊天室里看到的身形。 */
 const PORTRAIT_WIDEN = 2;
 const ALPHA = 24;
@@ -536,20 +540,24 @@ export class SceneWorld {
         return true;
     }
 
-    /** 按聊天室横排两行站在入口范围内。20 人就是每行 10 人，并落到有地面的位置。 */
+    /** 先在入口中间横排。这一排按间距排不下时，才换到下一排。 */
     lineupPoint(spawn: SceneSpawn, index: number, count: number): { x: number; z: number } {
+        const stepX = 0.72;
         const total = Math.max(1, count);
-        const cols = Math.max(1, Math.ceil(total / 2));
         const safeIndex = Math.min(Math.max(0, index), total - 1);
-        const row = safeIndex < cols ? 0 : 1;
-        const col = row === 0 ? safeIndex : safeIndex - cols;
         const yaw = spawn.rotation?.y ?? spawn.yaw;
         const cos = Math.cos(yaw);
         const sin = Math.sin(yaw);
         const halfX = Math.max(0.35, Math.abs(spawn.scale?.x ?? 1) / 2) * 0.9;
         const halfZ = Math.max(0.35, Math.abs(spawn.scale?.z ?? 1) / 2) * 0.75;
-        const lx = cols === 1 ? 0 : -halfX + (col / (cols - 1)) * 2 * halfX;
-        const lz = total <= 1 ? 0 : (row === 0 ? -halfZ : halfZ);
+        const perRow = Math.max(1, Math.floor((halfX * 2) / stepX) + 1);
+        const row = Math.floor(safeIndex / perRow);
+        const col = safeIndex % perRow;
+        const rows = Math.ceil(total / perRow);
+        const cols = Math.min(perRow, total);
+        const lx = cols <= 1 ? 0 : ((cols - 1) * stepX) / 2 - col * stepX;
+        const stepZ = rows <= 1 ? 0 : Math.min(0.9, (halfZ * 2) / (rows - 1));
+        const lz = rows <= 1 ? 0 : -((rows - 1) * stepZ) / 2 + row * stepZ;
         const at = (localX: number, localZ: number) => ({
             x: spawn.x + localX * cos + localZ * sin,
             z: spawn.z - localX * sin + localZ * cos,
@@ -670,16 +678,22 @@ export class SceneWorld {
                 slot.texture.needsUpdate = true;
                 slot.updated = now;
             }
-            slot.mesh.position.set(pose.x, 0.02, pose.z);
+            slot.mesh.position.set(pose.x, BODY_Y, pose.z);
             const centerY = slot.mesh.position.y + worldH / 2;
-            slot.mesh.lookAt(this.camera.position.x, centerY, this.camera.position.z);
+            if (this.mode === "fixed" && !entry.mine) {
+                const ahead = Math.hypot(this.camera.position.x - this.local.x, this.camera.position.z - this.local.z);
+                const dist = Math.max(ahead, 0.5);
+                slot.mesh.lookAt(pose.x + Math.sin(FIXED_YAW) * dist, centerY, pose.z + Math.cos(FIXED_YAW) * dist);
+            } else {
+                slot.mesh.lookAt(this.camera.position.x, centerY, this.camera.position.z);
+            }
             const lean = this.mode === "fixed" ? this.pitch : 0;
             if (lean !== 0) slot.mesh.rotateX(-lean);
             slot.mesh.scale.set(worldW, worldH / 2, 1);
             slot.mesh.userData.halfW = worldW / 2;
             slot.mesh.userData.height = worldH;
             const diameter = Math.max(0.28, bodyWidth(ratio) * 0.85);
-            slot.shadow.position.set(pose.x, 0.025, pose.z);
+            slot.shadow.position.set(pose.x, GROUND_Y, pose.z);
             slot.shadow.scale.set(diameter, 1, diameter);
         }
         for (const [member, slot] of this.portraits) {
@@ -730,12 +744,12 @@ export class SceneWorld {
         const target = goal ?? aimed;
         if (target) {
             const positions = this.moveLine.geometry.getAttribute("position") as Float32BufferAttribute;
-            positions.setXYZ(0, this.local.x, 0.06, this.local.z);
-            positions.setXYZ(1, target.x, 0.06, target.z);
+            positions.setXYZ(0, this.local.x, GROUND_Y, this.local.z);
+            positions.setXYZ(1, target.x, GROUND_Y, target.z);
             positions.needsUpdate = true;
             this.moveLine.computeLineDistances();
             this.moveLine.visible = true;
-            this.goalRing.position.set(target.x, 0.04, target.z);
+            this.goalRing.position.set(target.x, GROUND_Y, target.z);
             this.goalRing.visible = true;
         }
         if (goal || hit?.kind !== "person" || hit.member == null) return;
@@ -768,21 +782,17 @@ export class SceneWorld {
     portraitRect(member: number): PortraitRect | null {
         const slot = this.portraits.get(member);
         if (!slot) return null;
-        const halfW = slot.mesh.userData.halfW as number;
         const height = slot.mesh.userData.height as number;
-        const right = new Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
         const top = new Vector3(0, height, 0).applyQuaternion(slot.mesh.quaternion).add(slot.mesh.position);
-        const topLeft = top.clone().addScaledVector(right, -halfW);
-        const bottom = slot.mesh.position.clone().addScaledVector(right, halfW);
-        const a = topLeft.clone().project(this.camera);
-        const b = bottom.clone().project(this.camera);
+        const a = top.project(this.camera);
+        const b = slot.mesh.position.clone().project(this.camera);
         if (a.z > 1 || b.z > 1) return null;
-        const x = (a.x * 0.5 + 0.5) * 1000;
+        const centerX = (a.x * 0.5 + 0.5) * 1000;
         const y = (-a.y * 0.5 + 0.5) * 1000;
         const y2 = (-b.y * 0.5 + 0.5) * 1000;
         const zoom = (y2 - y) / 1000;
         if (!Number.isFinite(zoom) || zoom <= 0.02) return null;
-        return { x, y, zoom };
+        return { x: centerX - 250 * zoom, y, zoom };
     }
 
     pick(ndcX: number, ndcY: number): WalkHit | null {

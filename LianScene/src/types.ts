@@ -28,6 +28,8 @@ export interface MeshMaterial {
 
 export interface SceneNode {
     id: string;
+    /** 左侧列表上的自定义名称。空着就用类型名。 */
+    name?: string;
     kind: NodeKind;
     url: string;
     position: Vec3;
@@ -75,8 +77,8 @@ export interface SceneSpawn {
     scale: Vec3;
 }
 
-/** 相机俯角范围（弧度）。再低会贴地，再高会几乎垂直往下看。 */
-export const PITCH_MIN = 0.2;
+/** 相机俯角范围（弧度）。最低 5°，再高会几乎垂直往下看。 */
+export const PITCH_MIN = 5 * Math.PI / 180;
 export const PITCH_MAX = 0.78;
 /** 固定视角缺省俯角。旧场景没写这个角时用它。 */
 export const DEFAULT_FIXED_PITCH = 0.32;

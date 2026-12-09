@@ -3,9 +3,10 @@ import { EditorPanel, SPAWN_ID } from "./editor/panel";
 import { FLOOR_D } from "./scene/roomBox";
 import { SceneWorld } from "./scene/world";
 import { cloneScene, moveNodeInScene, newLight, newMesh, newNode, publishRoomScene, readPose, readRoomScene, spawnTransform, writeLocalPose } from "./sync/sceneData";
-import { MAX_LIGHTS, MAX_NODES, PITCH_MAX, PITCH_MIN, type ImageFacing, type LightType, type MeshMaterial, type MeshShape, type NodeRole, type SceneData, type SceneMode, type ScenePose, type SceneSpawn } from "./types";
+import { DEFAULT_FIXED_PITCH, MAX_LIGHTS, MAX_NODES, PITCH_MAX, PITCH_MIN, type ImageFacing, type LightType, type MeshMaterial, type MeshShape, type NodeRole, type SceneData, type SceneMode, type ScenePose, type SceneSpawn } from "./types";
 
 let suppressBody = false;
+let hiddenFootName: string | null = null;
 const portraitPending = new WeakSet<Character>();
 const portraitPose = new WeakMap<Character, string>();
 
@@ -48,6 +49,36 @@ export function drawingSuppressed(): boolean {
     return suppressBody;
 }
 
+/** 原版会把名字画在脚边。场景里改画到头顶时，先挡住这一笔。 */
+export function footNameHidden(text: string): boolean {
+    return hiddenFootName != null && text === hiddenFootName;
+}
+
+/** 跟原版一样：昵称、角色颜色、黑字往右下偏 1 像素。位置在头顶小图标下面。 */
+function drawHeadName(character: Character, world: SceneWorld, member: number): void {
+    if (!character.Name) return;
+    if (ChatRoomHideIconState >= 3) return;
+    const blur = Player.GetBlurLevel();
+    const visible = (!Player.IsBlind() && blur <= 10) || Player.GameplaySettings?.SensDepChatLog === "SensDepLight";
+    if (!visible) return;
+    const rect = world.portraitRect(member);
+    if (!rect) return;
+    const name = CharacterNickname(character);
+    if (!name) return;
+    const color = CommonIsColor(character.LabelColor) ? character.LabelColor : "White";
+    const canvas = MainCanvas;
+    const font = canvas.font;
+    const align = canvas.textAlign;
+    const baseline = canvas.textBaseline;
+    canvas.font = CommonGetFont(Math.max(15, Math.round(rect.zoom * 60)));
+    canvas.textAlign = "center";
+    canvas.textBaseline = "top";
+    DrawText(name, rect.x + 255 * rect.zoom, rect.y + 4 * rect.zoom, color, "Black");
+    canvas.font = font;
+    canvas.textAlign = align;
+    canvas.textBaseline = baseline;
+}
+
 export class SceneApp {
     readonly world = new SceneWorld();
     readonly panel: EditorPanel;
@@ -82,6 +113,7 @@ export class SceneApp {
             setLight: (id, light, color, intensity, distance, angle) => this.setLight(id, light, color, intensity, distance, angle),
             setUrl: (id, url) => this.setUrl(id, url),
             setTransform: (id, part, axis, value) => this.setTransform(id, part, axis, value),
+            setName: (id, name) => this.setName(id, name),
             closeFront: (id, closed) => this.closeFront(id, closed),
             setFrontColor: (id, color) => this.setFrontColor(id, color),
             setMode: (mode) => this.world.setMode(mode),
@@ -94,6 +126,7 @@ export class SceneApp {
             clearSpawn: () => this.clearSpawn(),
             resetLineup: () => this.resetLineup(),
             setFacing: (id, facing) => this.setFacing(id, facing),
+            replaceScene: (scene) => this.replaceScene(scene),
         });
         this.world.attachPreview(this.panel.previewBody);
         this.world.setStatus((text) => this.panel.message(text));
@@ -181,11 +214,19 @@ export class SceneApp {
                 if (!rect) continue;
                 const character = ChatRoomCharacter.find((item) => item.MemberNumber === entry.member);
                 if (!character) continue;
-                ChatRoomCharacterViewDrawOverlay(character, rect.x, rect.y, rect.zoom);
+                ChatRoomCharacterViewDrawOverlay(character, rect.x, rect.y - 40 * rect.zoom, rect.zoom);
+                DrawStatus(character, rect.x + 220 * rect.zoom, rect.y - 960 * rect.zoom, rect.zoom);
+                hiddenFootName = CharacterNickname(character);
                 DrawCharacter(character, rect.x, rect.y, rect.zoom);
+                hiddenFootName = null;
             }
         } finally {
             suppressBody = false;
+            hiddenFootName = null;
+        }
+        for (const entry of entries) {
+            const character = ChatRoomCharacter.find((item) => item.MemberNumber === entry.member);
+            if (character) drawHeadName(character, this.world, entry.member);
         }
     }
 
@@ -264,6 +305,20 @@ export class SceneApp {
     private toggleClassic(): void {
         this.classic = !this.classic;
         if (this.classic) this.editing = false;
+    }
+
+    private replaceScene(scene: SceneData): void {
+        const next = cloneScene(scene);
+        if (next.mode !== "fixed" && next.mode !== "free") next.mode = "free";
+        this.draft = next;
+        this.selected = null;
+        this.world.select(null);
+        this.settingUp = false;
+        this.panel.finishSetup();
+        this.world.invalidate();
+        this.world.setSceneMode(next.mode);
+        if (next.mode === "fixed") this.world.setPitch(next.pitch ?? DEFAULT_FIXED_PITCH);
+        this.panel.message("已导入到编辑器。保存后其他人才看得到。");
     }
 
     private save(): void {
@@ -420,6 +475,14 @@ export class SceneApp {
         if (!url && node.kind === "model") return;
         node.url = url;
         this.world.invalidate();
+    }
+
+    private setName(id: string, name: string): void {
+        const node = this.draft?.nodes.find((item) => item.id === id);
+        if (!node) return;
+        const next = name.trim().slice(0, 24);
+        if (next) node.name = next;
+        else delete node.name;
     }
 
     private setTransform(id: string, part: "position" | "rotation" | "scale", axis: "x" | "y" | "z", value: number): void {

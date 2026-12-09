@@ -1,4 +1,4 @@
-import { drawingSuppressed, markPortraitStale, SceneApp } from "./app";
+import { drawingSuppressed, footNameHidden, markPortraitStale, SceneApp } from "./app";
 
 export function install(app: SceneApp, mod: ModSDKModAPI): void {
     mod.hookFunction("ChatRoomCharacterViewDraw", 10, (args, next) => {
@@ -12,6 +12,10 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
     });
     mod.hookFunction("DrawCharacter", -100, (args, next) => {
         if (drawingSuppressed()) return;
+        return next(args);
+    });
+    mod.hookFunction("DrawText", 10, (args, next) => {
+        if (footNameHidden(String(args[0] ?? ""))) return;
         return next(args);
     });
     mod.hookFunction("CharacterLoadCanvas", 0, (args, next) => {
