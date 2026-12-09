@@ -1,0 +1,28 @@
+{
+  "name": "lian-scene",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "聊天室左侧简易 3D 场景",
+  "scripts": {
+    "build": "rollup -c",
+    "dev": "rollup -c -w",
+    "serve": "node serve.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@rollup/plugin-commonjs": "^28.0.6",
+    "@rollup/plugin-node-resolve": "^16.0.1",
+    "@rollup/plugin-typescript": "^12.1.4",
+    "@types/three": "^0.170.0",
+    "bc-stubs": "134.0.0",
+    "http-server": "^14.1.1",
+    "rollup": "^4.59.0",
+    "tslib": "^2.8.1",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "bondage-club-mod-sdk": "^1.2.0",
+    "three": "^0.170.0"
+  }
+}

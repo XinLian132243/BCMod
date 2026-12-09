@@ -1,0 +1,28 @@
+import { drawingSuppressed, markPortraitStale, SceneApp } from "./app";
+
+export function install(app: SceneApp, mod: ModSDKModAPI): void {
+    mod.hookFunction("ChatRoomCharacterViewDraw", 10, (args, next) => {
+        app.refreshChrome();
+        if (!app.active()) return next(args);
+        app.draw();
+    });
+    mod.hookFunction("ChatRoomCharacterViewClick", 10, (args, next) => {
+        if (!app.active()) return next(args);
+        app.click();
+    });
+    mod.hookFunction("DrawCharacter", -100, (args, next) => {
+        if (drawingSuppressed()) return;
+        return next(args);
+    });
+    mod.hookFunction("CharacterLoadCanvas", 0, (args, next) => {
+        const result = next(args);
+        const character = args[0] as Character | undefined;
+        if (character) markPortraitStale(character);
+        return result;
+    });
+    mod.hookFunction("ChatAdminResponse", 0, (args, next) => {
+        const result = next(args);
+        app.onRoomUpdateResponse(args[0]);
+        return result;
+    });
+}
