@@ -10,6 +10,13 @@ export default {
         sourcemap: true,
     },
     plugins: [
+        {
+            name: "markdown-text",
+            transform(code, id) {
+                if (!id.endsWith(".md")) return null;
+                return { code: `export default ${JSON.stringify(code)};`, map: { mappings: "" } };
+            },
+        },
         resolve(),
         commonjs(),
         typescript({

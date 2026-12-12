@@ -1,4 +1,11 @@
-import { DEFAULT_FIXED_PITCH, defaultCorners, defaultImageMaterial, defaultMaterial, MAX_LIGHTS, MAX_NODES, PITCH_MAX, PITCH_MIN, type ImagePoint, type LightType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type Vec3 } from "../types";
+import { sameAsset } from "../assetUrl";
+import { farWallCorners } from "../scene/roomBox";
+import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, DEFAULT_ROOM_SCALE, defaultCorners, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SHADER_MAPS, type ImagePoint, type ImageRect, type LightType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type SceneTexture, type ShaderMap, type Vec3, type WrapMode } from "../types";
+
+const SHADABLE = new Set<NodeKind>(["image", "model", "roomBox", "fixedRoom", "mesh"]);
+const MAP_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const OBJECT_MAP_RESERVED = new Set(["uMap", "uTime", "uResolution"]);
+const ENV_MAP_RESERVED = new Set(["uTime", "uResolution", "uZoom", "uCenter", "uFocus"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -18,10 +25,26 @@ function point(value: unknown): ImagePoint | null {
     const u = num(value.u, NaN);
     const v = num(value.v, NaN);
     if (!Number.isFinite(u) || !Number.isFinite(v)) return null;
-    return { u: Math.min(1, Math.max(0, u)), v: Math.min(1, Math.max(0, v)) };
+    return { u: Math.min(2, Math.max(-1, u)), v: Math.min(2, Math.max(-1, v)) };
 }
 
-const KINDS = new Set<NodeKind>(["image", "model", "roomBox", "skybox", "mesh", "light"]);
+function imageRect(value: unknown): ImageRect | null {
+    if (!isRecord(value)) return null;
+    const u = num(value.u, NaN);
+    const v = num(value.v, NaN);
+    const w = num(value.w, NaN);
+    const h = num(value.h, NaN);
+    if (![u, v, w, h].every((item) => Number.isFinite(item))) return null;
+    if (w < 0.01 || h < 0.01) return null;
+    return {
+        u: Math.min(1, Math.max(0, u)),
+        v: Math.min(1, Math.max(0, v)),
+        w: Math.min(1, Math.max(0.01, w)),
+        h: Math.min(1, Math.max(0.01, h)),
+    };
+}
+
+const KINDS = new Set<NodeKind>(["image", "model", "roomBox", "fixedRoom", "skybox", "mesh", "light"]);
 const ROLES = new Set<NodeRole>(["ground", "wall", "prop", "byNormal"]);
 const SHAPES = new Set<MeshShape>(["box", "plane", "sphere"]);
 const LIGHTS = new Set<LightType>(["directional", "point", "spot"]);
@@ -51,9 +74,7 @@ function parseNode(value: unknown): SceneNode | null {
     const url = typeof value.url === "string" ? value.url.slice(0, 500) : "";
     if (kind === "model" && !url) return null;
     const role = ROLES.has(value.role as NodeRole) ? value.role as NodeRole : "prop";
-    const facing = value.facing === "camera" || value.facing === "upright" || value.facing === "plane"
-        ? value.facing
-        : value.billboard === true ? "camera" : "plane";
+    const facing = value.facing === "camera" || value.facing === "upright" || value.facing === "plane" ? value.facing : "plane";
     const node: SceneNode = {
         id: value.id.slice(0, 40),
         kind,
@@ -61,20 +82,27 @@ function parseNode(value: unknown): SceneNode | null {
         position: vec3(value.position, { x: 0, y: 0, z: 0 }),
         rotation: vec3(value.rotation, { x: 0, y: 0, z: 0 }),
         scale: vec3(value.scale, { x: 1, y: 1, z: 1 }),
-        billboard: facing === "camera",
         facing,
-        role: kind === "roomBox" ? "ground" : kind === "skybox" || kind === "light" ? "prop" : role,
+        role: isRoomKind(kind) ? "ground" : kind === "skybox" || kind === "light" ? "prop" : role,
     };
     if (typeof value.name === "string") {
         const name = value.name.trim().slice(0, 24);
         if (name) node.name = name;
     }
     if (typeof value.parent === "string" && value.parent && value.parent !== node.id) node.parent = value.parent.slice(0, 40);
-    if (kind === "roomBox") {
+    if (isRoomKind(kind)) {
         const corners = Array.isArray(value.corners) ? value.corners.map(point).filter((p): p is ImagePoint => p !== null) : [];
-        node.corners = corners.length === 4 ? corners : defaultCorners();
+        node.corners = corners.length === 4 ? corners : kind === "roomBox" ? farWallCorners() : defaultCorners();
+        node.roomScale = clampRoomScale(typeof value.roomScale === "number" ? value.roomScale : DEFAULT_ROOM_SCALE);
+        const blocks = Array.isArray(value.blocks) ? value.blocks.map(imageRect).filter((rect): rect is ImageRect => rect !== null).slice(0, 16) : [];
+        if (blocks.length) node.blocks = blocks;
         node.frontClosed = value.frontClosed === true;
         node.frontColor = typeof value.frontColor === "string" ? value.frontColor.slice(0, 20) : "#d9d3c7";
+        if (kind === "fixedRoom") {
+            const farUrl = typeof value.farUrl === "string" ? value.farUrl.trim().slice(0, 500) : "";
+            if (farUrl) node.farUrl = farUrl;
+            if (typeof value.farDistance === "number") node.farDistance = clampFarDistance(value.farDistance);
+        }
     }
     if (kind === "mesh") {
         node.shape = SHAPES.has(value.shape as MeshShape) ? value.shape as MeshShape : "box";
@@ -91,7 +119,46 @@ function parseNode(value: unknown): SceneNode | null {
         node.distance = clamp(num(value.distance, 0), 0, 40);
         node.angle = clamp(num(value.angle, Math.PI / 6), Math.PI / 180, Math.PI / 2 - 0.02);
     }
+    if (SHADABLE.has(kind)) {
+        node.materialType = value.materialType === "pbr" || value.materialType === "shader" ? value.materialType : "image";
+    }
+    if (SHADABLE.has(kind) && typeof value.shader === "string") {
+        const shader = value.shader.slice(0, MAX_ENV_SHADER);
+        if (shader.trim()) node.shader = shader;
+    }
+    if (SHADABLE.has(kind)) {
+        const maps = parseMaps(value.maps, OBJECT_MAP_RESERVED);
+        if (maps.length) node.maps = maps;
+    }
     return node;
+}
+
+function parseMaps(value: unknown, reserved: ReadonlySet<string>): ShaderMap[] {
+    if (!Array.isArray(value)) return [];
+    const maps: ShaderMap[] = [];
+    const seen = new Set<string>();
+    for (const item of value) {
+        if (!isRecord(item) || maps.length >= MAX_SHADER_MAPS) continue;
+        const name = typeof item.name === "string" ? item.name.trim().slice(0, 32) : "";
+        if (!MAP_NAME.test(name) || reserved.has(name) || seen.has(name)) continue;
+        const url = typeof item.url === "string" ? item.url.trim().slice(0, 500) : "";
+        seen.add(name);
+        maps.push({ name, url });
+    }
+    return maps;
+}
+
+function parseTextures(value: unknown): SceneTexture[] {
+    if (!Array.isArray(value)) return [];
+    const list: SceneTexture[] = [];
+    for (const item of value) {
+        if (!isRecord(item) || list.length >= MAX_NODES) continue;
+        const url = typeof item.url === "string" ? item.url.trim().slice(0, 500) : "";
+        if (!url || list.some((saved) => sameAsset(saved.url, url))) continue;
+        const wrap: WrapMode = item.wrap === "clamp" || item.wrap === "mirror" ? item.wrap : "repeat";
+        list.push({ url, wrap });
+    }
+    return list;
 }
 
 export function parseScene(value: unknown): SceneData | null {
@@ -108,27 +175,56 @@ export function parseScene(value: unknown): SceneData | null {
         nodes.push(node);
         if (nodes.length >= MAX_NODES) break;
     }
-    sanitizeParents(nodes);
-    const scene: SceneData = { v: 1, nodes };
-    if (value.mode === "fixed" || value.mode === "free") scene.mode = value.mode;
+    const mode = value.mode === "fixed" ? "fixed" : "free";
+    const kept = nodes.filter((node) => mode === "fixed" ? node.kind !== "roomBox" : node.kind !== "fixedRoom");
+    sanitizeParents(kept);
+    const scene: SceneData = { v: 1, nodes: kept, mode };
     if (typeof value.pitch === "number" && Number.isFinite(value.pitch)) {
-        scene.pitch = clamp(value.pitch, PITCH_MIN, PITCH_MAX);
+        scene.pitch = clamp(value.pitch, FIXED_PITCH_MIN, FIXED_PITCH_MAX);
     } else if (scene.mode === "fixed") {
         scene.pitch = DEFAULT_FIXED_PITCH;
     }
+    if (typeof value.fov === "number" && Number.isFinite(value.fov)) {
+        scene.fov = clamp(value.fov, FOV_MIN, FOV_MAX);
+    } else if (scene.mode === "fixed") {
+        scene.fov = DEFAULT_FOV;
+    }
     if (isRecord(value.spawn)) {
-        const yaw = num(value.spawn.yaw, 0);
-        const rotation = vec3(value.spawn.rotation, { x: 0, y: yaw, z: 0 });
         scene.spawn = {
             x: num(value.spawn.x, 0),
             y: num(value.spawn.y, 0),
             z: num(value.spawn.z, 0),
-            yaw: rotation.y,
-            rotation,
+            rotation: vec3(value.spawn.rotation, { x: 0, y: 0, z: 0 }),
             scale: vec3(value.spawn.scale, { x: 1, y: 1, z: 1 }),
         };
     }
+    if (typeof value.env === "string") {
+        const env = value.env.slice(0, MAX_ENV_SHADER);
+        if (env.trim()) scene.env = env;
+    }
+    const envMaps = parseMaps(value.envMaps, ENV_MAP_RESERVED);
+    if (envMaps.length) scene.envMaps = envMaps;
+    const textures = parseTextures(value.textures);
+    absorbLegacyWraps(value.envMaps, textures);
+    if (Array.isArray(value.nodes)) {
+        for (const node of value.nodes) {
+            if (isRecord(node)) absorbLegacyWraps(node.maps, textures);
+        }
+    }
+    if (textures.length) scene.textures = textures;
     return scene;
+}
+
+/** 早期把包裹方式写在着色器绑定上，读入时归到图本身。 */
+function absorbLegacyWraps(value: unknown, textures: SceneTexture[]): void {
+    if (!Array.isArray(value)) return;
+    for (const item of value) {
+        if (!isRecord(item)) continue;
+        const url = typeof item.url === "string" ? item.url.trim().slice(0, 500) : "";
+        const wrap: WrapMode | null = item.wrap === "clamp" || item.wrap === "mirror" || item.wrap === "repeat" ? item.wrap : null;
+        if (!url || !wrap || textures.some((saved) => sameAsset(saved.url, url))) continue;
+        textures.push({ url, wrap });
+    }
 }
 
 export function readRoomScene(): SceneData | null {
@@ -155,12 +251,13 @@ export function newNode(kind: NodeKind, url: string, role: NodeRole): SceneNode 
         position: { x: 0, y: 0, z: 0 },
         rotation: { x: 0, y: 0, z: 0 },
         scale: { x: 1, y: 1, z: 1 },
-        billboard: false,
         facing: "plane",
-        role: kind === "roomBox" ? "ground" : kind === "skybox" ? "prop" : role,
+        role: isRoomKind(kind) ? "ground" : kind === "skybox" ? "prop" : role,
     };
-    if (kind === "roomBox") {
-        node.corners = defaultCorners();
+    if (kind === "image" || kind === "model" || isRoomKind(kind) || kind === "mesh") node.materialType = "image";
+    if (isRoomKind(kind)) {
+        node.corners = kind === "roomBox" ? farWallCorners() : defaultCorners();
+        node.roomScale = DEFAULT_ROOM_SCALE;
         node.frontClosed = false;
         node.frontColor = "#d9d3c7";
     }
@@ -281,7 +378,6 @@ export function spawnTransform(position: Vec3, rotation: Vec3, scale: Vec3): Sce
         x: position.x,
         y: position.y,
         z: position.z,
-        yaw: rotation.y,
         rotation: { x: rotation.x, y: rotation.y, z: rotation.z },
         scale: { x: scale.x, y: scale.y, z: scale.z },
     };

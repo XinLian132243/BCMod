@@ -1,6 +1,12 @@
-/** 选择图片。房间里已有的图、BC 资源，或一条新地址。 */
+/** 选择图片。房间里已有的图、BC 资源，或一条新地址。选中时带上这张图的包裹方式。 */
 
 import { onlineAsset, sameAsset } from "../assetUrl";
+import type { SceneTexture, WrapMode } from "../types";
+
+export interface PickedImage {
+    url: string;
+    wrap: WrapMode;
+}
 
 export interface ImageRef {
     url: string;
@@ -85,7 +91,7 @@ let backgroundCache: ImageChoice[] | null = null;
 let wardrobeCache: ImageChoice[] | null = null;
 let mapCache: ImageChoice[] | null = null;
 let iconCache: ImageChoice[] | null = null;
-let open: { close: (url: string | null) => void } | null = null;
+let open: { close: (picked: PickedImage | null) => void } | null = null;
 
 function globals(): BcGlobals {
     return globalThis as unknown as BcGlobals;
@@ -342,6 +348,7 @@ function ensureStyle(): void {
 .lsp-note{margin:0;color:#a8a39a;font-size:12px}
 .lsp-foot{display:flex;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid rgba(255,255,255,.06);background:#131316}
 .lsp-picked{flex:1;min-width:0;color:#c8c2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lsp-wrap{width:108px;flex:0 0 auto;border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:7px 8px;background:#070709;color:#f7f4ee;font:inherit}
 .lsp-use{border:0;border-radius:8px;padding:8px 14px;background:#e7b15a;color:#241c10;font:inherit;font-weight:650;cursor:pointer}
 .lsp-use:hover{background:#f0c27a}
 .lsp-use:disabled{opacity:.4;cursor:default}
@@ -349,7 +356,7 @@ function ensureStyle(): void {
     document.head.appendChild(style);
 }
 
-export function pickImage(current: string, room: ImageRef[]): Promise<string | null> {
+export function pickImage(current: string, room: ImageRef[], known: SceneTexture[] = []): Promise<PickedImage | null> {
     dismissPicker();
     ensureStyle();
     const roomChoices = roomChoicesOf(room);
@@ -361,6 +368,12 @@ export function pickImage(current: string, room: ImageRef[]): Promise<string | n
     let selected = current.trim();
     let cursor = 0;
     let view: ImageChoice[] = [];
+
+    const modeOf = (url: string): WrapMode => {
+        if (!url) return "repeat";
+        return known.find((item) => sameAsset(item.url, url))?.wrap ?? "repeat";
+    };
+    const currentWrap = (): WrapMode => wrapSelect.value === "clamp" || wrapSelect.value === "mirror" ? wrapSelect.value : "repeat";
 
     const back = document.createElement("div");
     back.className = "lsp-back";
@@ -456,26 +469,36 @@ export function pickImage(current: string, room: ImageRef[]): Promise<string | n
     foot.className = "lsp-foot";
     const picked = document.createElement("div");
     picked.className = "lsp-picked";
+    const wrapSelect = document.createElement("select");
+    wrapSelect.className = "lsp-wrap";
+    wrapSelect.setAttribute("aria-label", "包裹方式");
+    for (const [value, label] of [["repeat", "重复"], ["clamp", "夹边"], ["mirror", "镜像"]] as const) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        wrapSelect.append(option);
+    }
+    wrapSelect.value = modeOf(selected);
     const use = document.createElement("button");
     use.type = "button";
     use.className = "lsp-use";
     use.textContent = "使用这张";
-    foot.append(picked, use);
+    foot.append(picked, wrapSelect, use);
 
     dialog.append(head, tabs, subs, tools, count, grid, urlForm, foot);
     back.append(dialog);
     document.body.append(back);
 
-    const finish = (url: string | null): void => {
+    const finish = (pickedImage: PickedImage | null): void => {
         if (open?.close !== finish) return;
         open = null;
         window.removeEventListener("keydown", onKey);
         back.remove();
-        if (url && tab === "url") remember(url);
-        resolvePick(url);
+        if (pickedImage && tab === "url") remember(pickedImage.url);
+        resolvePick(pickedImage);
     };
-    let resolvePick: (url: string | null) => void = () => undefined;
-    const promise = new Promise<string | null>((resolve) => {
+    let resolvePick: (pickedImage: PickedImage | null) => void = () => undefined;
+    const promise = new Promise<PickedImage | null>((resolve) => {
         resolvePick = resolve;
     });
     open = { close: finish };
@@ -503,6 +526,8 @@ export function pickImage(current: string, room: ImageRef[]): Promise<string | n
     };
     urlInput.oninput = () => {
         selected = urlInput.value.trim().slice(0, 500);
+        const saved = modeOf(selected);
+        if (known.some((item) => sameAsset(item.url, selected))) wrapSelect.value = saved;
         paintPreview();
         paintFoot();
     };
@@ -543,7 +568,7 @@ export function pickImage(current: string, room: ImageRef[]): Promise<string | n
             picked.textContent = "不能用内嵌图片，请填 http 地址或游戏里的图";
             return;
         }
-        finish(url);
+        finish({ url, wrap: currentWrap() });
     }
 
     function choice(): string {
@@ -698,14 +723,16 @@ export function pickImage(current: string, room: ImageRef[]): Promise<string | n
         name.textContent = item.label;
         button.append(thumb, name);
         button.onclick = () => {
+            if (!sameAsset(selected, item.url)) wrapSelect.value = modeOf(item.url);
             selected = item.url;
             for (const other of Array.from(grid.querySelectorAll(".lsp-card"))) other.classList.toggle("on", other === button);
             paintFoot();
         };
         button.ondblclick = (event) => {
             event.preventDefault();
+            if (!sameAsset(selected, item.url)) wrapSelect.value = modeOf(item.url);
             selected = item.url;
-            finish(item.url);
+            finish({ url: item.url, wrap: currentWrap() });
         };
         return button;
     }

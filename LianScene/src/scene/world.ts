@@ -1,14 +1,18 @@
 import {
     AmbientLight,
+    Box3,
     BoxGeometry,
     BufferGeometry,
     CanvasTexture,
     Clock,
+    ClampToEdgeWrapping,
     Color,
     ConeGeometry,
+    DataTexture,
     DirectionalLight,
     DoubleSide,
     FrontSide,
+    BackSide,
     EdgesGeometry,
     Float32BufferAttribute,
     Group,
@@ -23,14 +27,17 @@ import {
     EquirectangularReflectionMapping,
     MeshBasicMaterial,
     MeshStandardMaterial,
+    MirroredRepeatWrapping,
     MultiplyBlending,
     Object3D,
     PerspectiveCamera,
     PlaneGeometry,
     PointLight,
     Raycaster,
+    RepeatWrapping,
     Scene,
     CircleGeometry,
+    ShaderMaterial,
     SphereGeometry,
     SpotLight,
     SRGBColorSpace,
@@ -42,23 +49,50 @@ import {
 } from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { onlineAsset } from "../assetUrl";
-import { FLOOR_D, buildRoomBox, pointOnFloor } from "./roomBox";
-import { DEFAULT_FIXED_PITCH, defaultImageMaterial, defaultMaterial, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn } from "../types";
+import { onlineAsset, sameAsset } from "../assetUrl";
+import { BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFrame, filmWindow, gridCompensate, gridEntrance, gridFootprint, gridShift, syncBackdrop, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
+import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type SceneTexture, type ShaderMap, type WrapMode } from "../types";
 
-const PORTRAIT_H = 1.3;
-/** 人物脚底高度，单位米。负数是往地面里压，鞋子才会踩实。数值越小，人越往下。 */
-const BODY_Y = -0.03;
+/** 天空球的顶点着色器。片段着色器由场景原文编译，这里不追加任何包装。 */
+const OBJECT_MAP_RESERVED = new Set(["uMap", "uTime", "uResolution"]);
+const ENV_MAP_RESERVED = new Set(["uTime", "uResolution", "uZoom", "uCenter", "uFocus"]);
+
+const ENV_VERTEX = `varying vec2 vUv;
+varying vec3 vDirection;
+void main() {
+    vUv = uv;
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vDirection = worldPosition.xyz - cameraPosition;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+/** 对象着色器的顶点着色器。片段着色器由节点原文编译，这里不追加包装。 */
+const SHADE_NAME: Partial<Record<SceneNode["kind"], string>> = {
+    image: "图片",
+    model: "模型",
+    roomBox: "房间盒",
+    fixedRoom: "房间背景",
+    mesh: "基本体",
+};
+
+const OBJECT_VERTEX = `varying vec2 vUv;
+varying vec3 vNormal;
+varying vec3 vWorldPosition;
+void main() {
+    vUv = uv;
+    vNormal = normalize(mat3(modelMatrix) * normal);
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vWorldPosition = worldPosition.xyz;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
 /** 画布是 1:2，按原样贴会又高又瘦。再放大宽度，接近聊天室里看到的身形。 */
-const PORTRAIT_WIDEN = 2;
 const ALPHA = 24;
 const CANVAS_UPPER = 700;
-/** 固定视角：从房间开口一侧看向远处墙面，并跟着主角。机位距离固定，滚轮只改视野。 */
+/** 固定视角从开口一侧看向远处墙面。朝向锁住，只在左右轻轻跟着人。 */
 const FIXED_YAW = 0;
-const FOV_MIN = 18;
-const FOV_MAX = 64;
 
 function groundRing(): LineLoop {
     const points: Vector3[] = [];
@@ -196,6 +230,10 @@ export class SceneWorld {
     private readonly surfaces: Object3D[] = [];
     private fallback: Mesh;
     private readonly spawnFill: MeshBasicMaterial;
+    private readonly spawnMesh: Mesh;
+    private readonly spawnLines: LineSegments;
+    private readonly spawnUnit: BufferGeometry;
+    private readonly spawnUnitEdge: BufferGeometry;
     private readonly spawnEdge: LineBasicMaterial;
     private marker: Group;
     private spawnArea: SceneSpawn | null = null;
@@ -210,6 +248,19 @@ export class SceneWorld {
     private loadGeneration = 0;
     private sky: Texture | null = null;
     private readonly skyColor = new Color("#9bb0c4");
+    private readonly envBlank = new MeshBasicMaterial();
+    private readonly envMesh: Mesh;
+    private envMaterial: ShaderMaterial | null = null;
+    private envSource = "";
+    private envMapKey = "";
+    private textureModeKey = "";
+    private textureModes: SceneTexture[] = [];
+    private readonly liveTextures: { url: string; texture: Texture }[] = [];
+    private envWatch = false;
+    private envFailed = false;
+    private whiteMap!: Texture;
+    private readonly objectShaders = new Set<ShaderMaterial>();
+    private readonly shaderLabels = new Map<string, string>();
     private readonly ambient: AmbientLight;
     private readonly sun: DirectionalLight;
     private readonly shadowMaterial: MeshBasicMaterial;
@@ -219,8 +270,25 @@ export class SceneWorld {
 
     yaw = 0;
     pitch = 0.42;
-    radius = 4.5;
+    radius = ROOM_RADIUS;
     private mode: SceneMode = "free";
+    private roomPitch = DEFAULT_FIXED_PITCH;
+    private roomFov = DEFAULT_FOV;
+    private roomScale = 1;
+    /** 固定视角滚轮。1 是整幅画面，更小是放大。 */
+    private viewZoom = 1;
+    private editing = false;
+    /** 编辑时中键拖动的取景中心，不跟着角色。 */
+    private editX = 0;
+    private editY = 0;
+    /** 当前从配置画面上取的那一块。 */
+    private film: FilmFrame = { zoom: 1, x: 0, y: 0 };
+    private roomLimit = 0.4;
+    private floorPoly: { x: number; z: number }[] = [];
+    /** 固定视角地面的四个角。出生点矩形按这张透视格来铺。 */
+    private groundMark: RoomMark | null = null;
+    private groundAspect = 1;
+    private spawnStamp = "";
     readonly target = new Vector3(0, 1.1, 0);
     private readonly focus = new Vector3();
     private readonly facePoint = new Vector3();
@@ -269,6 +337,10 @@ export class SceneWorld {
             side: DoubleSide,
         }));
         const edge = new LineSegments(new EdgesGeometry(area), new LineBasicMaterial({ color: "#d8ffe4" }));
+        this.spawnUnit = area;
+        this.spawnUnitEdge = edge.geometry;
+        this.spawnMesh = fill;
+        this.spawnLines = edge;
         this.spawnFill = fill.material;
         this.spawnEdge = edge.material as LineBasicMaterial;
         this.marker = new Group();
@@ -282,6 +354,19 @@ export class SceneWorld {
         this.focusBox = dashedLine(5, "#9ad7ff", 0.1, 0.07);
         this.scene.add(this.moveLine, this.goalRing, this.focusBox);
 
+        const skyShell = new SphereGeometry(1, 64, 48);
+        this.envMesh = new Mesh(skyShell, this.envBlank);
+        this.envMesh.scale.setScalar(50);
+        this.envMesh.frustumCulled = false;
+        this.envMesh.renderOrder = -1000;
+        this.envMesh.visible = false;
+        this.envMesh.raycast = () => {};
+        this.scene.add(this.envMesh);
+        const white = new Uint8Array([255, 255, 255, 255]);
+        this.whiteMap = new DataTexture(white, 1, 1);
+        this.whiteMap.colorSpace = SRGBColorSpace;
+        this.whiteMap.needsUpdate = true;
+
         this.renderer = new WebGLRenderer({ antialias: true, alpha: false });
         this.renderer.outputColorSpace = SRGBColorSpace;
         this.renderer.setSize(1000, 1000, false);
@@ -291,6 +376,34 @@ export class SceneWorld {
         el.style.pointerEvents = "none";
         el.style.visibility = "hidden";
         document.body.appendChild(el);
+        this.renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+            const source = gl.getShaderSource(fragment) ?? "";
+            const log = [gl.getShaderInfoLog(fragment), gl.getShaderInfoLog(vertex), gl.getProgramInfoLog(program as unknown as WebGLProgram)]
+                .filter((item) => item && item.trim())
+                .join("\n")
+                .trim();
+            const line = log.split("\n").map((item) => item.trim()).find(Boolean) ?? "编译失败";
+            if (this.envSource && source.includes(this.envSource)) {
+                this.envMesh.visible = false;
+                this.envFailed = true;
+                this.showBackground();
+                this.status(`环境着色器没有编译：${line.slice(0, 180)}`);
+                return;
+            }
+            let label = "";
+            let matched = 0;
+            for (const [src, name] of this.shaderLabels) {
+                if (src.length > matched && source.includes(src)) {
+                    matched = src.length;
+                    label = name;
+                }
+            }
+            if (label) {
+                this.status(`${label}的着色器没有编译：${line.slice(0, 180)}`);
+                return;
+            }
+            console.error(log);
+        };
 
         this.transform = new TransformControls(this.camera, el);
         this.transform.setMode("translate");
@@ -329,14 +442,26 @@ export class SceneWorld {
             this.pitch = DEFAULT_FIXED_PITCH;
         } else {
             this.pitch = 0.42;
+            this.camera.fov = this.roomFov;
+            this.camera.updateProjectionMatrix();
         }
         this.applyCamera();
     }
 
     setPitch(pitch: number): void {
         if (!Number.isFinite(pitch)) return;
-        this.pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, pitch));
+        const min = this.mode === "fixed" ? FIXED_PITCH_MIN : PITCH_MIN;
+        const max = this.mode === "fixed" ? FIXED_PITCH_MAX : PITCH_MAX;
+        this.pitch = Math.min(max, Math.max(min, pitch));
         this.applyCamera();
+    }
+
+    setFov(fov: number): void {
+        if (!Number.isFinite(fov)) return;
+        this.roomFov = Math.min(FOV_MAX, Math.max(FOV_MIN, fov));
+        if (this.mode !== "fixed" || this.camera.fov === this.roomFov) return;
+        this.camera.fov = this.roomFov;
+        this.camera.updateProjectionMatrix();
     }
 
     allowsOrbit(): boolean {
@@ -386,24 +511,90 @@ export class SceneWorld {
     }
 
     dolly(deltaY: number): void {
+        if (this.mode === "fixed") {
+            this.viewZoom = Math.min(1, Math.max(0.28, this.viewZoom + deltaY * 0.0012));
+            return;
+        }
         this.camera.fov = Math.min(FOV_MAX, Math.max(FOV_MIN, this.camera.fov + deltaY * 0.05));
         this.camera.updateProjectionMatrix();
     }
 
     private applyCamera(): void {
-        this.pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, this.pitch));
         if (this.mode === "fixed") this.yaw = FIXED_YAW;
         const cp = Math.cos(this.pitch);
-        this.focus.set(this.local.x, 1.05, this.local.z);
+        const sp = Math.sin(this.pitch);
+        if (this.mode === "fixed") {
+            this.frameFixedCamera();
+        } else {
+            this.focus.set(this.local.x, ROOM_FOCUS_Y, this.local.z);
+            this.desired.set(
+                this.focus.x + this.radius * Math.sin(this.yaw) * cp,
+                this.focus.y + this.radius * sp,
+                this.focus.z + this.radius * Math.cos(this.yaw) * cp,
+            );
+            this.pullCameraInFrontOfWalls();
+            this.camera.userData.filmLocked = false;
+        }
         this.target.copy(this.focus);
-        this.desired.set(
-            this.focus.x + this.radius * Math.sin(this.yaw) * cp,
-            this.focus.y + this.radius * Math.sin(this.pitch),
-            this.focus.z + this.radius * Math.cos(this.yaw) * cp,
-        );
-        this.pullCameraInFrontOfWalls();
         this.camera.position.copy(this.desired);
         this.camera.lookAt(this.focus);
+        this.camera.updateMatrixWorld();
+        if (this.camera.view) this.camera.clearViewOffset();
+        this.camera.updateProjectionMatrix();
+        if (this.mode === "fixed") this.applyFilmFrame();
+    }
+
+    /** 立体机位停在配置时的位置。跟随和放大都只是从这张画面上另取一块。 */
+    private frameFixedCamera(): void {
+        const board = this.findBackdrop();
+        const lock = board?.userData.lock as BackdropLock | undefined;
+        const pitch = lock?.pitch ?? this.pitch;
+        const fov = lock?.fov ?? this.roomFov;
+        if (Math.abs(this.camera.fov - fov) > 0.01) this.camera.fov = fov;
+        const depth = this.groundMark ? gridCompensate(this.groundMark, this.groundAspect, this.local.x, this.local.z) : 1;
+        const height = PORTRAIT_H / this.roomScale * depth;
+        if (this.editing && lock) {
+            this.film = filmWindow(lock, this.editX, this.editY, this.viewZoom);
+            this.editX = this.film.x;
+            this.editY = this.film.y;
+        } else {
+            this.film = lock ? filmFrame(lock, this.local.x, this.local.z, height, this.viewZoom) : { zoom: 1, x: 0, y: 0 };
+        }
+        const sp = Math.sin(pitch);
+        const cp = Math.cos(pitch);
+        this.focus.set(0, ROOM_FOCUS_Y, 0);
+        this.desired.set(0, ROOM_FOCUS_Y + this.radius * sp, this.radius * cp);
+        this.camera.userData.focusPoint = this.focus;
+    }
+
+    /** 编辑固定视角时中键拖动画面，不把镜头锁在角色身上。 */
+    panEdit(dx: number, dy: number): void {
+        if (!this.editing || this.mode !== "fixed") return;
+        const zoom = this.film.zoom || 1;
+        this.editX -= (dx / 1000) * 2 * zoom;
+        this.editY += (dy / 1000) * 2 * zoom;
+    }
+
+    /** 用同一套视野角把配置画面的一块画满窗口。角色和背景都按最终分辨率重画。 */
+    private applyFilmFrame(): void {
+        const zoom = this.film.zoom;
+        const e = this.camera.projectionMatrix.elements;
+        e[0] /= zoom;
+        e[5] /= zoom;
+        e[8] = this.film.x / zoom;
+        e[9] = this.film.y / zoom;
+        this.camera.userData.film = this.film;
+        this.camera.userData.filmLocked = true;
+        this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
+    }
+
+    private findBackdrop(): Mesh | null {
+        let found: Mesh | null = null;
+        this.content.traverse((obj) => {
+            const mesh = obj as Mesh;
+            if (mesh.isMesh && mesh.userData.backdrop && !mesh.userData.farPlate) found = mesh;
+        });
+        return found;
     }
 
     /** 从主角胸口射向理想机位。先碰到墙、天花板时，把相机停在墙前面。 */
@@ -442,43 +633,67 @@ export class SceneWorld {
     }
 
     sync(data: SceneData, editing: boolean): void {
+        if (editing && !this.editing) {
+            this.editX = 0;
+            this.editY = 0;
+            this.viewZoom = 1;
+        }
+        this.editing = editing;
+        this.syncTextureModes(data.textures);
         const fixed = data.mode === "fixed";
+        this.roomPitch = Math.min(FIXED_PITCH_MAX, Math.max(FIXED_PITCH_MIN, data.pitch ?? DEFAULT_FIXED_PITCH));
+        this.roomFov = Math.min(FOV_MAX, Math.max(FOV_MIN, data.fov ?? DEFAULT_FOV));
+        const room = data.nodes.find((node) => isRoomKind(node.kind));
+        this.roomScale = room ? clampRoomScale(room.roomScale) : 1;
         this.setSceneMode(fixed ? "fixed" : "free");
-        if (fixed) this.setPitch(data.pitch ?? DEFAULT_FIXED_PITCH);
-        const key = JSON.stringify(data.nodes.map((node) => ({
-            id: node.id,
-            kind: node.kind,
-            url: node.url,
-            role: node.role,
-            billboard: node.billboard,
-            corners: node.corners,
-            frontClosed: node.frontClosed,
-            frontColor: node.frontColor,
-            shape: node.shape,
-            light: node.light,
-        })));
+        if (fixed) this.setPitch(this.roomPitch);
+        const key = JSON.stringify({
+            pitch: data.pitch ?? null,
+            fov: data.fov ?? null,
+            nodes: data.nodes.map((node) => ({
+                id: node.id,
+                kind: node.kind,
+                url: node.url,
+                role: node.role,
+                corners: node.corners,
+                blocks: node.blocks,
+                frontClosed: node.frontClosed,
+                frontColor: node.frontColor,
+                shape: node.shape,
+                light: node.light,
+                materialType: node.materialType,
+                farUrl: node.farUrl ?? "",
+            })),
+        });
         if (key !== this.builtKey) {
             this.builtKey = key;
+            this.liveTextures.length = 0;
             const generation = ++this.loadGeneration;
             this.transform.detach();
             this.clearSky();
             this.clear(this.content);
             this.nodes.clear();
             this.surfaces.length = 0;
+            this.floorPoly = [];
+            this.groundMark = null;
+            this.spawnStamp = "";
+            this.roomLimit = 0.4;
             this.hierarchyKey = "";
-            const lit = data.nodes.some((node) => node.kind === "light");
-            for (const node of data.nodes) this.addNode(node, generation, lit);
+            for (const node of data.nodes) this.addNode(node, generation);
         }
-        const hasFloor = data.nodes.some((node) => node.kind === "roomBox" || node.role === "ground" || node.role === "byNormal");
+        this.applyEnv(data.env, data.envMaps);
+        const hasFloor = data.nodes.some((node) => isRoomKind(node.kind) || node.role === "ground" || node.role === "byNormal");
         this.fallback.visible = !hasFloor;
         const hasLights = data.nodes.some((node) => node.kind === "light");
         this.sun.visible = false;
         this.ambient.intensity = hasLights ? 0.35 : 0;
+        this.shaderLabels.clear();
         for (const node of data.nodes) {
             if (node.kind === "skybox") this.scene.backgroundRotation.set(0, node.rotation.y, 0);
             const obj = this.nodes.get(node.id);
             if (!obj) continue;
             this.applyLook(node, obj);
+            this.syncShader(node, obj);
             const marker = obj.userData.marker as Object3D | undefined;
             if (marker) marker.visible = editing;
             if (obj !== this.transform.object) {
@@ -487,16 +702,73 @@ export class SceneWorld {
                 obj.scale.set(node.scale.x, node.scale.y, node.scale.z);
             }
             this.faceImage(node, obj);
+            if (node.kind === "fixedRoom") {
+                const distance = clampFarDistance(node.farDistance);
+                obj.traverse((child) => {
+                    const mesh = child as Mesh;
+                    if (mesh.isMesh && mesh.userData.farPlate) mesh.userData.distance = distance;
+                });
+            }
         }
         this.place(data);
-        if (data.spawn) {
+        const spawn = data.spawn ?? (editing ? this.groundEntrance() : null);
+        if (spawn) {
             this.marker.visible = editing;
-            this.applySpawn(data.spawn);
+            this.applySpawn(spawn);
         } else {
             this.spawnArea = null;
             this.marker.visible = false;
             if (this.transform.object === this.marker) this.transform.detach();
         }
+    }
+
+    /** 没单独保存入口时，用整块可走地面。固定视角优先包住房间背景的地面网格。 */
+    groundEntrance(): SceneSpawn | null {
+        if (this.mode === "fixed" && this.groundMark && this.roomBoxAtOrigin()) {
+            const grid = gridEntrance(this.groundMark, this.groundAspect);
+            if (grid) return grid;
+        }
+        const bounds = this.groundBounds();
+        if (bounds) return bounds;
+        if (!this.fallback.visible) return null;
+        return {
+            x: 0, y: 0, z: 0,
+            rotation: { x: 0, y: 0, z: 0 },
+            scale: { x: 10, y: 1, z: 10 },
+        };
+    }
+
+    private groundBounds(): SceneSpawn | null {
+        const box = new Box3();
+        let hit = false;
+        const take = (obj: Object3D) => {
+            const mesh = obj as Mesh;
+            if (!mesh.isMesh || !mesh.geometry || mesh.userData.block || mesh.userData.backdrop) return;
+            if (this.roleOf(mesh) !== "ground") return;
+            mesh.updateWorldMatrix(true, false);
+            if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+            const local = mesh.geometry.boundingBox;
+            if (!local) return;
+            const world = local.clone().applyMatrix4(mesh.matrixWorld);
+            if (!hit) box.copy(world);
+            else box.union(world);
+            hit = true;
+        };
+        for (const obj of this.surfaces) obj.traverse(take);
+        if (!hit || box.isEmpty()) return null;
+        const size = new Vector3();
+        const center = new Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+        if (size.x < 0.05 || size.z < 0.05) return null;
+        const room = [...this.nodes.values()].some((obj) => isRoomKind(obj.userData.kind));
+        return {
+            x: center.x,
+            y: box.min.y,
+            z: center.z,
+            rotation: { x: 0, y: room ? Math.PI : 0, z: 0 },
+            scale: { x: size.x, y: Math.max(1, size.y), z: size.z },
+        };
     }
 
     select(id: string | null): void {
@@ -521,16 +793,72 @@ export class SceneWorld {
             x: spawn.x,
             y: spawn.y,
             z: spawn.z,
-            yaw: spawn.rotation.y,
             rotation: { x: spawn.rotation.x, y: spawn.rotation.y, z: spawn.rotation.z },
             scale: { x: spawn.scale.x, y: spawn.scale.y, z: spawn.scale.z },
         };
         this.marker.position.set(spawn.x, spawn.y, spawn.z);
         this.marker.rotation.set(spawn.rotation.x, spawn.rotation.y, spawn.rotation.z);
         this.marker.scale.set(spawn.scale.x, spawn.scale.y, spawn.scale.z);
+        this.fitSpawn(spawn);
         const onFloor = this.spawnOnFloor();
         this.spawnFill.color.set(onFloor ? "#2f9e62" : "#d24b45");
         this.spawnEdge.color.set(onFloor ? "#d8ffe4" : "#ffd0cc");
+    }
+
+    /** 固定视角里，出生点底面按地面网格的透视落下去。自由视角仍是方盒子。 */
+    private fitSpawn(spawn: SceneSpawn): void {
+        const mark = this.mode === "fixed" ? this.groundMark : null;
+        const stamp = mark
+            ? `${spawn.x}|${spawn.z}|${spawn.rotation.x}|${spawn.rotation.y}|${spawn.rotation.z}|${spawn.scale.x}|${spawn.scale.z}|${this.groundAspect}|${mark.pitch}|${mark.fov}|${mark.corners.map((point) => `${point.u},${point.v}`).join(";")}`
+            : "box";
+        if (stamp === this.spawnStamp) return;
+        this.spawnStamp = stamp;
+        if (!mark) {
+            this.useSpawnBox();
+            return;
+        }
+        const quad = gridFootprint(mark, this.groundAspect, spawn.x, spawn.z, spawn.rotation.y, Math.abs(spawn.scale.x) / 2, Math.abs(spawn.scale.z) / 2);
+        if (!quad) {
+            this.useSpawnBox();
+            return;
+        }
+        this.marker.updateMatrix();
+        const inv = this.marker.matrix.clone().invert();
+        const positions = new Float32Array(24);
+        quad.forEach((point, index) => {
+            const local = point.clone().applyMatrix4(inv);
+            positions[index * 3] = local.x;
+            positions[index * 3 + 1] = 0;
+            positions[index * 3 + 2] = local.z;
+            positions[12 + index * 3] = local.x;
+            positions[13 + index * 3] = 1;
+            positions[14 + index * 3] = local.z;
+        });
+        const geo = new BufferGeometry();
+        geo.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        geo.setIndex([
+            0, 2, 1, 0, 3, 2,
+            4, 5, 6, 4, 6, 7,
+            0, 1, 5, 0, 5, 4,
+            1, 2, 6, 1, 6, 5,
+            2, 3, 7, 2, 7, 6,
+            3, 0, 4, 3, 4, 7,
+        ]);
+        geo.computeBoundingSphere();
+        const oldFill = this.spawnMesh.geometry;
+        const oldEdge = this.spawnLines.geometry;
+        this.spawnMesh.geometry = geo;
+        this.spawnLines.geometry = new EdgesGeometry(geo);
+        if (oldFill !== this.spawnUnit) oldFill.dispose();
+        if (oldEdge !== this.spawnUnitEdge) oldEdge.dispose();
+    }
+
+    private useSpawnBox(): void {
+        if (this.spawnMesh.geometry === this.spawnUnit) return;
+        this.spawnMesh.geometry.dispose();
+        this.spawnLines.geometry.dispose();
+        this.spawnMesh.geometry = this.spawnUnit;
+        this.spawnLines.geometry = this.spawnUnitEdge;
     }
 
     /** 刚用控件拖完时，这次松手不要再去点选别的物体。 */
@@ -545,7 +873,7 @@ export class SceneWorld {
         const stepX = 0.72;
         const total = Math.max(1, count);
         const safeIndex = Math.min(Math.max(0, index), total - 1);
-        const yaw = spawn.rotation?.y ?? spawn.yaw;
+        const yaw = spawn.rotation.y;
         const cos = Math.cos(yaw);
         const sin = Math.sin(yaw);
         const halfX = Math.max(0.35, Math.abs(spawn.scale?.x ?? 1) / 2) * 0.9;
@@ -562,7 +890,10 @@ export class SceneWorld {
             x: spawn.x + localX * cos + localZ * sin,
             z: spawn.z - localX * sin + localZ * cos,
         });
-        const ideal = at(lx, lz);
+        const shifted = this.mode === "fixed" && this.groundMark
+            ? gridShift(this.groundMark, this.groundAspect, spawn.x, spawn.z, yaw, lx, lz)
+            : null;
+        const ideal = shifted ? { x: shifted.x, z: shifted.z } : at(lx, lz);
         if (this.floorY(ideal.x, ideal.z) != null) return ideal;
         const center = at(0, 0);
         for (let step = 1; step <= 5; step += 1) {
@@ -641,7 +972,10 @@ export class SceneWorld {
             seen.add(entry.member);
             const pose = entry.mine ? this.local : this.approach(entry.member, entry.pose, dt);
             const ratio = Number.isFinite(entry.heightRatio) && entry.heightRatio > 0 ? entry.heightRatio : 1;
-            const worldH = PORTRAIT_H;
+            const depth = this.mode === "fixed" && this.groundMark
+                ? gridCompensate(this.groundMark, this.groundAspect, pose.x, pose.z)
+                : 1;
+            const worldH = PORTRAIT_H / this.roomScale * depth;
             const worldW = worldH * (500 * ratio) / 1000 * PORTRAIT_WIDEN;
             let slot = this.portraits.get(entry.member);
             if (!slot) {
@@ -679,16 +1013,12 @@ export class SceneWorld {
                 slot.updated = now;
             }
             slot.mesh.position.set(pose.x, BODY_Y, pose.z);
-            const centerY = slot.mesh.position.y + worldH / 2;
-            if (this.mode === "fixed" && !entry.mine) {
-                const ahead = Math.hypot(this.camera.position.x - this.local.x, this.camera.position.z - this.local.z);
-                const dist = Math.max(ahead, 0.5);
-                slot.mesh.lookAt(pose.x + Math.sin(FIXED_YAW) * dist, centerY, pose.z + Math.cos(FIXED_YAW) * dist);
+            if (this.mode === "fixed") {
+                slot.mesh.quaternion.copy(this.camera.quaternion);
             } else {
+                const centerY = slot.mesh.position.y + worldH / 2;
                 slot.mesh.lookAt(this.camera.position.x, centerY, this.camera.position.z);
             }
-            const lean = this.mode === "fixed" ? this.pitch : 0;
-            if (lean !== 0) slot.mesh.rotateX(-lean);
             slot.mesh.scale.set(worldW, worldH / 2, 1);
             slot.mesh.userData.halfW = worldW / 2;
             slot.mesh.userData.height = worldH;
@@ -732,15 +1062,18 @@ export class SceneWorld {
         return current;
     }
 
-    /** 播放时的悬浮提示：地上是前往的虚线，角色是热区虚线框。 */
-    showHover(hit: WalkHit | null): void {
+    /** 播放时的悬浮提示：地上是前往的虚线，角色是热区虚线框。指到走不到的地方时，停在最近的可走点。 */
+    showHover(ndc: { x: number; y: number } | null): void {
         this.moveLine.visible = false;
         this.goalRing.visible = false;
         this.focusBox.visible = false;
         const goal = this.localGoal;
-        const aimed = !goal && hit?.kind === "ground" && hit.point
-            ? this.reachable(this.local.x, this.local.z, hit.point.x, hit.point.z)
-            : null;
+        const hit = !goal && ndc ? this.pick(ndc.x, ndc.y) : null;
+        if (hit?.kind === "person" && hit.member != null) {
+            this.showFocus(hit.member);
+            return;
+        }
+        const aimed = !goal && ndc ? this.moveSpot(ndc.x, ndc.y) : null;
         const target = goal ?? aimed;
         if (target) {
             const positions = this.moveLine.geometry.getAttribute("position") as Float32BufferAttribute;
@@ -752,8 +1085,10 @@ export class SceneWorld {
             this.goalRing.position.set(target.x, GROUND_Y, target.z);
             this.goalRing.visible = true;
         }
-        if (goal || hit?.kind !== "person" || hit.member == null) return;
-        const slot = this.portraits.get(hit.member);
+    }
+
+    private showFocus(member: number): void {
+        const slot = this.portraits.get(member);
         if (!slot) return;
         const local = [
             new Vector3(-0.5, 0, 0),
@@ -774,7 +1109,43 @@ export class SceneWorld {
 
     render(blit: boolean): void {
         this.applyCamera();
+        this.camera.userData.viewSize = { width: this.renderer.domElement.width, height: this.renderer.domElement.height };
+        this.content.traverse((obj) => {
+            const mesh = obj as Mesh;
+            if (mesh.isMesh && mesh.userData.backdrop) syncBackdrop(mesh, this.camera);
+        });
+        const elapsed = this.clock.getElapsedTime();
+        const viewWidth = this.renderer.domElement.width;
+        const viewHeight = this.renderer.domElement.height;
+        if (this.envMesh.visible && this.envMaterial) {
+            this.envMaterial.uniforms.uTime.value = elapsed;
+            const resolution = this.envMaterial.uniforms.uResolution.value as Vector2;
+            resolution.set(viewWidth, viewHeight);
+            const film = this.camera.userData.film as FilmFrame | undefined;
+            const locked = Boolean(this.camera.userData.filmLocked);
+            this.envMaterial.uniforms.uZoom.value = locked ? film?.zoom ?? 1 : 1;
+            const center = this.envMaterial.uniforms.uCenter.value as Vector2;
+            center.set(locked ? film?.x ?? 0 : 0, locked ? film?.y ?? 0 : 0);
+            (this.envMaterial.uniforms.uFocus.value as Vector3).copy(this.focus);
+            this.envMesh.position.copy(this.camera.position);
+        }
+        for (const material of this.objectShaders) {
+            material.uniforms.uTime.value = elapsed;
+            const resolution = material.uniforms.uResolution.value as Vector2;
+            resolution.set(viewWidth, viewHeight);
+        }
+        this.renderer.initTexture(this.whiteMap);
         this.renderer.render(this.scene, this.camera);
+        if (this.envWatch) {
+            this.envWatch = false;
+            if (this.envMesh.visible) {
+                this.scene.background = null;
+                if (this.envFailed) {
+                    this.envFailed = false;
+                    this.status("");
+                }
+            }
+        }
         if (!blit || !MainCanvas) return;
         MainCanvas.drawImage(this.renderer.domElement, 0, 0, 1000, 1000);
     }
@@ -831,6 +1202,143 @@ export class SceneWorld {
             }
         }
         return null;
+    }
+
+    /** 光标落到最近的可走点，再沿直线停在墙前面。点空白或障碍时也有落点。 */
+    moveSpot(ndcX: number, ndcY: number): { x: number; z: number } | null {
+        const hit = this.pick(ndcX, ndcY);
+        if (hit?.kind === "person") return null;
+        const aim = hit?.kind === "ground" && hit.point
+            ? { x: hit.point.x, z: hit.point.z }
+            : this.floorAim(ndcX, ndcY);
+        if (!aim) return null;
+        const near = this.nearestWalkable(aim.x, aim.z);
+        if (!near) return null;
+        const spot = this.reachable(this.local.x, this.local.z, near.x, near.z);
+        if (this.walkableAt(spot.x, spot.z)) return spot;
+        return this.walkableAt(near.x, near.z) ? near : null;
+    }
+
+    private floorAim(ndcX: number, ndcY: number): { x: number; z: number } | null {
+        this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
+        const origin = this.raycaster.ray.origin;
+        const dir = this.raycaster.ray.direction;
+        if (Math.abs(dir.y) < 1e-5) return null;
+        const t = -origin.y / dir.y;
+        if (!(t >= 0)) return null;
+        const x = origin.x + dir.x * t;
+        const z = origin.z + dir.z * t;
+        if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+        return { x, z };
+    }
+
+    private nearestWalkable(x: number, z: number): { x: number; z: number } | null {
+        if (this.walkableAt(x, z)) return { x, z };
+        if (this.fallback.visible) {
+            const clamped = { x: Math.min(5, Math.max(-5, x)), z: Math.min(5, Math.max(-5, z)) };
+            return this.walkableAt(clamped.x, clamped.z) ? clamped : null;
+        }
+        this.content.updateWorldMatrix(true, true);
+        let best: { x: number; z: number } | null = null;
+        let bestD = Infinity;
+        const take = (px: number, pz: number) => {
+            if (!this.walkableAt(px, pz)) return;
+            const dist = (px - x) ** 2 + (pz - z) ** 2;
+            if (dist < bestD) {
+                bestD = dist;
+                best = { x: px, z: pz };
+            }
+        };
+        if (this.roomBoxAtOrigin() && this.floorPoly.length >= 3) {
+            const on = closestPointInPoly(x, z, this.floorPoly);
+            take(on.x, on.z);
+            const inside = nudgeToward(this.floorPoly, on, 0.05, true);
+            take(inside.x, inside.z);
+        } else {
+            this.closestOnGrounds(x, z, take);
+        }
+        for (const loop of this.blockOutlines()) {
+            for (let i = 0; i < loop.length; i++) {
+                const a = loop[i];
+                const b = loop[(i + 1) % loop.length];
+                const edge = closestOnSegment(x, z, a.x, a.z, b.x, b.z);
+                const out = nudgeToward(loop, edge, 0.08, false);
+                take(out.x, out.z);
+            }
+        }
+        if (best) return best;
+        return this.alongWalk(x, z);
+    }
+
+    private closestOnGrounds(x: number, z: number, take: (px: number, pz: number) => void): void {
+        const corner = new Vector3();
+        for (const obj of this.surfaces) {
+            obj.traverse((child) => {
+                const mesh = child as Mesh;
+                if (!mesh.isMesh || mesh.userData.block || this.roleOf(mesh) !== "ground") return;
+                const pos = mesh.geometry.getAttribute("position");
+                const index = mesh.geometry.getIndex();
+                if (!pos) return;
+                mesh.updateWorldMatrix(true, false);
+                const at = (i: number) => {
+                    corner.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+                    return { x: corner.x, z: corner.z };
+                };
+                const tri = (ia: number, ib: number, ic: number) => {
+                    const a = at(ia);
+                    const b = at(ib);
+                    const c = at(ic);
+                    const point = closestOnTri(x, z, a, b, c);
+                    take(point.x, point.z);
+                    const into = nudgeToward([a, b, c], point, 0.05, true);
+                    take(into.x, into.z);
+                };
+                if (index) {
+                    for (let i = 0; i < index.count; i += 3) tri(index.getX(i), index.getX(i + 1), index.getX(i + 2));
+                } else {
+                    for (let i = 0; i + 2 < pos.count; i += 3) tri(i, i + 1, i + 2);
+                }
+            });
+        }
+    }
+
+    private blockOutlines(): { x: number; z: number }[][] {
+        const outlines: { x: number; z: number }[][] = [];
+        const corner = new Vector3();
+        for (const obj of this.surfaces) {
+            obj.traverse((child) => {
+                const mesh = child as Mesh;
+                if (!mesh.isMesh || !mesh.userData.block) return;
+                const pos = mesh.geometry.getAttribute("position");
+                if (!pos || pos.count < 4) return;
+                mesh.updateWorldMatrix(true, false);
+                const loop: { x: number; z: number }[] = [];
+                for (let i = 0; i < 4; i++) {
+                    corner.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+                    loop.push({ x: corner.x, z: corner.z });
+                }
+                outlines.push(loop);
+            });
+        }
+        return outlines;
+    }
+
+    /** 从脚下朝目标找最后一个还能站住的点。几何没夹到时用这个。 */
+    private alongWalk(x: number, z: number): { x: number; z: number } | null {
+        if (!this.walkableAt(this.local.x, this.local.z)) return null;
+        let near = 0;
+        let far = 1;
+        for (let i = 0; i < 8; i++) {
+            const mid = (near + far) / 2;
+            const px = this.local.x + (x - this.local.x) * mid;
+            const pz = this.local.z + (z - this.local.z) * mid;
+            if (this.walkableAt(px, pz)) near = mid;
+            else far = mid;
+        }
+        return {
+            x: this.local.x + (x - this.local.x) * near,
+            z: this.local.z + (z - this.local.z) * near,
+        };
     }
 
     /** 从脚下水平射向目标。墙和陡面挡住时，停在障碍前面。 */
@@ -899,7 +1407,8 @@ export class SceneWorld {
 
     walkableAt(x: number, z: number): boolean {
         if (this.fallback.visible) return Math.abs(x) <= 5 && Math.abs(z) <= 5;
-        if (this.roomBoxAtOrigin() && pointOnFloor(x, z)) return true;
+        if (this.blockedAt(x, z)) return false;
+        if (this.roomBoxAtOrigin() && this.floorPoly.length >= 3 && pointInPoly(x, z, this.floorPoly)) return true;
         const origin = new Vector3(x, 6, z);
         this.raycaster.set(origin, new Vector3(0, -1, 0));
         const hits = this.raycaster.intersectObjects(this.surfaces, true);
@@ -912,8 +1421,19 @@ export class SceneWorld {
         });
     }
 
+    private blockedAt(x: number, z: number): boolean {
+        this.raycaster.set(new Vector3(x, 6, z), new Vector3(0, -1, 0));
+        const hits = this.raycaster.intersectObjects(this.surfaces, true);
+        for (const hit of hits) {
+            if (hit.object.userData.block) return true;
+            const role = this.roleOf(hit.object);
+            if (role === "ground") return false;
+        }
+        return false;
+    }
+
     private roomBoxAtOrigin(): boolean {
-        const box = [...this.nodes.values()].find((obj) => obj.userData.kind === "roomBox");
+        const box = [...this.nodes.values()].find((obj) => obj.userData.kind === "roomBox" || obj.userData.kind === "fixedRoom");
         if (!box || box.parent !== this.content) return false;
         const near = (value: number, expected: number) => Math.abs(value - expected) < 1e-3;
         return near(box.position.x, 0) && near(box.position.y, 0) && near(box.position.z, 0)
@@ -945,7 +1465,7 @@ export class SceneWorld {
         }
     }
 
-    private addNode(node: SceneNode, generation: number, lit: boolean): void {
+    private addNode(node: SceneNode, generation: number): void {
         if (node.kind === "skybox") {
             if (!node.url) return;
             const group = new Group();
@@ -954,41 +1474,73 @@ export class SceneWorld {
             this.content.add(group);
             this.nodes.set(node.id, group);
             this.loader.load(onlineAsset(node.url), (texture) => {
-                if (generation !== this.loadGeneration) {
+                if (generation !== this.loadGeneration || !imageReady(texture)) {
                     texture.dispose();
                     return;
                 }
                 texture.colorSpace = SRGBColorSpace;
+                this.trackTexture(texture, node.url);
                 texture.mapping = EquirectangularReflectionMapping;
                 if (this.sky && this.sky !== texture) this.sky.dispose();
                 this.sky = texture;
-                this.scene.background = texture;
                 this.scene.backgroundRotation.set(0, node.rotation.y, 0);
+                this.showBackground();
             }, undefined, () => this.status("天空盒加载失败，需要全景图允许跨域"));
             return;
         }
-        if (node.kind === "roomBox") {
+        if (isRoomKind(node.kind)) {
             if (!node.url) return;
             const group = new Group();
             group.userData.nodeId = node.id;
-            group.userData.kind = "roomBox";
+            group.userData.kind = node.kind;
             this.content.add(group);
             this.nodes.set(node.id, group);
+            if (node.kind === "fixedRoom" && node.farUrl) {
+                const farUrl = node.farUrl;
+                const distance = clampFarDistance(node.farDistance);
+                this.loader.load(onlineAsset(farUrl), (texture) => {
+                    if (generation !== this.loadGeneration || !imageReady(texture)) {
+                        texture.dispose();
+                        return;
+                    }
+                    const plate = farBackdrop(texture, distance, this.roomPitch, this.roomFov);
+                    plate.userData.nodeId = node.id;
+                    group.add(plate);
+                }, undefined, () => this.status("远景加载失败，需要图片允许跨域"));
+            }
             this.loader.load(onlineAsset(node.url), (texture) => {
-                if (generation !== this.loadGeneration) {
+                if (generation !== this.loadGeneration || !imageReady(texture)) {
                     texture.dispose();
                     return;
                 }
-                for (const mesh of buildRoomBox(node, texture)) {
+                texture.colorSpace = SRGBColorSpace;
+                this.trackTexture(texture, node.url);
+                for (const mesh of buildRoomBox(node, texture, this.roomPitch, this.roomFov)) {
+                    const loop = mesh.userData.floorLoop as { x: number; z: number }[] | undefined;
+                    if (loop) {
+                        this.floorPoly = loop;
+                        const limit = mesh.userData.roomLimit;
+                        if (typeof limit === "number" && Number.isFinite(limit)) this.roomLimit = limit;
+                        const mark = mesh.userData.groundMark as RoomMark | undefined;
+                        if (mark) {
+                            this.groundMark = mark;
+                            const aspect = mesh.userData.imageAspect;
+                            this.groundAspect = typeof aspect === "number" && aspect > 0 ? aspect : 1;
+                            this.spawnStamp = "";
+                            if (this.spawnArea) this.applySpawn(this.spawnArea);
+                        }
+                    }
                     mesh.userData.nodeId = node.id;
                     group.add(mesh);
+                    if (mesh.userData.backdrop) continue;
+                    if (!mesh.userData.block && this.usesPbr(node)) this.usePbr(mesh);
                     this.surfaces.push(mesh);
                 }
             }, undefined, () => this.status("背景图加载失败，需要图片允许跨域"));
             return;
         }
         if (node.kind === "mesh") {
-            this.addMesh(node, generation, lit);
+            this.addMesh(node, generation);
             return;
         }
         if (node.kind === "light") {
@@ -1008,15 +1560,17 @@ export class SceneWorld {
         if (node.kind === "image") {
             if (!node.url) return;
             this.loader.load(onlineAsset(node.url), (texture) => {
-                if (generation !== this.loadGeneration) {
+                if (generation !== this.loadGeneration || !imageReady(texture)) {
                     texture.dispose();
                     return;
                 }
                 texture.colorSpace = SRGBColorSpace;
+                this.trackTexture(texture, node.url);
                 const geo = new PlaneGeometry(1.2, 1.6);
                 if (node.role === "ground") geo.rotateX(-Math.PI / 2);
                 else geo.translate(0, 0.8, 0);
-                const mesh = new Mesh(geo, this.surfaceMaterial(node, lit, texture));
+                const mesh = new Mesh(geo, this.surfaceMaterial(node, texture));
+                this.useMap(mesh, texture);
                 mesh.userData.role = node.role;
                 mesh.userData.nodeId = node.id;
                 group.userData.body = mesh;
@@ -1030,12 +1584,12 @@ export class SceneWorld {
                 obj.userData.role = node.role;
                 obj.userData.nodeId = node.id;
             });
-            if (!lit) useUnlit(gltf.scene);
+            if (!this.usesPbr(node)) useUnlit(gltf.scene);
             group.add(gltf.scene);
         }, undefined, () => this.status("模型加载失败，只接受允许跨域的 glTF / GLB"));
     }
 
-    private addMesh(node: SceneNode, generation: number, lit: boolean): void {
+    private addMesh(node: SceneNode, generation: number): void {
         const group = new Group();
         group.userData.nodeId = node.id;
         group.userData.kind = "mesh";
@@ -1044,7 +1598,7 @@ export class SceneWorld {
         const geometry = shape === "sphere" ? new SphereGeometry(0.5, 24, 16)
             : shape === "plane" ? new PlaneGeometry(1, 1)
             : new BoxGeometry(1, 1, 1);
-        const surface = this.surfaceMaterial(node, lit, null);
+        const surface = this.surfaceMaterial(node, null);
         const mesh = new Mesh(geometry, surface);
         mesh.userData.role = node.role;
         mesh.userData.nodeId = node.id;
@@ -1055,21 +1609,44 @@ export class SceneWorld {
         if (node.role === "ground" || node.role === "wall" || node.role === "byNormal") this.surfaces.push(mesh);
         if (!node.url) return;
         this.loader.load(onlineAsset(node.url), (texture) => {
-            if (generation !== this.loadGeneration) {
+            if (generation !== this.loadGeneration || !imageReady(texture)) {
                 texture.dispose();
                 return;
             }
             texture.colorSpace = SRGBColorSpace;
+            this.trackTexture(texture, node.url);
             surface.map = texture;
             surface.needsUpdate = true;
+            this.useMap(mesh, texture);
         }, undefined, () => this.status("贴图加载失败，需要图片允许跨域"));
     }
 
-    private surfaceMaterial(node: SceneNode, lit: boolean, map: Texture | null): MeshBasicMaterial | MeshStandardMaterial {
+    private usesPbr(node: SceneNode): boolean {
+        return node.materialType === "pbr";
+    }
+
+    private usePbr(mesh: Mesh): void {
+        const current = mesh.material;
+        if (Array.isArray(current) || current instanceof MeshStandardMaterial) return;
+        const mapped = current as Material & { map?: Texture | null; color?: Color };
+        mesh.material = new MeshStandardMaterial({
+            map: mapped.map instanceof Texture ? mapped.map : null,
+            color: mapped.color instanceof Color ? mapped.color.clone() : new Color("#ffffff"),
+            roughness: 1,
+            metalness: 0,
+            side: current.side,
+            transparent: current.transparent,
+            alphaTest: current.alphaTest,
+            depthWrite: current.depthWrite,
+        });
+        current.dispose();
+    }
+
+    private surfaceMaterial(node: SceneNode, map: Texture | null): MeshBasicMaterial | MeshStandardMaterial {
         const material = node.material ?? (node.kind === "image" ? defaultImageMaterial() : defaultMaterial());
         const side = node.kind === "image" || node.shape === "plane" ? DoubleSide : FrontSide;
         const transparent = node.kind === "image";
-        if (!lit) {
+        if (!this.usesPbr(node)) {
             return new MeshBasicMaterial({
                 map,
                 color: material.color,
@@ -1129,10 +1706,8 @@ export class SceneWorld {
 
     private faceImage(node: SceneNode, obj: Object3D): void {
         if (node.kind !== "image" || node.role === "ground") return;
-        const facing = node.facing === "camera" || node.facing === "upright" || node.facing === "plane"
-            ? node.facing
-            : node.billboard ? "camera" : "plane";
-        if (facing === "plane") return;
+        if (node.facing === "plane") return;
+        const facing = node.facing;
         this.facePoint.set(
             this.camera.position.x,
             facing === "upright" ? obj.position.y : this.camera.position.y,
@@ -1167,15 +1742,106 @@ export class SceneWorld {
         if (markerMaterial instanceof MeshBasicMaterial && node.color) markerMaterial.color.set(node.color);
     }
 
+    private syncShader(node: SceneNode, root: Object3D): void {
+        if (node.kind !== "mesh" && node.kind !== "image" && node.kind !== "model" && !isRoomKind(node.kind)) return;
+        const source = node.materialType === "shader" && node.shader?.trim() ? node.shader : "";
+        const mapKey = source ? `${shaderMapKey(node.maps)}\0${samplerKey(source)}` : "";
+        if (source) this.shaderLabels.set(source, node.name?.trim() || SHADE_NAME[node.kind] || "对象");
+        root.traverse((obj) => {
+            const mesh = obj as Mesh;
+            if (!mesh.isMesh || mesh.userData.block || mesh.userData.backdrop) return;
+            if (mesh.userData.shaderSource !== source) {
+                this.applyObjectShader(mesh, source);
+                mesh.userData.shaderSource = source;
+                mesh.userData.shaderMapKey = "";
+            }
+            if (!source || mesh.userData.shaderMapKey === mapKey) return;
+            mesh.userData.shaderMapKey = mapKey;
+            const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const material of list) {
+                if (material instanceof ShaderMaterial) this.attachMaps(material, node.maps ?? [], OBJECT_MAP_RESERVED, source);
+            }
+        });
+    }
+
+    private applyObjectShader(mesh: Mesh, source: string): void {
+        const saved = mesh.userData.standardMaterial as Material | Material[] | undefined;
+        if (!source) {
+            if (!saved) return;
+            this.disposeShaders(mesh.material, saved);
+            mesh.material = saved;
+            delete mesh.userData.standardMaterial;
+            return;
+        }
+        if (!saved) mesh.userData.standardMaterial = mesh.material;
+        const basis = mesh.userData.standardMaterial as Material | Material[];
+        const list = Array.isArray(basis) ? basis : [basis];
+        this.disposeShaders(mesh.material, basis);
+        const shaders = list.map((item) => this.objectShader(source, item));
+        mesh.material = Array.isArray(basis) ? shaders : shaders[0];
+        for (const item of shaders) this.objectShaders.add(item);
+    }
+
+    private objectShader(source: string, basis: Material): ShaderMaterial {
+        const mapped = basis as Material & { map?: Texture | null };
+        const map = mapped.map instanceof Texture ? mapped.map : this.whiteMap;
+        return new ShaderMaterial({
+            uniforms: {
+                uTime: { value: 0 },
+                uResolution: { value: new Vector2(this.renderer.domElement.width, this.renderer.domElement.height) },
+                uMap: { value: map },
+            },
+            vertexShader: OBJECT_VERTEX,
+            fragmentShader: source,
+            side: basis.side,
+            transparent: basis.transparent,
+            depthWrite: basis.depthWrite,
+            depthTest: true,
+            toneMapped: false,
+        });
+    }
+
+    private disposeShaders(current: Material | Material[], keep: Material | Material[]): void {
+        const kept = new Set(Array.isArray(keep) ? keep : [keep]);
+        const list = Array.isArray(current) ? current : [current];
+        for (const item of list) {
+            if (kept.has(item) || !(item instanceof ShaderMaterial)) continue;
+            this.releaseMaps(item);
+            this.objectShaders.delete(item);
+            item.dispose();
+        }
+    }
+
+    /** 贴图晚到时，已经换上的着色器也要能读到这张图。 */
+    private useMap(mesh: Mesh, texture: Texture): void {
+        const live = mesh.material;
+        if (live instanceof ShaderMaterial) live.uniforms.uMap.value = texture;
+    }
+
     private clear(group: Group): void {
+        this.objectShaders.clear();
+        this.shaderLabels.clear();
         const textures = new Set<Texture>();
+        const take = (mat: Material): void => {
+            const mapped = mat as Material & { map?: unknown };
+            if (mapped.map instanceof Texture && mapped.map !== this.whiteMap) textures.add(mapped.map);
+            if (mat instanceof ShaderMaterial) {
+                const map = mat.uniforms.uMap?.value;
+                if (map instanceof Texture && map !== this.whiteMap) textures.add(map);
+            }
+        };
         for (const child of [...group.children]) {
             child.traverse((obj) => {
                 const mesh = obj as Mesh;
                 if (mesh.geometry) mesh.geometry.dispose();
-                const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+                const saved = mesh.userData.standardMaterial as Material | Material[] | undefined;
+                const mats = new Set<Material>([
+                    ...(Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []),
+                    ...(saved ? (Array.isArray(saved) ? saved : [saved]) : []),
+                ]);
                 for (const mat of mats) {
-                    if ("map" in mat && mat.map instanceof Texture) textures.add(mat.map);
+                    take(mat);
+                    if (mat instanceof ShaderMaterial) this.releaseMaps(mat);
                     mat.dispose();
                 }
             });
@@ -1184,12 +1850,262 @@ export class SceneWorld {
         for (const texture of textures) texture.dispose();
     }
 
+    private applyEnv(source: string | undefined, maps: ShaderMap[] | undefined): void {
+        const raw = source ?? "";
+        const mapKey = raw.trim() ? `${shaderMapKey(maps)}\0${samplerKey(raw)}` : "";
+        if (raw !== this.envSource) {
+            this.envSource = raw;
+            this.envMapKey = "";
+            if (!raw.trim()) {
+                if (this.envMaterial) this.releaseMaps(this.envMaterial);
+                this.envMaterial?.dispose();
+                this.envMaterial = null;
+                this.envMesh.material = this.envBlank;
+                this.envMesh.visible = false;
+                this.envWatch = false;
+                this.showBackground();
+                return;
+            }
+            const previous = this.envMesh.material as Material;
+            if (previous instanceof ShaderMaterial) this.releaseMaps(previous);
+            this.envMaterial = new ShaderMaterial({
+                uniforms: {
+                    uTime: { value: 0 },
+                    uResolution: { value: new Vector2(this.renderer.domElement.width, this.renderer.domElement.height) },
+                    uZoom: { value: 1 },
+                    uCenter: { value: new Vector2() },
+                    uFocus: { value: new Vector3() },
+                },
+                vertexShader: ENV_VERTEX,
+                fragmentShader: raw,
+                side: BackSide,
+                depthWrite: false,
+                depthTest: true,
+                toneMapped: false,
+            });
+            this.envMesh.material = this.envMaterial;
+            if (previous !== this.envBlank) previous.dispose();
+            this.envMesh.visible = true;
+            this.envWatch = true;
+        }
+        if (!this.envMaterial || mapKey === this.envMapKey) return;
+        this.envMapKey = mapKey;
+        this.attachMaps(this.envMaterial, maps ?? [], ENV_MAP_RESERVED, raw);
+    }
+
+    /** 把额外贴图按名字放进着色器。没选图时用空白图，避免采样器落到角色立绘上。 */
+    private attachMaps(material: ShaderMaterial, maps: ShaderMap[], reserved: ReadonlySet<string>, source: string): void {
+        const token = ((material.userData.mapToken as number | undefined) ?? 0) + 1;
+        material.userData.mapToken = token;
+        const previous = (material.userData.boundNames as string[] | undefined) ?? [];
+        const urls = new Map<string, string>();
+        for (const name of samplerNames(source)) {
+            if (reserved.has(name)) continue;
+            urls.set(name, "");
+        }
+        for (const map of maps) {
+            if (reserved.has(map.name) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(map.name)) continue;
+            urls.set(map.name, map.url);
+        }
+        const next: string[] = [];
+        for (const [name, url] of urls) {
+            next.push(name);
+            if (!material.uniforms[name]) material.uniforms[name] = { value: this.whiteMap };
+            if (!url) {
+                const slot = material.uniforms[name];
+                const old = slot.value;
+                if (old !== this.whiteMap) {
+                    slot.value = this.whiteMap;
+                    if (old instanceof Texture) old.dispose();
+                }
+                continue;
+            }
+            const sourceUrl = url;
+            this.loader.load(onlineAsset(sourceUrl), (texture) => {
+                if (material.userData.mapToken !== token || !imageReady(texture)) {
+                    texture.dispose();
+                    return;
+                }
+                texture.colorSpace = SRGBColorSpace;
+                this.trackTexture(texture, sourceUrl);
+                const slot = material.uniforms[name];
+                if (!slot) {
+                    texture.dispose();
+                    return;
+                }
+                const old = slot.value;
+                slot.value = texture;
+                if (old instanceof Texture && old !== this.whiteMap && old !== texture) old.dispose();
+            }, undefined, () => this.status("贴图加载失败，先空着，不会改用角色图"));
+        }
+        for (const name of previous) {
+            if (urls.has(name)) continue;
+            const old = material.uniforms[name]?.value;
+            delete material.uniforms[name];
+            if (old instanceof Texture && old !== this.whiteMap) old.dispose();
+        }
+        material.userData.boundNames = next;
+        this.rememberSamplers(material);
+    }
+
+    /** 采样器是后加进材质的，Three 会沿用第一次编译时的名单，漏掉的就会去采样角色贴图。 */
+    private rememberSamplers(material: ShaderMaterial): void {
+        const props = this.renderer.properties.get(material) as { uniformsList?: unknown };
+        props.uniformsList = null;
+    }
+
+    private syncTextureModes(list: SceneTexture[] | undefined): void {
+        const key = (list ?? []).map((item) => `${item.wrap}\0${item.url}`).join("\n");
+        if (key === this.textureModeKey) return;
+        this.textureModeKey = key;
+        this.textureModes = list ?? [];
+        for (const item of this.liveTextures) this.applyMode(item.texture, item.url);
+    }
+
+    private trackTexture(texture: Texture, url: string): void {
+        this.applyMode(texture, url);
+        this.liveTextures.push({ url, texture });
+    }
+
+    private applyMode(texture: Texture, url: string): void {
+        const saved = this.textureModes.find((item) => sameAsset(item.url, url));
+        const wrap = textureWrap(saved?.wrap ?? "repeat");
+        if (texture.wrapS === wrap && texture.wrapT === wrap) return;
+        texture.wrapS = wrap;
+        texture.wrapT = wrap;
+        texture.needsUpdate = true;
+    }
+
+    private releaseMaps(material: ShaderMaterial): void {
+        material.userData.mapToken = ((material.userData.mapToken as number | undefined) ?? 0) + 1;
+        const names = (material.userData.boundNames as string[] | undefined) ?? [];
+        for (const name of names) {
+            const old = material.uniforms[name]?.value;
+            delete material.uniforms[name];
+            if (old instanceof Texture && old !== this.whiteMap) old.dispose();
+        }
+        material.userData.boundNames = [];
+    }
+
+    /** 环境着色器盖住画面时，保留已加载的全景图，但不把它铺到背景上。 */
+    private showBackground(): void {
+        if (this.envMesh.visible) return;
+        this.scene.background = this.sky ?? this.skyColor;
+    }
+
     private clearSky(): void {
         if (this.sky) {
             this.sky.dispose();
             this.sky = null;
         }
-        this.scene.background = this.skyColor;
         this.scene.backgroundRotation.set(0, 0, 0);
+        this.showBackground();
     }
+}
+
+function imageReady(texture: Texture): boolean {
+    const image = texture.image as { naturalWidth?: number; width?: number } | null | undefined;
+    if (!image) return false;
+    const width = image.naturalWidth ?? image.width ?? 0;
+    return width > 0;
+}
+
+function samplerNames(source: string): string[] {
+    const names: string[] = [];
+    const pattern = /uniform\s+sampler2D\s+([A-Za-z_][A-Za-z0-9_]*)/g;
+    let found = pattern.exec(source);
+    while (found) {
+        names.push(found[1]);
+        found = pattern.exec(source);
+    }
+    return names;
+}
+
+function samplerKey(source: string): string {
+    return samplerNames(source).join(",");
+}
+
+function shaderMapKey(maps: ShaderMap[] | undefined): string {
+    return (maps ?? []).map((item) => `${item.name}\0${item.url}`).join("\n");
+}
+
+function textureWrap(mode: WrapMode) {
+    if (mode === "clamp") return ClampToEdgeWrapping;
+    if (mode === "mirror") return MirroredRepeatWrapping;
+    return RepeatWrapping;
+}
+
+function closestPointInPoly(x: number, z: number, poly: { x: number; z: number }[]): { x: number; z: number } {
+    if (pointInPoly(x, z, poly)) return { x, z };
+    let best = poly[0];
+    let bestD = Infinity;
+    for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const point = closestOnSegment(x, z, a.x, a.z, b.x, b.z);
+        const dist = (point.x - x) ** 2 + (point.z - z) ** 2;
+        if (dist < bestD) {
+            bestD = dist;
+            best = point;
+        }
+    }
+    return best;
+}
+
+function closestOnTri(
+    x: number,
+    z: number,
+    a: { x: number; z: number },
+    b: { x: number; z: number },
+    c: { x: number; z: number },
+): { x: number; z: number } {
+    const inside = (px: number, pz: number, from: { x: number; z: number }, to: { x: number; z: number }, other: { x: number; z: number }) => {
+        const ex = to.x - from.x;
+        const ez = to.z - from.z;
+        const crossP = ex * (pz - from.z) - ez * (px - from.x);
+        const crossO = ex * (other.z - from.z) - ez * (other.x - from.x);
+        return crossP * crossO >= 0;
+    };
+    if (inside(x, z, a, b, c) && inside(x, z, b, c, a) && inside(x, z, c, a, b)) return { x, z };
+    const edges = [
+        closestOnSegment(x, z, a.x, a.z, b.x, b.z),
+        closestOnSegment(x, z, b.x, b.z, c.x, c.z),
+        closestOnSegment(x, z, c.x, c.z, a.x, a.z),
+    ];
+    let best = edges[0];
+    let bestD = Infinity;
+    for (const point of edges) {
+        const dist = (point.x - x) ** 2 + (point.z - z) ** 2;
+        if (dist < bestD) {
+            bestD = dist;
+            best = point;
+        }
+    }
+    return best;
+}
+
+function closestOnSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): { x: number; z: number } {
+    const abx = bx - ax;
+    const abz = bz - az;
+    const len2 = abx * abx + abz * abz;
+    if (len2 < 1e-8) return { x: ax, z: az };
+    const t = Math.min(1, Math.max(0, ((px - ax) * abx + (pz - az) * abz) / len2));
+    return { x: ax + abx * t, z: az + abz * t };
+}
+
+/** toward 为真时朝多边形内部挪，否则朝外挪。 */
+function nudgeToward(poly: { x: number; z: number }[], point: { x: number; z: number }, dist: number, toward: boolean): { x: number; z: number } {
+    let cx = 0;
+    let cz = 0;
+    for (const item of poly) {
+        cx += item.x;
+        cz += item.z;
+    }
+    cx /= poly.length;
+    cz /= poly.length;
+    const dx = toward ? cx - point.x : point.x - cx;
+    const dz = toward ? cz - point.z : point.z - cz;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-4) return point;
+    return { x: point.x + (dx / len) * dist, z: point.z + (dz / len) * dist };
 }

@@ -1,9 +1,10 @@
-import { editCorners } from "./editor/corners";
+import { editBlocks, editCorners, editFarWall } from "./editor/corners";
+import type { RoomMark } from "./scene/roomBox";
 import { EditorPanel, SPAWN_ID } from "./editor/panel";
-import { FLOOR_D } from "./scene/roomBox";
 import { SceneWorld } from "./scene/world";
 import { cloneScene, moveNodeInScene, newLight, newMesh, newNode, publishRoomScene, readPose, readRoomScene, spawnTransform, writeLocalPose } from "./sync/sceneData";
-import { DEFAULT_FIXED_PITCH, MAX_LIGHTS, MAX_NODES, PITCH_MAX, PITCH_MIN, type ImageFacing, type LightType, type MeshMaterial, type MeshShape, type NodeRole, type SceneData, type SceneMode, type ScenePose, type SceneSpawn } from "./types";
+import { sameAsset } from "./assetUrl";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, DEFAULT_FIXED_PITCH, DEFAULT_FOV, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SHADER_MAPS, clampRoomScale, defaultCorners, isRoomKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderMap, type WrapMode } from "./types";
 
 let suppressBody = false;
 let hiddenFootName: string | null = null;
@@ -85,7 +86,6 @@ export class SceneApp {
     private draft: SceneData | null = null;
     private editing = false;
     private classic = false;
-    private placingSpawn = false;
     private selected: string | null = null;
     private anchored = false;
     private roomName = "";
@@ -102,11 +102,12 @@ export class SceneApp {
             select: (id) => this.selectNode(id),
             addImage: (url, role) => this.add("image", url, role),
             addModel: (url, role) => this.add("model", url, role),
-            addRoom: (url) => this.addRoom(url),
+            addRoom: (url, kind) => this.addRoom(url, kind),
             addSky: (url) => this.addSky(url),
             addMesh: (shape, role) => this.addMesh(shape, role),
             addLight: (light) => this.addLight(light),
             reconfigureRoom: (id) => this.reconfigureRoom(id),
+            markBlocks: (id) => this.markBlocks(id),
             setRole: (id, role) => this.setRole(id, role),
             setShape: (id, shape) => this.setShape(id, shape),
             setMaterial: (id, material) => this.setMaterial(id, material),
@@ -119,6 +120,10 @@ export class SceneApp {
             setMode: (mode) => this.world.setMode(mode),
             setSceneMode: (mode) => this.setSceneMode(mode),
             setFixedPitch: (pitch) => this.setFixedPitch(pitch),
+            setFov: (fov) => this.setFov(fov),
+            setRoomScale: (id, roomScale) => this.setRoomScale(id, roomScale),
+            setFar: (id, url) => this.setFar(id, url),
+            setFarDistance: (id, distance) => this.setFarDistance(id, distance),
             finishSetup: () => this.finishSetup(),
             remove: (id) => this.remove(id),
             moveNode: (id, parentId, index) => this.moveNode(id, parentId, index),
@@ -127,6 +132,12 @@ export class SceneApp {
             resetLineup: () => this.resetLineup(),
             setFacing: (id, facing) => this.setFacing(id, facing),
             replaceScene: (scene) => this.replaceScene(scene),
+            setEnv: (source) => this.setEnv(source),
+            setTexture: (url, wrap) => this.setTexture(url, wrap),
+            setEnvMaps: (maps) => this.setEnvMaps(maps),
+            setMaterialType: (id, type) => this.setMaterialType(id, type),
+            setShader: (id, source) => this.setShader(id, source),
+            setShaderMaps: (id, maps) => this.setShaderMaps(id, maps),
         });
         this.world.attachPreview(this.panel.previewBody);
         this.world.setStatus((text) => this.panel.message(text));
@@ -179,7 +190,7 @@ export class SceneApp {
         this.world.sync(scene, this.editing);
         this.anchor(scene);
         this.world.showEditorCanvas(this.editing, this.panel.stage);
-        const spawn = scene.spawn ?? defaultSpawn(scene);
+        const spawn = this.entranceOf(scene);
         const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
         const entries = roster.flatMap((character) => {
             const source = portraitSource(character);
@@ -187,8 +198,10 @@ export class SceneApp {
             const mine = character.IsPlayer();
             const index = roster.findIndex((item) => item.MemberNumber === character.MemberNumber);
             const saved = mine ? this.world.local : readPose(character.MapData);
-            const spot = this.world.lineupPoint(spawn, index, roster.length);
-            const pose = saved ?? { x: spot.x, y: 0, z: spot.z, yaw: spawn.yaw };
+            const pose = saved ?? (spawn
+                ? { ...this.world.lineupPoint(spawn, index, roster.length), y: 0, yaw: spawn.rotation.y }
+                : null);
+            if (!pose) return [];
             return [{
                 member: character.MemberNumber,
                 pose,
@@ -203,7 +216,7 @@ export class SceneApp {
         if (this.editing) this.world.showHover(null);
         else {
             const ndc = ndcFromGame();
-            this.world.showHover(ndc && !this.world.dragged ? this.world.pick(ndc.x, ndc.y) : null);
+            this.world.showHover(ndc && !this.world.dragged ? ndc : null);
         }
         this.world.render(!this.editing);
         this.sendMotion();
@@ -240,10 +253,8 @@ export class SceneApp {
             if (character) ChatRoomFocusCharacter(character);
             return;
         }
-        if (hit?.kind === "ground" && hit.point) {
-            const spot = this.world.reachable(this.world.local.x, this.world.local.z, hit.point.x, hit.point.z);
-            this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
-        }
+        const spot = this.world.moveSpot(ndc.x, ndc.y);
+        if (spot) this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
     }
 
     private viewScene(): SceneData | null {
@@ -254,7 +265,6 @@ export class SceneApp {
         if (!ChatRoomPlayerIsAdmin()) return;
         this.editing = !this.editing;
         this.classic = false;
-        this.placingSpawn = false;
         this.world.localGoal = null;
         if (this.editing) {
             const existing = readRoomScene();
@@ -283,18 +293,126 @@ export class SceneApp {
     private setSceneMode(mode: SceneMode): void {
         if (!this.draft) return;
         this.draft.mode = mode;
+        const removed = this.dropOtherRoom(mode);
         this.world.setSceneMode(mode);
-        if (mode === "fixed") this.world.setPitch(this.draft.pitch ?? this.world.pitch);
-        if (!this.settingUp) return;
+        if (mode === "fixed") {
+            this.world.setPitch(this.draft.pitch ?? DEFAULT_FIXED_PITCH);
+            this.world.setFov(this.draft.fov ?? DEFAULT_FOV);
+        }
+        if (removed) this.world.invalidate();
+        if (!this.settingUp) {
+            if (removed) this.panel.message(mode === "fixed" ? "已删除房间盒。固定视角只用房间背景。" : "已删除房间背景。自由视角只用房间盒。");
+            return;
+        }
         if (mode === "free") this.finishSetup();
-        else this.panel.showBackgroundStep();
+        else {
+            this.panel.showBackgroundStep();
+            this.panel.message("选一张背景图，接着标地面和身高。");
+        }
+    }
+
+    /** 固定视角只留房间背景，自由视角只留房间盒。 */
+    private dropOtherRoom(mode: SceneMode): boolean {
+        if (!this.draft) return false;
+        const kind = mode === "fixed" ? "roomBox" : "fixedRoom";
+        const gone = new Set(this.draft.nodes.filter((node) => node.kind === kind).map((node) => node.id));
+        if (gone.size === 0) return false;
+        for (const node of this.draft.nodes) {
+            if (node.parent && gone.has(node.parent)) delete node.parent;
+        }
+        this.draft.nodes = this.draft.nodes.filter((node) => !gone.has(node.id));
+        if (this.selected && gone.has(this.selected)) {
+            this.selected = null;
+            this.world.select(null);
+        }
+        return true;
+    }
+
+    private setEnv(source: string): void {
+        if (!this.draft) return;
+        const text = source.slice(0, MAX_ENV_SHADER);
+        if (text.trim()) this.draft.env = text;
+        else delete this.draft.env;
+        if (source.length > MAX_ENV_SHADER) this.panel.message(`环境着色器只保留前 ${MAX_ENV_SHADER} 个字符`);
+    }
+
+    private setTexture(url: string, wrap: WrapMode): void {
+        if (!this.draft || !url.trim()) return;
+        const next = { url: url.trim().slice(0, 500), wrap: wrap === "clamp" || wrap === "mirror" ? wrap : "repeat" as WrapMode };
+        const list = this.draft.textures ? [...this.draft.textures] : [];
+        const index = list.findIndex((item) => sameAsset(item.url, next.url));
+        if (index >= 0) list[index] = next;
+        else list.push(next);
+        this.draft.textures = list;
+    }
+
+    private setEnvMaps(maps: ShaderMap[]): void {
+        if (!this.draft) return;
+        const next = cleanMaps(maps);
+        if (next.length) this.draft.envMaps = next;
+        else delete this.draft.envMaps;
+    }
+
+    private setMaterialType(id: string, type: MaterialType): void {
+        const node = this.draft?.nodes.find((item) => item.id === id);
+        if (!node || !shadable(node.kind)) return;
+        node.materialType = type;
+    }
+
+    private setShader(id: string, source: string): void {
+        const node = this.draft?.nodes.find((item) => item.id === id);
+        if (!node || !shadable(node.kind)) return;
+        const text = source.slice(0, MAX_ENV_SHADER);
+        if (text.trim()) node.shader = text;
+        else delete node.shader;
+        if (source.length > MAX_ENV_SHADER) this.panel.message(`着色器只保留前 ${MAX_ENV_SHADER} 个字符`);
+    }
+
+    private setShaderMaps(id: string, maps: ShaderMap[]): void {
+        const node = this.draft?.nodes.find((item) => item.id === id);
+        if (!node || !shadable(node.kind)) return;
+        const next = cleanMaps(maps);
+        if (next.length) node.maps = next;
+        else delete node.maps;
     }
 
     private setFixedPitch(pitch: number): void {
         if (!this.draft) return;
-        const next = Math.min(PITCH_MAX, Math.max(PITCH_MIN, pitch));
+        const next = Math.min(FIXED_PITCH_MAX, Math.max(FIXED_PITCH_MIN, pitch));
         this.draft.pitch = next;
-        this.world.setPitch(next);
+        if (this.draft.mode === "fixed") this.world.setPitch(next);
+        this.world.invalidate();
+    }
+
+    private setFov(fov: number): void {
+        if (!this.draft || !Number.isFinite(fov)) return;
+        this.draft.fov = Math.min(FOV_MAX, Math.max(FOV_MIN, fov));
+        if (this.draft.mode === "fixed") this.world.setFov(this.draft.fov);
+        this.world.invalidate();
+    }
+
+    private setRoomScale(id: string, roomScale: number): void {
+        const node = this.draft?.nodes.find((item) => item.id === id && isRoomKind(item.kind));
+        if (!node) return;
+        node.roomScale = clampRoomScale(roomScale);
+    }
+
+    private setFar(id: string, url: string): void {
+        const node = this.draft?.nodes.find((item) => item.id === id && item.kind === "fixedRoom");
+        if (!node) return;
+        const next = url.trim().slice(0, 500);
+        if (!next) {
+            delete node.farUrl;
+            return;
+        }
+        node.farUrl = next;
+        if (typeof node.farDistance !== "number") node.farDistance = DEFAULT_FAR_DISTANCE;
+    }
+
+    private setFarDistance(id: string, distance: number): void {
+        const node = this.draft?.nodes.find((item) => item.id === id && item.kind === "fixedRoom");
+        if (!node) return;
+        node.farDistance = clampFarDistance(distance);
     }
 
     private finishSetup(): void {
@@ -317,7 +435,10 @@ export class SceneApp {
         this.panel.finishSetup();
         this.world.invalidate();
         this.world.setSceneMode(next.mode);
-        if (next.mode === "fixed") this.world.setPitch(next.pitch ?? DEFAULT_FIXED_PITCH);
+        if (next.mode === "fixed") {
+            this.world.setPitch(next.pitch ?? DEFAULT_FIXED_PITCH);
+            this.world.setFov(next.fov ?? DEFAULT_FOV);
+        }
         this.panel.message("已导入到编辑器。保存后其他人才看得到。");
     }
 
@@ -341,7 +462,7 @@ export class SceneApp {
             return;
         }
         if (this.draft.nodes.length >= MAX_NODES) {
-            this.panel.message("物件已到 32 个上限");
+            this.panel.message(`物件已到 ${MAX_NODES} 个上限`);
             return;
         }
         const node = newNode(kind, url, role);
@@ -350,18 +471,34 @@ export class SceneApp {
         this.world.invalidate();
     }
 
-    private addRoom(url: string): void {
+    private addRoom(url: string, kind?: "roomBox" | "fixedRoom"): void {
         if (!this.draft || !url) {
             this.panel.message("先填写背景图网址");
             return;
         }
+        const fixed = this.draft.mode === "fixed";
+        const want = kind ?? (fixed ? "fixedRoom" : "roomBox");
+        if (fixed && want !== "fixedRoom") {
+            this.panel.message("固定视角只能添加房间背景");
+            return;
+        }
+        if (!fixed && want !== "roomBox") {
+            this.panel.message("自由视角只能添加房间盒");
+            return;
+        }
+        if (want === "fixedRoom") this.addRoomBackground(url);
+        else this.addRoomBox(url);
+    }
+
+    private addRoomBox(url: string): void {
+        if (!this.draft) return;
         const existing = this.draft.nodes.find((node) => node.kind === "roomBox");
         if (existing) {
             this.selectNode(existing.id);
             this.panel.message("已经有房间盒，可以重新配置或删除");
             return;
         }
-        editCorners(url, undefined, (corners) => {
+        editFarWall(url, undefined, (corners) => {
             if (!this.draft) return;
             const node = newNode("roomBox", url, "ground");
             node.corners = corners;
@@ -369,6 +506,33 @@ export class SceneApp {
             this.selectNode(node.id);
             this.world.invalidate();
             this.panel.message("房间盒已生成，近边是开口");
+            if (this.settingUp) this.finishSetup();
+        });
+    }
+
+    private addRoomBackground(url: string): void {
+        if (!this.draft) return;
+        const existing = this.draft.nodes.find((node) => node.kind === "fixedRoom");
+        if (existing) {
+            this.selectNode(existing.id);
+            this.panel.message("已经有房间背景，可以重新配置或删除");
+            return;
+        }
+        this.draft.mode = "fixed";
+        this.draft.pitch = this.draft.pitch ?? DEFAULT_FIXED_PITCH;
+        this.draft.fov = this.draft.fov ?? DEFAULT_FOV;
+        this.world.setSceneMode("fixed");
+        this.world.setPitch(this.draft.pitch);
+        this.world.setFov(this.draft.fov);
+        editCorners(url, { pitch: this.draft.pitch, fov: this.draft.fov, roomScale: 1 }, undefined, (mark, blocks) => {
+            if (!this.draft) return;
+            const node = newNode("fixedRoom", url, "ground");
+            this.applyRoomMark(node, mark);
+            this.storeBlocks(node, blocks);
+            this.draft.nodes.push(node);
+            this.selectNode(node.id);
+            this.world.invalidate();
+            this.panel.message("房间背景已生成");
             if (this.settingUp) this.finishSetup();
         });
     }
@@ -385,7 +549,7 @@ export class SceneApp {
             return;
         }
         if (this.draft.nodes.length >= MAX_NODES) {
-            this.panel.message("物件已到 32 个上限");
+            this.panel.message(`物件已到 ${MAX_NODES} 个上限`);
             return;
         }
         const node = newNode("skybox", url, "prop");
@@ -397,7 +561,7 @@ export class SceneApp {
     private addMesh(shape: MeshShape, role: NodeRole): void {
         if (!this.draft) return;
         if (this.draft.nodes.length >= MAX_NODES) {
-            this.panel.message("物件已到 32 个上限");
+            this.panel.message(`物件已到 ${MAX_NODES} 个上限`);
             return;
         }
         const node = newMesh(shape, role);
@@ -413,7 +577,7 @@ export class SceneApp {
             return;
         }
         if (this.draft.nodes.length >= MAX_NODES) {
-            this.panel.message("物件已到 32 个上限");
+            this.panel.message(`物件已到 ${MAX_NODES} 个上限`);
             return;
         }
         const node = newLight(light);
@@ -423,18 +587,64 @@ export class SceneApp {
     }
 
     private reconfigureRoom(id: string): void {
-        const node = this.draft?.nodes.find((item) => item.id === id && item.kind === "roomBox");
+        const node = this.draft?.nodes.find((item) => item.id === id && isRoomKind(item.kind));
         if (!node) return;
-        editCorners(node.url, node.corners, (corners) => {
-            node.corners = corners;
+        if (node.kind === "roomBox") {
+            editFarWall(node.url, node.corners, (corners) => {
+                node.corners = corners;
+                this.world.invalidate();
+                this.panel.message("已按远处墙面重新配置");
+            });
+            return;
+        }
+        editCorners(node.url, {
+            corners: node.corners,
+            pitch: this.draft?.pitch,
+            fov: this.draft?.fov,
+            roomScale: node.roomScale,
+        }, node.blocks, (mark, blocks) => {
+            this.applyRoomMark(node, mark);
+            this.storeBlocks(node, blocks);
             this.world.invalidate();
-            this.panel.message("已按远处墙面重新配置");
+            this.panel.message("已按地面四个角重新配置");
         });
+    }
+
+    private markBlocks(id: string): void {
+        const node = this.draft?.nodes.find((item) => item.id === id && isRoomKind(item.kind));
+        if (!node || !this.draft) return;
+        editBlocks(node.url, {
+            corners: node.corners?.length === 4 ? node.corners : defaultCorners(),
+            pitch: this.draft.pitch ?? DEFAULT_FIXED_PITCH,
+            fov: this.draft.fov ?? DEFAULT_FOV,
+            roomScale: node.roomScale ?? 1,
+        }, node.blocks, (blocks) => {
+            this.storeBlocks(node, blocks);
+            this.world.invalidate();
+            this.panel.message(blocks.length ? "已标出不能走的地面" : "已去掉地面禁行");
+        });
+    }
+
+    private applyRoomMark(node: SceneNode, mark: RoomMark): void {
+        node.corners = mark.corners;
+        node.roomScale = clampRoomScale(mark.roomScale);
+        if (!this.draft) return;
+        this.draft.pitch = mark.pitch;
+        this.draft.fov = mark.fov;
+        if (this.draft.mode === "fixed") {
+            this.world.setPitch(mark.pitch);
+            this.world.setFov(mark.fov);
+        }
+    }
+
+    private storeBlocks(node: SceneNode, blocks: ImageRect[]): void {
+        if (blocks.length) node.blocks = blocks;
+        else delete node.blocks;
     }
 
     private setRole(id: string, role: NodeRole): void {
         const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node || node.kind === "roomBox" || node.kind === "skybox" || node.kind === "light") return;
+        if (!node || isRoomKind(node.kind) || node.kind === "skybox" || node.kind === "light") return;
         node.role = role;
         this.world.invalidate();
     }
@@ -491,7 +701,6 @@ export class SceneApp {
             const spawn = this.ensureSpawn();
             if (part === "position") spawn[axis] = value;
             else spawn[part][axis] = value;
-            spawn.yaw = spawn.rotation.y;
             this.world.applySpawn(spawn);
             this.world.select(SPAWN_ID);
             return;
@@ -503,34 +712,39 @@ export class SceneApp {
     }
 
     private closeFront(id: string, closed: boolean): void {
-        const box = this.draft?.nodes.find((node) => node.id === id && node.kind === "roomBox");
+        const box = this.draft?.nodes.find((node) => node.id === id && isRoomKind(node.kind));
         if (!box) return;
         box.frontClosed = closed;
         this.world.invalidate();
     }
 
     private setFrontColor(id: string, color: string): void {
-        const box = this.draft?.nodes.find((node) => node.id === id && node.kind === "roomBox");
+        const box = this.draft?.nodes.find((node) => node.id === id && isRoomKind(node.kind));
         if (!box) return;
         box.frontColor = color;
         if (box.frontClosed) this.world.invalidate();
     }
 
     private selectNode(id: string | null): void {
-        this.placingSpawn = false;
         this.selected = id;
         if (id === SPAWN_ID && !this.draft?.spawn) {
-            this.world.select(null);
+            const shown = this.world.groundEntrance();
+            if (shown) this.world.applySpawn(shown);
+            this.world.select(shown ? SPAWN_ID : null);
             return;
         }
         this.world.select(id);
     }
 
+    private entranceOf(scene: SceneData): SceneSpawn | null {
+        return scene.spawn ?? this.world.groundEntrance();
+    }
+
     private ensureSpawn(): SceneSpawn {
         if (!this.draft) throw new Error("没有正在编辑的场景");
         if (!this.draft.spawn) {
-            this.draft.spawn = {
-                x: 0, y: 0, z: 0, yaw: 0,
+            this.draft.spawn = this.world.groundEntrance() ?? {
+                x: 0, y: 0, z: 0,
                 rotation: { x: 0, y: 0, z: 0 },
                 scale: { x: 2, y: 1, z: 2 },
             };
@@ -539,19 +753,32 @@ export class SceneApp {
     }
 
     private placeSpawn(): void {
+        if (!this.draft) return;
+        const spawn = this.world.groundEntrance();
+        if (!spawn) {
+            this.panel.message("地面还没准备好，放好房间背景或地面后再放入口");
+            return;
+        }
+        this.draft.spawn = {
+            x: spawn.x,
+            y: spawn.y,
+            z: spawn.z,
+            rotation: { ...spawn.rotation },
+            scale: { ...spawn.scale },
+        };
         this.selected = SPAWN_ID;
-        this.placingSpawn = true;
-        this.world.select(null);
-        this.panel.message("点一块可走地面放下入口");
+        this.world.applySpawn(this.draft.spawn);
+        this.world.select(SPAWN_ID);
+        this.panel.message("入口已包住当前地面，记得保存");
     }
 
     private resetLineup(): void {
         const scene = this.draft;
-        if (!scene?.spawn) {
-            this.panel.message("先放好入口，再重排。");
+        const spawn = scene?.spawn ?? this.world.groundEntrance();
+        if (!spawn) {
+            this.panel.message("地面还没准备好，放好后再重排。");
             return;
         }
-        const spawn = scene.spawn;
         const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
         let moved = 0;
         for (const character of roster) {
@@ -560,7 +787,7 @@ export class SceneApp {
             if (saved && this.world.walkableAt(saved.x, saved.z)) continue;
             const index = roster.findIndex((item) => item.MemberNumber === character.MemberNumber);
             const spot = this.world.lineupPoint(spawn, index, roster.length);
-            const pose = { x: spot.x, y: 0, z: spot.z, yaw: spawn.yaw };
+            const pose = { x: spot.x, y: 0, z: spot.z, yaw: spawn.rotation.y };
             if (character.IsPlayer()) {
                 this.world.local = pose;
                 this.world.localGoal = null;
@@ -580,14 +807,13 @@ export class SceneApp {
         const node = this.draft?.nodes.find((item) => item.id === id && item.kind === "image");
         if (!node) return;
         node.facing = facing;
-        node.billboard = facing === "camera";
     }
 
     private clearSpawn(): void {
         if (!this.draft) return;
         this.draft.spawn = undefined;
         this.selected = SPAWN_ID;
-        this.panel.message("已清除入口，记得保存");
+        this.panel.message("已清除入口。没单独设置时，整块地面都是入口。记得保存");
     }
 
     private moveNode(id: string, parentId: string | null, index: number): void {
@@ -632,12 +858,13 @@ export class SceneApp {
         }
         if (this.anchored) return;
         const pose = readPose(Player.MapData);
-        const spawn = scene.spawn ?? defaultSpawn(scene);
+        const spawn = scene.spawn ?? this.world.groundEntrance();
         if (!pose || !this.world.walkableAt(pose.x, pose.z)) {
+            if (!spawn) return;
             const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
             const index = Math.max(0, roster.findIndex((character) => character.IsPlayer()));
             const spot = this.world.lineupPoint(spawn, index, roster.length);
-            this.world.local = { x: spot.x, y: 0, z: spot.z, yaw: spawn.yaw };
+            this.world.local = { x: spot.x, y: 0, z: spot.z, yaw: spawn.rotation.y };
             writeLocalPose(this.world.local);
         } else {
             this.world.local = pose;
@@ -691,11 +918,20 @@ export class SceneApp {
         let downX = 0;
         let downY = 0;
         el.addEventListener("pointerdown", (event) => {
+            if (event.button === 1) event.preventDefault();
             downX = event.clientX;
             downY = event.clientY;
             this.world.dragged = false;
         });
+        el.addEventListener("auxclick", (event) => {
+            if (event.button === 1) event.preventDefault();
+        });
         el.addEventListener("pointermove", (event) => {
+            if (this.editing && (event.buttons & 4) !== 0) {
+                if (Math.hypot(event.clientX - downX, event.clientY - downY) > 4) this.world.dragged = true;
+                this.world.panEdit(event.movementX, event.movementY);
+                return;
+            }
             if (!this.editing || (event.buttons & 1) === 0 || !this.world.allowsOrbit()) return;
             if (Math.hypot(event.clientX - downX, event.clientY - downY) > 4) this.world.dragged = true;
             if (this.world.dragged) this.world.orbit(event.movementX, event.movementY);
@@ -703,26 +939,6 @@ export class SceneApp {
         el.addEventListener("pointerup", (event) => {
             if (!this.editing || this.world.dragged || this.world.takeGizmoClick()) return;
             const ndc = ndcFromElement(event, el);
-            if (this.placingSpawn) {
-                const hit = this.world.pick(ndc.x, ndc.y);
-                if (hit?.kind === "ground" && hit.point && this.draft) {
-                    const yaw = this.world.cameraYaw();
-                    const prev = this.draft.spawn;
-                    this.draft.spawn = {
-                        x: hit.point.x,
-                        y: hit.point.y,
-                        z: hit.point.z,
-                        yaw,
-                        rotation: { x: prev?.rotation.x ?? 0, y: yaw, z: prev?.rotation.z ?? 0 },
-                        scale: prev?.scale ?? { x: 2, y: 1, z: 2 },
-                    };
-                    this.placingSpawn = false;
-                    this.selected = SPAWN_ID;
-                    this.world.select(SPAWN_ID);
-                    this.panel.message("入口已放下，记得保存");
-                }
-                return;
-            }
             this.selected = this.world.pickNode(ndc.x, ndc.y);
             this.world.select(this.selected);
         });
@@ -738,15 +954,21 @@ export class SceneApp {
     }
 }
 
-function defaultSpawn(scene: SceneData): SceneSpawn {
-    const pose = scene.nodes.some((node) => node.kind === "roomBox")
-        ? { x: 0, y: 0, z: FLOOR_D / 2 - 0.5, yaw: Math.PI }
-        : { x: 0, y: 0, z: 0, yaw: 0 };
-    return {
-        ...pose,
-        rotation: { x: 0, y: pose.yaw, z: 0 },
-        scale: { x: 2, y: 1, z: 2 },
-    };
+function cleanMaps(maps: ShaderMap[]): ShaderMap[] {
+    const next: ShaderMap[] = [];
+    const seen = new Set<string>();
+    for (const item of maps) {
+        if (next.length >= MAX_SHADER_MAPS) break;
+        const name = item.name.trim().slice(0, 32);
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || seen.has(name)) continue;
+        seen.add(name);
+        next.push({ name, url: item.url.trim().slice(0, 500) });
+    }
+    return next;
+}
+
+function shadable(kind: NodeKind): boolean {
+    return kind === "image" || kind === "model" || isRoomKind(kind) || kind === "mesh";
 }
 
 function ndcFromGame(): { x: number; y: number } | null {

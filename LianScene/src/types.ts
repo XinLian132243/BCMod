@@ -1,7 +1,15 @@
-/** 图片上的点，u/v 都是 0 到 1，v 向下增大。 */
+/** 图片上的点。图片范围是 0 到 1，房间的点可以超出，v 向下增大。 */
 export interface ImagePoint {
     u: number;
     v: number;
+}
+
+/** 背景图上的矩形。u/v 是左上角，v 向下增大。 */
+export interface ImageRect {
+    u: number;
+    v: number;
+    w: number;
+    h: number;
 }
 
 export interface Vec3 {
@@ -10,13 +18,29 @@ export interface Vec3 {
     z: number;
 }
 
-export type NodeKind = "image" | "model" | "roomBox" | "skybox" | "mesh" | "light";
+export type NodeKind = "image" | "model" | "roomBox" | "fixedRoom" | "skybox" | "mesh" | "light";
 export type NodeRole = "ground" | "wall" | "prop" | "byNormal";
 export type MeshShape = "box" | "plane" | "sphere";
 export type LightType = "directional" | "point" | "spot";
 export type SceneMode = "fixed" | "free";
 /** 图片怎么朝向。面片用节点旋转；面向相机会跟着镜头转；水平面向只左右转，仍然立在地上。 */
 export type ImageFacing = "plane" | "camera" | "upright";
+/** 图片只显示贴图和颜色。PBR 参与灯光。自定义着色器用片段着色器代替前两者。 */
+export type MaterialType = "image" | "pbr" | "shader";
+/** 着色器贴图怎么铺。没写时是重复。 */
+export type WrapMode = "repeat" | "clamp" | "mirror";
+
+/** 着色器引用的一张图。name 是 uniform sampler2D 的名字，包裹方式跟图走。 */
+export interface ShaderMap {
+    name: string;
+    url: string;
+}
+
+/** 一张图对应一种包裹方式。没写过的图按重复用。 */
+export interface SceneTexture {
+    url: string;
+    wrap: WrapMode;
+}
 
 /** 基本体的材质。颜色都是 #rrggbb，粗糙度和金属度在 0 到 1。 */
 export interface MeshMaterial {
@@ -35,9 +59,8 @@ export interface SceneNode {
     position: Vec3;
     rotation: Vec3;
     scale: Vec3;
-    billboard: boolean;
-    /** 仅图片。缺省是面片。旧数据 billboard 为 true 时当作面向相机。 */
-    facing?: ImageFacing;
+    /** 仅图片。没写时是面片。 */
+    facing: ImageFacing;
     role: NodeRole;
     shape?: MeshShape;
     material?: MeshMaterial;
@@ -51,13 +74,30 @@ export interface SceneNode {
     distance?: number;
     /** 聚光张角，弧度。 */
     angle?: number;
-    /** 远处墙面四角：左上、左下、右上、右下。 */
+    /** 地面四角：左上、右上、右下、左下。 */
     corners?: ImagePoint[];
+    /**
+     * 固定视角房间相对主角的大小。1 是默认身高。
+     * 越大，房间越大，人在画面里越矮。
+     */
+    roomScale?: number;
+    /** 地面上不能走的区域，按背景图上的矩形。 */
+    blocks?: ImageRect[];
+    /** 固定视角窗户后面的远景。房间背景透明的地方露出它。 */
+    farUrl?: string;
+    /** 远景离相机的距离，米。着色器用它和固定机位的距离算视差。 */
+    farDistance?: number;
     /** 第六面（近边）是否封上。封上时用纯色，不用背景图。 */
     frontClosed?: boolean;
     frontColor?: string;
     /** 父节点 id。没有则挂在场景根上。同一父节点下的顺序就是数组顺序。 */
     parent?: string;
+    /** 图片、基本体、模型和房间盒使用。没写时按图片。 */
+    materialType?: MaterialType;
+    /** 着色器材质的片段着色器，原样编译。 */
+    shader?: string;
+    /** 着色器材质额外绑定的贴图。 */
+    maps?: ShaderMap[];
 }
 
 export interface ScenePose {
@@ -67,34 +107,77 @@ export interface ScenePose {
     yaw: number;
 }
 
-/** 入口。朝向用 rotation.y，并写进 yaw，方便旧数据只读 yaw。 */
+/** 入口。朝向是 rotation.y。 */
 export interface SceneSpawn {
     x: number;
     y: number;
     z: number;
-    yaw: number;
     rotation: Vec3;
     scale: Vec3;
 }
 
-/** 相机俯角范围（弧度）。最低 5°，再高会几乎垂直往下看。 */
+/** 自由视角俯角范围（弧度）。最低 5°，再高会几乎垂直往下看。 */
 export const PITCH_MIN = 5 * Math.PI / 180;
 export const PITCH_MAX = 0.78;
-/** 固定视角缺省俯角。旧场景没写这个角时用它。 */
-export const DEFAULT_FIXED_PITCH = 0.32;
+/** 固定视角俯角。对准房间用，比自由视角更斜。 */
+export const FIXED_PITCH_MIN = 25 * Math.PI / 180;
+export const FIXED_PITCH_MAX = 55 * Math.PI / 180;
+/** 固定视角没写俯角时用这个值，大约 35°。 */
+export const DEFAULT_FIXED_PITCH = 35 * Math.PI / 180;
+export const FOV_MIN = 18;
+export const FOV_MAX = 64;
+export const DEFAULT_FOV = 50;
+/** 固定视角房间大小。1 时主角按 1.3 米画在场景里。 */
+export const ROOM_SCALE_MIN = 0.25;
+export const ROOM_SCALE_MAX = 4;
+export const DEFAULT_ROOM_SCALE = 1;
+
+export function isRoomKind(kind: NodeKind): boolean {
+    return kind === "roomBox" || kind === "fixedRoom";
+}
+
+export function clampRoomScale(value: number | undefined): number {
+    if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_ROOM_SCALE;
+    return Math.min(ROOM_SCALE_MAX, Math.max(ROOM_SCALE_MIN, value));
+}
+
+/** 窗外远景离相机的距离，米。 */
+export const FAR_DISTANCE_MIN = 1;
+export const FAR_DISTANCE_MAX = 500;
+export const DEFAULT_FAR_DISTANCE = 40;
+
+export function clampFarDistance(value: number | undefined): number {
+    if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_FAR_DISTANCE;
+    return Math.min(FAR_DISTANCE_MAX, Math.max(FAR_DISTANCE_MIN, value));
+}
 
 export interface SceneData {
     v: 1;
-    /** 缺省按自由场景处理，避免旧房间被锁住视角。 */
+    /** 没写时是自由场景。 */
     mode?: SceneMode;
-    /** 固定视角的相机俯角，弧度。缺省用 DEFAULT_FIXED_PITCH。 */
+    /** 房间参考相机的俯角，弧度。固定视角也用它。缺省用 DEFAULT_FIXED_PITCH。 */
     pitch?: number;
+    /** 房间参考相机的视野角，度。固定视角锁在这个值。缺省 50。 */
+    fov?: number;
     nodes: SceneNode[];
     spawn?: SceneSpawn;
+    /**
+     * 可选的环境片段着色器，原样编译。不写就用天空颜色或全景图。
+     * 顶点着色器由场景提供，这里不要写 Shadertoy 的 mainImage。
+     */
+    env?: string;
+    /** 环境着色器额外绑定的贴图。 */
+    envMaps?: ShaderMap[];
+    /** 每张图的包裹方式。同一地址只有一条。 */
+    textures?: SceneTexture[];
 }
 
-export const MAX_NODES = 32;
+export const MAX_NODES = 64;
 export const MAX_LIGHTS = 8;
+/** 环境着色器和对象着色器的正文上限。超长的部分在读入和保存时丢掉。 */
+export const MAX_ENV_SHADER = 12000;
+/** 一段着色器最多绑这么多张额外贴图。 */
+export const MAX_SHADER_MAPS = 8;
 
 export function defaultMaterial(): MeshMaterial {
     return { color: "#d9d3c7", roughness: 0.6, metalness: 0, emissive: "#000000" };
@@ -109,12 +192,12 @@ export function emptyScene(): SceneData {
     return { v: 1, nodes: [] };
 }
 
-/** 远处墙面：左上、左下、右上、右下。 */
+/** 地面四角：左上、右上、右下、左下。 */
 export function defaultCorners(): ImagePoint[] {
     return [
-        { u: 0.32, v: 0.18 },
-        { u: 0.24, v: 0.58 },
-        { u: 0.68, v: 0.18 },
-        { u: 0.76, v: 0.58 },
+        { u: 0.22, v: 0.46 },
+        { u: 0.78, v: 0.46 },
+        { u: 0.92, v: 0.92 },
+        { u: 0.08, v: 0.92 },
     ];
 }
