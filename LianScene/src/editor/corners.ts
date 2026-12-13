@@ -140,7 +140,7 @@ export function playerPortrait(): HTMLCanvasElement | null {
     return canvas;
 }
 
-/** 把立绘摆在绿色网格正中，身高跟地图里同一位置的人一致。 */
+/** 脚踩在地面四点的交叉中心，身高按这个落点量。 */
 export function layoutStanding(portrait: HTMLElement, img: HTMLImageElement, frame: HTMLElement, mark: RoomMark): void {
     const rect = img.getBoundingClientRect();
     const parent = frame.getBoundingClientRect();

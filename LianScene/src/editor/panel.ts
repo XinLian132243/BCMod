@@ -1,4 +1,5 @@
 import { descendantOf, sceneText } from "../sync/sceneData";
+import { BACKDROP_FRAGMENT } from "../scene/roomBox";
 import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isRoomKind, MAX_ENV_SHADER, MAX_SHADER_MAPS, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ShaderMap, type Vec3, type WrapMode } from "../types";
 import { onlineAsset, sameAsset } from "../assetUrl";
 import { dismissPicker, imageCaption, pickImage, type ImageRef } from "./picker";
@@ -49,6 +50,7 @@ export interface EditorActions {
     resetLineup(): void;
     setFacing(id: string, facing: ImageFacing): void;
     replaceScene(scene: SceneData): void;
+    deleteScene(): void;
     setEnv(source: string): void;
     setTexture(url: string, wrap: WrapMode): void;
     setEnvMaps(maps: ShaderMap[]): void;
@@ -143,6 +145,12 @@ const STYLE = `
 .lse-title{font-size:12px;font-weight:650;letter-spacing:.08em;color:#a8a39a;justify-self:start}
 .lse-head-center{display:flex;justify-content:center;align-items:center}
 .lse-head-actions{display:flex;gap:6px;justify-self:end}
+.lse-confirm-back{position:fixed;inset:0;z-index:110000;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.55)}
+.lse-confirm{width:min(360px,100%);display:flex;flex-direction:column;gap:12px;padding:16px;background:#16161a;border:1px solid rgba(255,255,255,.08);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.45);color:#ece8e1}
+.lse-confirm h2{margin:0;font-size:14px;font-weight:650}
+.lse-confirm p{margin:0;color:#c8c2b8}
+.lse-confirm-row{display:flex;justify-content:flex-end;gap:8px}
+.lse-confirm-danger{color:#ff7a7a;font-weight:650}
 .lse-btn{border:1px solid transparent;border-radius:7px;padding:5px 10px;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .lse-btn:hover{background:rgba(255,255,255,.06)}
 .lse-btn-primary{background:#e7b15a;color:#241c10;font-weight:650}
@@ -162,6 +170,10 @@ const STYLE = `
 .lse-menu-item{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;text-align:left;padding:7px 8px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .lse-menu-item:hover{background:rgba(255,255,255,.06)}
 .lse-menu-item small{color:#a8a39a;font-size:11px}
+.lse-more{position:relative}
+.lse-more-menu{right:0;left:auto;top:calc(100% + 4px);z-index:5;min-width:132px;width:max-content}
+.lse-menu-danger{color:#ff7a7a}
+.lse-menu-danger:hover{background:rgba(220,80,70,.16)}
 .lse-row{display:flex;align-items:center;width:100%;padding:0 2px;border-radius:4px;background:transparent;position:relative}
 .lse-row:hover{background:rgba(255,255,255,.04)}
 .lse-row.on{background:rgba(231,177,90,.16)}
@@ -232,7 +244,8 @@ export class EditorPanel {
     private readonly edit = document.createElement("button");
     private readonly classic = document.createElement("button");
     private readonly save = document.createElement("button");
-    private readonly transfer = document.createElement("button");
+    private readonly more = document.createElement("button");
+    private readonly moreMenu = document.createElement("div");
     private readonly editorBody = document.createElement("div");
     private readonly list = document.createElement("div");
     private readonly inspector = document.createElement("div");
@@ -263,18 +276,45 @@ export class EditorPanel {
         this.edit.className = "lse-btn";
         this.classic.className = "lse-btn";
         this.save.className = "lse-btn lse-btn-primary";
-        this.transfer.className = "lse-btn";
+        this.more.className = "lse-btn";
+        this.more.type = "button";
+        this.more.textContent = "…";
+        this.more.title = "更多";
         this.edit.textContent = "编辑场景";
         this.classic.textContent = "原版横排";
         this.save.textContent = "保存";
-        this.transfer.textContent = "导入 / 导出";
         this.edit.onclick = () => this.actions.toggleEdit();
         this.classic.onclick = () => this.actions.toggleClassic();
         this.save.onclick = () => this.actions.save();
-        this.transfer.onclick = () => {
+        this.more.onclick = (event) => {
+            event.stopPropagation();
+            const open = this.moreMenu.style.display === "flex";
+            this.moreMenu.style.display = open ? "none" : "flex";
+        };
+        this.moreMenu.className = "lse-menu lse-more-menu";
+        const transfer = document.createElement("button");
+        transfer.type = "button";
+        transfer.className = "lse-menu-item";
+        transfer.textContent = "导入 / 导出";
+        transfer.onclick = (event) => {
+            event.stopPropagation();
+            this.moreMenu.style.display = "none";
             if (!this.scene) return;
             openSceneTransfer(() => sceneText(this.scene as SceneData), (scene) => this.actions.replaceScene(scene));
         };
+        const removeScene = document.createElement("button");
+        removeScene.type = "button";
+        removeScene.className = "lse-menu-item lse-menu-danger";
+        removeScene.textContent = "删除场景";
+        removeScene.onclick = (event) => {
+            event.stopPropagation();
+            this.moreMenu.style.display = "none";
+            askDeleteScene(() => this.actions.deleteScene());
+        };
+        this.moreMenu.append(transfer, removeScene);
+        const moreWrap = document.createElement("div");
+        moreWrap.className = "lse-more";
+        moreWrap.append(this.more, this.moreMenu);
         const head = document.createElement("div");
         head.className = "lse-head";
         const title = document.createElement("span");
@@ -282,10 +322,9 @@ export class EditorPanel {
         title.textContent = "场景";
         const center = document.createElement("div");
         center.className = "lse-head-center";
-        center.append(this.transfer);
         const actionsBar = document.createElement("div");
         actionsBar.className = "lse-head-actions";
-        actionsBar.append(this.edit, this.classic, this.save);
+        actionsBar.append(moreWrap, this.edit, this.classic, this.save);
         head.append(title, center, actionsBar);
         const listColumn = document.createElement("div");
         listColumn.className = "lse-list-col";
@@ -315,9 +354,14 @@ export class EditorPanel {
         this.bindWindowDrag(head, this.root);
         this.bindWindowDrag(bar, this.stage);
         document.body.append(this.root, this.stage);
+        this.root.style.display = "none";
         document.addEventListener("pointerdown", (event) => {
-            if (!this.addMenu.contains(event.target as Node) && event.target !== this.addMenu.previousElementSibling) {
+            const target = event.target as Node;
+            if (!this.addMenu.contains(target) && target !== this.addMenu.previousElementSibling) {
                 this.addMenu.style.display = "none";
+            }
+            if (!this.moreMenu.contains(target) && target !== this.more) {
+                this.moreMenu.style.display = "none";
             }
         });
         document.addEventListener("pointermove", (event) => this.onDragMove(event));
@@ -326,12 +370,15 @@ export class EditorPanel {
 
     setEditing(editing: boolean, admin: boolean): void {
         this.editing = editing;
+        this.root.style.display = editing ? "" : "none";
         this.edit.textContent = editing ? "退出编辑" : "编辑场景";
         this.edit.style.display = admin ? "" : "none";
         this.save.style.display = editing ? "" : "none";
-        this.transfer.style.display = editing ? "" : "none";
+        this.more.style.display = editing ? "" : "none";
         this.root.classList.toggle("lse-on", editing);
         if (!editing) {
+            this.moreMenu.style.display = "none";
+            dismissConfirm();
             this.listKey = "";
             this.inspectorKey = "";
             this.holdInspector = false;
@@ -791,12 +838,12 @@ export class EditorPanel {
     private envShader(scene: SceneData): HTMLElement {
         return section(
             "环境着色器",
-            this.shaderCode(scene.env ?? "", ENV_SAMPLE, (text) => this.actions.setEnv(text)),
+            this.shaderCode(scene.env ?? "", (text) => this.actions.setEnv(text), { label: "填入示例", text: ENV_SAMPLE }),
             this.shaderMaps(scene.envMaps ?? [], new Set(["uTime", "uResolution", "uZoom", "uCenter", "uFocus"]), (maps) => this.actions.setEnvMaps(maps)),
         );
     }
 
-    private shaderCode(value: string, sampleText: string, onCommit: (text: string) => void): HTMLElement {
+    private shaderCode(value: string, onCommit: (text: string) => void, fill?: { label: string; text: string }): HTMLElement {
         const area = document.createElement("textarea");
         area.className = "lse-code";
         area.spellcheck = false;
@@ -815,12 +862,15 @@ export class EditorPanel {
         area.onchange = commit;
         const actions = document.createElement("div");
         actions.className = "lse-seg";
+        const fillIn = fill
+            ? button(fill.label, () => {
+                area.value = fill.text;
+                commit();
+            })
+            : null;
         actions.append(
             button("应用", commit, "primary"),
-            button("填入示例", () => {
-                area.value = sampleText;
-                commit();
-            }),
+            ...(fillIn ? [fillIn] : []),
             button("清空", () => {
                 area.value = "";
                 commit();
@@ -1048,14 +1098,19 @@ export class EditorPanel {
     }
 
     private facingField(node: SceneNode): HTMLElement {
-        const current: ImageFacing = node.facing;
-        const select = choice({ plane: "面片", camera: "始终面向相机", upright: "始终水平面向相机" }, current);
+        const fixed = this.scene?.mode === "fixed";
+        const shown = fixed && node.facing !== "plane" ? "camera" : node.facing;
+        const select = fixed
+            ? choice({ plane: "面片", camera: "面向相机" } as Record<"plane" | "camera", string>, shown === "upright" ? "camera" : shown)
+            : choice({ plane: "面片", camera: "始终面向相机", upright: "始终水平面向相机" }, node.facing);
         select.onchange = () => this.actions.setFacing(node.id, select.value as ImageFacing);
         const box = document.createElement("div");
         box.className = "lse-facing";
         box.append(
             labeled("朝向", select),
-            hint("面片用上面的旋转。始终面向相机会连同上下一起转。水平面向只左右转，图片仍然立着。铺在地上的图不转向。"),
+            hint(fixed
+                ? "面片用上面的旋转。面向相机和房间里的人一样，正对画面，不跟着自己的位置转。铺在地上的图不转向。"
+                : "面片用上面的旋转。始终面向相机会连同上下一起转。水平面向只左右转，图片仍然立着。铺在地上的图不转向。"),
         );
         return box;
     }
@@ -1081,9 +1136,16 @@ export class EditorPanel {
         select.onchange = () => this.actions.setMaterialType(node.id, select.value as MaterialType);
         const fields: HTMLElement[] = [labeled("材质", select)];
         if (type === "shader") {
+            const room = node.kind === "fixedRoom";
             fields.push(
-                this.shaderCode(node.shader ?? "", OBJECT_SAMPLE, (text) => this.actions.setShader(node.id, text)),
-                this.shaderMaps(node.maps ?? [], new Set(["uMap", "uTime", "uResolution"]), (maps) => this.actions.setShaderMaps(node.id, maps)),
+                this.shaderCode(
+                    node.shader ?? "",
+                    (text) => this.actions.setShader(node.id, text),
+                    room ? { label: "恢复默认", text: BACKDROP_FRAGMENT } : { label: "填入示例", text: OBJECT_SAMPLE },
+                ),
+                this.shaderMaps(node.maps ?? [], room
+                    ? new Set(["uMap", "uTime", "uResolution", "uLocked", "uZoom", "uCenter", "uFocus", "uDistance", "uRefMatrix", "uInvMatrix", "uFit"])
+                    : new Set(["uMap", "uTime", "uResolution"]), (maps) => this.actions.setShaderMaps(node.id, maps)),
             );
             return fields;
         }
@@ -1365,6 +1427,51 @@ function input(placeholder: string): HTMLInputElement {
     const el = document.createElement("input");
     el.placeholder = placeholder;
     return el;
+}
+
+let confirmOpen: { close: () => void } | null = null;
+
+function dismissConfirm(): void {
+    confirmOpen?.close();
+}
+
+function askDeleteScene(onConfirm: () => void): void {
+    dismissConfirm();
+    const back = document.createElement("div");
+    back.className = "lse-confirm-back";
+    const box = document.createElement("div");
+    box.className = "lse-confirm";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    const title = document.createElement("h2");
+    title.textContent = "删除场景";
+    const note = document.createElement("p");
+    note.textContent = "会清掉插件写在这个房间里的场景数据，然后回到横排。";
+    const row = document.createElement("div");
+    row.className = "lse-confirm-row";
+    const close = (): void => {
+        back.remove();
+        document.removeEventListener("keydown", onKey);
+        if (confirmOpen?.close === close) confirmOpen = null;
+    };
+    const onKey = (event: KeyboardEvent): void => {
+        if (event.key === "Escape") close();
+    };
+    const cancel = button("取消", close);
+    const ok = button("删除", () => {
+        close();
+        onConfirm();
+    }, "danger");
+    ok.classList.add("lse-confirm-danger");
+    row.append(cancel, ok);
+    box.append(title, note, row);
+    back.append(box);
+    back.addEventListener("pointerdown", (event) => {
+        if (event.target === back) close();
+    });
+    document.addEventListener("keydown", onKey);
+    document.body.append(back);
+    confirmOpen = { close };
 }
 
 function button(text: string, onClick: () => void, variant: "ghost" | "primary" | "danger" = "ghost"): HTMLButtonElement {

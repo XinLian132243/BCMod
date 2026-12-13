@@ -1,8 +1,12 @@
 import { drawingSuppressed, footNameHidden, markPortraitStale, SceneApp } from "./app";
 
 export function install(app: SceneApp, mod: ModSDKModAPI): void {
-    mod.hookFunction("ChatRoomCharacterViewDraw", 10, (args, next) => {
+    mod.hookFunction("DrawProcess", 10, (args, next) => {
+        const result = next(args);
         app.refreshChrome();
+        return result;
+    });
+    mod.hookFunction("ChatRoomCharacterViewDraw", 10, (args, next) => {
         if (!app.active()) return next(args);
         app.draw();
     });

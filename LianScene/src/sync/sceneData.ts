@@ -238,6 +238,22 @@ export function publishRoomScene(scene: SceneData): void {
     if (!map.Type) map.Type = "Never";
     map.LianScene = cloneScene(scene);
     ChatRoomData.MapData = map;
+    sendRoomSettings();
+}
+
+/** 去掉房间上插件写入的场景。没有这块数据时不发房间更新。 */
+export function clearRoomScene(): void {
+    if (!ChatRoomData || !ChatRoomPlayerIsAdmin()) return;
+    const map = ChatRoomData.MapData as (ServerChatRoomMapData & { LianScene?: unknown }) | undefined;
+    if (!map || !Object.prototype.hasOwnProperty.call(map, "LianScene")) return;
+    delete map.LianScene;
+    if (!map.Type) map.Type = "Never";
+    ChatRoomData.MapData = map;
+    sendRoomSettings();
+}
+
+function sendRoomSettings(): void {
+    if (!ChatRoomData) return;
     const room = ChatRoomGetSettings(ChatRoomData);
     // 服务器拒绝「对自己」的管理操作。官方保存房间时发的是 Player.ID（玩家固定为 0），不能发自己的会员号。
     ServerSend("ChatRoomAdmin", { MemberNumber: Player.ID, Action: "Update", Room: room });

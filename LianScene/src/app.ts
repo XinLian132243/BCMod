@@ -1,8 +1,9 @@
 import { editBlocks, editCorners, editFarWall } from "./editor/corners";
-import type { RoomMark } from "./scene/roomBox";
+import { BACKDROP_FRAGMENT, type RoomMark } from "./scene/roomBox";
+import { PlayDock } from "./editor/dock";
 import { EditorPanel, SPAWN_ID } from "./editor/panel";
 import { SceneWorld } from "./scene/world";
-import { cloneScene, moveNodeInScene, newLight, newMesh, newNode, publishRoomScene, readPose, readRoomScene, spawnTransform, writeLocalPose } from "./sync/sceneData";
+import { clearRoomScene, cloneScene, moveNodeInScene, newLight, newMesh, newNode, publishRoomScene, readPose, readRoomScene, spawnTransform, writeLocalPose } from "./sync/sceneData";
 import { sameAsset } from "./assetUrl";
 import { clampFarDistance, DEFAULT_FAR_DISTANCE, DEFAULT_FIXED_PITCH, DEFAULT_FOV, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SHADER_MAPS, clampRoomScale, defaultCorners, isRoomKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderMap, type WrapMode } from "./types";
 
@@ -10,6 +11,8 @@ let suppressBody = false;
 let hiddenFootName: string | null = null;
 const portraitPending = new WeakSet<Character>();
 const portraitPose = new WeakMap<Character, string>();
+const portraitBlink = new WeakMap<Character, boolean>();
+const callAssetScript = CommonCallFunctionByNameWarn as (name: string, data: object) => void;
 
 /** 游戏重画了立绘之后记一笔，下一帧把新图贴进场景。 */
 export function markPortraitStale(character: Character): void {
@@ -29,19 +32,58 @@ function portraitYOffset(character: Character): number {
     return 1000 * (1 - ratio) * proportion - modifier * ratio;
 }
 
+/** 与 DrawCharacter 相同：先跑循环服饰脚本，到点再重画，并清掉必须重画标记。 */
+function advancePortrait(character: Character): void {
+    if (character.RunScripts && character.HasScriptedAssets) {
+        for (const item of character.Appearance) {
+            if (!item.Asset.DynamicScriptDraw) continue;
+            callAssetScript(`Assets${item.Asset.Group.Name}${item.Asset.Name}ScriptDraw`, {
+                C: character,
+                Item: item,
+                PersistentData: () => AnimationPersistentDataGet(character, item.Asset),
+            });
+        }
+        const key = AnimationGetDynamicDataName(character);
+        const last = AnimationPersistentStorage[AnimationDataTypes.RefreshTime][key] ?? 0;
+        const rate = AnimationPersistentStorage[AnimationDataTypes.RefreshRate][key] ?? MS_PER_MIN;
+        if (rate + last < CommonTime() && AnimationPersistentStorage[AnimationDataTypes.Rebuild][key]) {
+            CharacterRefresh(character, false, false);
+            AnimationPersistentStorage[AnimationDataTypes.Rebuild][key] = false;
+            AnimationPersistentStorage[AnimationDataTypes.RefreshTime][key] = CommonTime();
+        }
+    }
+    if (character.MustDraw || !character.Canvas) {
+        CharacterLoadCanvas(character);
+        character.MustDraw = false;
+    }
+}
+
+/** 原项目约每 400 毫秒在睁眼和闭眼两张画布之间换一张。 */
+function portraitCanvas(character: Character): HTMLCanvasElement | null {
+    const closed = character.BlinkFactor > 0
+        && !CommonPhotoMode
+        && Math.round(CurrentTime / 400) % character.BlinkFactor === 0;
+    if (closed && character.CanvasBlink) return character.CanvasBlink;
+    return character.Canvas;
+}
+
 function portraitSource(character: Character): { canvas: HTMLCanvasElement; dirty: boolean } | null {
+    advancePortrait(character);
     const signature = poseSignature(character);
     const poseChanged = portraitPose.get(character) !== signature;
-    if (character.MustDraw || !character.Canvas || (poseChanged && !portraitPending.has(character))) {
+    if (poseChanged && !portraitPending.has(character)) {
         CharacterLoadCanvas(character);
         portraitPose.set(character, poseSignature(character));
         portraitPending.add(character);
     } else if (poseChanged) {
         portraitPose.set(character, signature);
     }
-    const canvas = character.Canvas;
+    const canvas = portraitCanvas(character);
     if (!canvas) return null;
-    if (!portraitPending.has(character)) return { canvas, dirty: false };
+    const closed = canvas === character.CanvasBlink;
+    const blinkChanged = portraitBlink.get(character) !== closed;
+    portraitBlink.set(character, closed);
+    if (!portraitPending.has(character) && !blinkChanged) return { canvas, dirty: false };
     portraitPending.delete(character);
     return { canvas, dirty: true };
 }
@@ -83,6 +125,8 @@ function drawHeadName(character: Character, world: SceneWorld, member: number): 
 export class SceneApp {
     readonly world = new SceneWorld();
     readonly panel: EditorPanel;
+    readonly dock: PlayDock;
+    private hovered: number | null = null;
     private draft: SceneData | null = null;
     private editing = false;
     private classic = false;
@@ -98,7 +142,7 @@ export class SceneApp {
         this.panel = new EditorPanel({
             toggleEdit: () => this.toggleEdit(),
             save: () => this.save(),
-            toggleClassic: () => this.toggleClassic(),
+            toggleClassic: () => this.onSceneButton(),
             select: (id) => this.selectNode(id),
             addImage: (url, role) => this.add("image", url, role),
             addModel: (url, role) => this.add("model", url, role),
@@ -132,6 +176,7 @@ export class SceneApp {
             resetLineup: () => this.resetLineup(),
             setFacing: (id, facing) => this.setFacing(id, facing),
             replaceScene: (scene) => this.replaceScene(scene),
+            deleteScene: () => this.deleteScene(),
             setEnv: (source) => this.setEnv(source),
             setTexture: (url, wrap) => this.setTexture(url, wrap),
             setEnvMaps: (maps) => this.setEnvMaps(maps),
@@ -157,6 +202,17 @@ export class SceneApp {
             node.rotation = { x: rotation.x, y: rotation.y, z: rotation.z };
             node.scale = { x: scale.x, y: scale.y, z: scale.z };
         });
+        this.dock = new PlayDock({
+            sceneButton: () => this.onSceneButton(),
+            toggleEdit: () => this.toggleEdit(),
+            focus: (member) => {
+                this.hovered = member;
+            },
+            open: (member) => this.openCharacter(member),
+            profile: (member) => this.openProfile(member),
+            whisper: (member) => this.toggleWhisper(member),
+            retryAsset: (url) => this.world.retryAsset(url),
+        });
         this.bindPointers();
     }
 
@@ -172,22 +228,47 @@ export class SceneApp {
             this.leaveRoom();
             return;
         }
+        if (!this.roomPictureVisible()) {
+            this.hovered = null;
+            this.world.setFocusMember(null);
+            this.dock.hide();
+            this.panel.root.style.display = "none";
+            this.world.showEditorCanvas(false, this.panel.stage);
+            return;
+        }
         const admin = ChatRoomPlayerIsAdmin();
-        const scene = this.viewScene();
-        this.panel.root.style.display = admin || scene ? "" : "none";
+        const scene = readRoomScene() !== null;
         this.panel.setEditing(this.editing, admin);
         this.panel.setClassic(this.classic);
         this.panel.sync(this.editing ? this.draft : null, this.selected);
+        this.world.showEditorCanvas(this.editing, this.panel.stage);
+        this.dock.setState({
+            admin,
+            classic: this.classic,
+            scene,
+            editing: this.editing,
+        });
+        this.dock.place(contentRect());
+        if (scene && !this.classic && !this.editing) {
+            const people = ChatRoomCharacter.flatMap((character) => {
+                if (character.MemberNumber == null) return [];
+                return [{ member: character.MemberNumber, name: CharacterNickname(character) || String(character.MemberNumber) }];
+            });
+            this.dock.syncPeople(people, ChatRoomTargetMemberNumber);
+        }
+        this.dock.syncAssets(this.world.assetReport());
     }
 
     draw(): void {
         this.refreshChrome();
         const scene = this.viewScene();
         if (!this.active() || !scene) {
+            this.world.setFocusMember(null);
             this.world.showEditorCanvas(false, this.panel.stage);
             return;
         }
         this.world.sync(scene, this.editing);
+        this.world.setFocusMember(this.editing || this.classic ? null : this.hovered);
         this.anchor(scene);
         this.world.showEditorCanvas(this.editing, this.panel.stage);
         const spawn = this.entranceOf(scene);
@@ -243,6 +324,20 @@ export class SceneApp {
         }
     }
 
+    private openCharacter(member: number): void {
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        if (character) ChatRoomFocusCharacter(character);
+    }
+
+    private openProfile(member: number): void {
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        if (character) InformationSheetLoadCharacter(character);
+    }
+
+    private toggleWhisper(member: number): void {
+        ChatRoomSetTarget(ChatRoomTargetMemberNumber === member ? -1 : member);
+    }
+
     click(): void {
         if (!this.active() || this.editing || this.world.dragged) return;
         const ndc = ndcFromGame();
@@ -265,6 +360,8 @@ export class SceneApp {
         if (!ChatRoomPlayerIsAdmin()) return;
         this.editing = !this.editing;
         this.classic = false;
+        this.hovered = null;
+        this.world.setFocusMember(null);
         this.world.localGoal = null;
         if (this.editing) {
             const existing = readRoomScene();
@@ -287,6 +384,8 @@ export class SceneApp {
             this.draft = null;
             this.settingUp = false;
             this.world.invalidate();
+            this.world.showEditorCanvas(false, this.panel.stage);
+            if (readRoomScene() === null) this.classic = true;
         }
     }
 
@@ -357,6 +456,7 @@ export class SceneApp {
         const node = this.draft?.nodes.find((item) => item.id === id);
         if (!node || !shadable(node.kind)) return;
         node.materialType = type;
+        if (type === "shader" && node.kind === "fixedRoom" && !node.shader?.trim()) node.shader = BACKDROP_FRAGMENT;
     }
 
     private setShader(id: string, source: string): void {
@@ -420,9 +520,23 @@ export class SceneApp {
         this.panel.finishSetup();
     }
 
-    private toggleClassic(): void {
+    /** 横排时只留这个按钮。没有场景时，管理员点它直接进入创建。 */
+    private onSceneButton(): void {
+        if (readRoomScene() === null) {
+            if (!ChatRoomPlayerIsAdmin() || this.editing) return;
+            this.toggleEdit();
+            return;
+        }
         this.classic = !this.classic;
         if (this.classic) this.editing = false;
+        this.hovered = null;
+        this.world.setFocusMember(null);
+    }
+
+    private roomPictureVisible(): boolean {
+        return ChatRoomCharacterViewIsActive()
+            && CurrentCharacter == null
+            && (Player.ArousalSettings?.OrgasmTimer ?? 0) <= 0;
     }
 
     private replaceScene(scene: SceneData): void {
@@ -447,6 +561,24 @@ export class SceneApp {
         this.waitingSave = true;
         publishRoomScene(this.draft);
         this.panel.message("正在发给房间");
+    }
+
+    /** 清掉房间上的场景数据，回到横排。没保存过的草稿只在本地丢掉。 */
+    private deleteScene(): void {
+        if (!ChatRoomPlayerIsAdmin()) return;
+        clearRoomScene();
+        this.editing = false;
+        this.classic = true;
+        this.hovered = null;
+        this.world.setFocusMember(null);
+        this.world.localGoal = null;
+        this.world.select(null);
+        this.selected = null;
+        this.draft = null;
+        this.settingUp = false;
+        this.waitingSave = false;
+        this.world.invalidate();
+        this.world.showEditorCanvas(false, this.panel.stage);
     }
 
     /** 服务器对房间更新的答复。Updated 之后其他人才会收到场景。 */
@@ -845,6 +977,9 @@ export class SceneApp {
 
     private leaveRoom(): void {
         this.panel.root.style.display = "none";
+        this.hovered = null;
+        this.world.setFocusMember(null);
+        this.dock.hide();
         this.world.showEditorCanvas(false, this.panel.stage);
         this.anchored = false;
         this.roomName = "";
@@ -982,6 +1117,14 @@ function ndcFromElement(event: PointerEvent, el: HTMLElement): { x: number; y: n
         x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
         y: -(((event.clientY - rect.top) / rect.height) * 2 - 1),
     };
+}
+
+function contentRect(): DOMRect | null {
+    const main = document.getElementById("MainCanvas");
+    if (!main) return null;
+    const rect = main.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return null;
+    return rect;
 }
 
 function insideLeft(event: PointerEvent | WheelEvent, canvas: HTMLElement | null): boolean {

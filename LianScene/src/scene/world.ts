@@ -5,10 +5,8 @@ import {
     BufferGeometry,
     CanvasTexture,
     Clock,
-    ClampToEdgeWrapping,
     Color,
     ConeGeometry,
-    DataTexture,
     DirectionalLight,
     DoubleSide,
     FrontSide,
@@ -27,14 +25,12 @@ import {
     EquirectangularReflectionMapping,
     MeshBasicMaterial,
     MeshStandardMaterial,
-    MirroredRepeatWrapping,
     MultiplyBlending,
     Object3D,
     PerspectiveCamera,
     PlaneGeometry,
     PointLight,
     Raycaster,
-    RepeatWrapping,
     Scene,
     CircleGeometry,
     ShaderMaterial,
@@ -42,19 +38,20 @@ import {
     SpotLight,
     SRGBColorSpace,
     Texture,
-    TextureLoader,
     Vector2,
     Vector3,
     WebGLRenderer,
 } from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { onlineAsset, sameAsset } from "../assetUrl";
-import { BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFrame, filmWindow, gridCompensate, gridEntrance, gridFootprint, gridShift, syncBackdrop, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
-import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type SceneTexture, type ShaderMap, type WrapMode } from "../types";
+import { onlineAsset } from "../assetUrl";
+import { ImageLibrary, sceneImages, type ImageAssetItem } from "./imageAssets";
+import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFocus, filmFrame, filmWindow, gridCompensate, gridEntrance, gridFootprint, gridShift, syncBackdrop, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
+import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderMap } from "../types";
 
 /** 天空球的顶点着色器。片段着色器由场景原文编译，这里不追加任何包装。 */
 const OBJECT_MAP_RESERVED = new Set(["uMap", "uTime", "uResolution"]);
+const BACKDROP_MAP_RESERVED = new Set(["uMap", "uTime", "uResolution", "uLocked", "uZoom", "uCenter", "uFocus", "uDistance", "uRefMatrix", "uInvMatrix", "uFit"]);
 const ENV_MAP_RESERVED = new Set(["uTime", "uResolution", "uZoom", "uCenter", "uFocus"]);
 
 const ENV_VERTEX = `varying vec2 vUv;
@@ -223,7 +220,7 @@ export class SceneWorld {
     private readonly content = new Group();
     private readonly people = new Group();
     private readonly shadows = new Group();
-    private readonly loader = new TextureLoader();
+    private readonly images = new ImageLibrary();
     private readonly gltf = new GLTFLoader();
     private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: number }>();
     private readonly nodes = new Map<string, Object3D>();
@@ -253,12 +250,8 @@ export class SceneWorld {
     private envMaterial: ShaderMaterial | null = null;
     private envSource = "";
     private envMapKey = "";
-    private textureModeKey = "";
-    private textureModes: SceneTexture[] = [];
-    private readonly liveTextures: { url: string; texture: Texture }[] = [];
     private envWatch = false;
     private envFailed = false;
-    private whiteMap!: Texture;
     private readonly objectShaders = new Set<ShaderMaterial>();
     private readonly shaderLabels = new Map<string, string>();
     private readonly ambient: AmbientLight;
@@ -277,6 +270,8 @@ export class SceneWorld {
     private roomScale = 1;
     /** 固定视角滚轮。1 是整幅画面，更小是放大。 */
     private viewZoom = 1;
+    private focusMember: number | null = null;
+    private listFocus: { member: number; x: number; z: number; height: number } | null = null;
     private editing = false;
     /** 编辑时中键拖动的取景中心，不跟着角色。 */
     private editX = 0;
@@ -300,7 +295,6 @@ export class SceneWorld {
     localGoal: ScenePose | null = null;
 
     constructor() {
-        this.loader.setCrossOrigin("anonymous");
         this.gltf.setCrossOrigin("anonymous");
         this.scene.background = this.skyColor;
         this.ambient = new AmbientLight(0xffffff, 1);
@@ -362,10 +356,6 @@ export class SceneWorld {
         this.envMesh.visible = false;
         this.envMesh.raycast = () => {};
         this.scene.add(this.envMesh);
-        const white = new Uint8Array([255, 255, 255, 255]);
-        this.whiteMap = new DataTexture(white, 1, 1);
-        this.whiteMap.colorSpace = SRGBColorSpace;
-        this.whiteMap.needsUpdate = true;
 
         this.renderer = new WebGLRenderer({ antialias: true, alpha: false });
         this.renderer.outputColorSpace = SRGBColorSpace;
@@ -510,6 +500,11 @@ export class SceneWorld {
         this.applyCamera();
     }
 
+    /** 名单悬浮时记下要满屏对准的人。传 null 就回到原来的跟随。 */
+    setFocusMember(member: number | null): void {
+        this.focusMember = member;
+    }
+
     dolly(deltaY: number): void {
         if (this.mode === "fixed") {
             this.viewZoom = Math.min(1, Math.max(0.28, this.viewZoom + deltaY * 0.0012));
@@ -542,6 +537,7 @@ export class SceneWorld {
         if (this.camera.view) this.camera.clearViewOffset();
         this.camera.updateProjectionMatrix();
         if (this.mode === "fixed") this.applyFilmFrame();
+        else this.applyPortraitZoom();
     }
 
     /** 立体机位停在配置时的位置。跟随和放大都只是从这张画面上另取一块。 */
@@ -557,6 +553,8 @@ export class SceneWorld {
             this.film = filmWindow(lock, this.editX, this.editY, this.viewZoom);
             this.editX = this.film.x;
             this.editY = this.film.y;
+        } else if (!this.editing && this.listFocus && lock) {
+            this.film = filmFocus(lock, this.listFocus.x, this.listFocus.z, this.listFocus.height);
         } else {
             this.film = lock ? filmFrame(lock, this.local.x, this.local.z, height, this.viewZoom) : { zoom: 1, x: 0, y: 0 };
         }
@@ -573,6 +571,30 @@ export class SceneWorld {
         const zoom = this.film.zoom || 1;
         this.editX -= (dx / 1000) * 2 * zoom;
         this.editY += (dy / 1000) * 2 * zoom;
+    }
+
+    /** 自由视角不挪机位，只把画面裁到这个人身上，让立绘接近满屏。 */
+    private applyPortraitZoom(): void {
+        const spot = this.listFocus;
+        if (!spot) return;
+        const slot = this.portraits.get(spot.member);
+        if (!slot) return;
+        const height = slot.mesh.userData.height as number;
+        const head = new Vector3(0, height, 0).applyQuaternion(slot.mesh.quaternion).add(slot.mesh.position);
+        const feet = slot.mesh.position.clone();
+        const a = head.project(this.camera);
+        const b = feet.project(this.camera);
+        if (a.z > 1 || b.z > 1) return;
+        const ndcH = Math.abs(a.y - b.y);
+        if (ndcH < 0.04) return;
+        const zoom = Math.min(8, Math.max(1, 1.65 / ndcH));
+        const full = 1000;
+        const view = full / zoom;
+        const px = ((a.x + b.x) * 0.25 + 0.5) * full;
+        const py = (-(a.y + b.y) * 0.25 + 0.5) * full;
+        const x = Math.min(full - view, Math.max(0, px - view / 2));
+        const y = Math.min(full - view, Math.max(0, py - view / 2));
+        this.camera.setViewOffset(full, full, x, y, view, view);
     }
 
     /** 用同一套视野角把配置画面的一块画满窗口。角色和背景都按最终分辨率重画。 */
@@ -639,7 +661,8 @@ export class SceneWorld {
             this.viewZoom = 1;
         }
         this.editing = editing;
-        this.syncTextureModes(data.textures);
+        this.images.setWraps(data.textures);
+        this.images.watch(sceneImages(data));
         const fixed = data.mode === "fixed";
         this.roomPitch = Math.min(FIXED_PITCH_MAX, Math.max(FIXED_PITCH_MIN, data.pitch ?? DEFAULT_FIXED_PITCH));
         this.roomFov = Math.min(FOV_MAX, Math.max(FOV_MIN, data.fov ?? DEFAULT_FOV));
@@ -667,7 +690,7 @@ export class SceneWorld {
         });
         if (key !== this.builtKey) {
             this.builtKey = key;
-            this.liveTextures.length = 0;
+            this.images.resetWaiters();
             const generation = ++this.loadGeneration;
             this.transform.detach();
             this.clearSky();
@@ -713,8 +736,8 @@ export class SceneWorld {
         this.place(data);
         const spawn = data.spawn ?? (editing ? this.groundEntrance() : null);
         if (spawn) {
-            this.marker.visible = editing;
             this.applySpawn(spawn);
+            this.marker.visible = editing && this.transform.object === this.marker;
         } else {
             this.spawnArea = null;
             this.marker.visible = false;
@@ -773,9 +796,11 @@ export class SceneWorld {
 
     select(id: string | null): void {
         if (id === "__spawn") {
+            this.marker.visible = true;
             this.transform.attach(this.marker);
             return;
         }
+        this.marker.visible = false;
         if (!id) {
             this.transform.detach();
             return;
@@ -967,6 +992,22 @@ export class SceneWorld {
         }
         const now = performance.now();
         const seen = new Set<number>();
+        this.listFocus = null;
+        if (this.focusMember != null) {
+            const entry = entries.find((item) => item.member === this.focusMember);
+            if (entry) {
+                const pose = entry.mine ? this.local : this.remote.get(entry.member) ?? entry.pose;
+                const depth = this.mode === "fixed" && this.groundMark
+                    ? gridCompensate(this.groundMark, this.groundAspect, pose.x, pose.z)
+                    : 1;
+                this.listFocus = {
+                    member: entry.member,
+                    x: pose.x,
+                    z: pose.z,
+                    height: PORTRAIT_H / this.roomScale * depth,
+                };
+            }
+        }
         this.applyCamera();
         for (const entry of entries) {
             seen.add(entry.member);
@@ -1025,6 +1066,8 @@ export class SceneWorld {
             const diameter = Math.max(0.28, bodyWidth(ratio) * 0.85);
             slot.shadow.position.set(pose.x, GROUND_Y, pose.z);
             slot.shadow.scale.set(diameter, 1, diameter);
+            const material = slot.mesh.material as MeshBasicMaterial;
+            material.opacity = this.listFocus && this.listFocus.member !== entry.member ? 0.28 : 1;
         }
         for (const [member, slot] of this.portraits) {
             if (seen.has(member)) continue;
@@ -1110,11 +1153,14 @@ export class SceneWorld {
     render(blit: boolean): void {
         this.applyCamera();
         this.camera.userData.viewSize = { width: this.renderer.domElement.width, height: this.renderer.domElement.height };
+        const elapsed = this.clock.getElapsedTime();
         this.content.traverse((obj) => {
             const mesh = obj as Mesh;
-            if (mesh.isMesh && mesh.userData.backdrop) syncBackdrop(mesh, this.camera);
+            if (!mesh.isMesh || !mesh.userData.backdrop) return;
+            syncBackdrop(mesh, this.camera);
+            const material = mesh.material;
+            if (material instanceof ShaderMaterial && material.uniforms.uTime) material.uniforms.uTime.value = elapsed;
         });
-        const elapsed = this.clock.getElapsedTime();
         const viewWidth = this.renderer.domElement.width;
         const viewHeight = this.renderer.domElement.height;
         if (this.envMesh.visible && this.envMaterial) {
@@ -1134,7 +1180,7 @@ export class SceneWorld {
             const resolution = material.uniforms.uResolution.value as Vector2;
             resolution.set(viewWidth, viewHeight);
         }
-        this.renderer.initTexture(this.whiteMap);
+        this.renderer.initTexture(this.images.white);
         this.renderer.render(this.scene, this.camera);
         if (this.envWatch) {
             this.envWatch = false;
@@ -1465,6 +1511,60 @@ export class SceneWorld {
         }
     }
 
+    /** 背景图还没到时，固定房间先用空白图把地面和取景建好，到了再换成真图。 */
+    private installRoom(group: Group, node: SceneNode, texture: Texture): void {
+        const stale: Mesh[] = [];
+        group.traverse((child) => {
+            const mesh = child as Mesh;
+            if (mesh.isMesh && !mesh.userData.farPlate) stale.push(mesh);
+        });
+        for (const mesh of stale) {
+            group.remove(mesh);
+            const at = this.surfaces.indexOf(mesh);
+            if (at >= 0) this.surfaces.splice(at, 1);
+            mesh.geometry.dispose();
+            const saved = mesh.userData.standardMaterial as Material | Material[] | undefined;
+            const mats = [
+                ...(Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []),
+                ...(saved ? (Array.isArray(saved) ? saved : [saved]) : []),
+            ];
+            for (const mat of mats) mat.dispose();
+        }
+        for (const mesh of buildRoomBox(node, texture, this.roomPitch, this.roomFov)) {
+            const loop = mesh.userData.floorLoop as { x: number; z: number }[] | undefined;
+            if (loop) {
+                this.floorPoly = loop;
+                const limit = mesh.userData.roomLimit;
+                if (typeof limit === "number" && Number.isFinite(limit)) this.roomLimit = limit;
+                const mark = mesh.userData.groundMark as RoomMark | undefined;
+                if (mark) {
+                    this.groundMark = mark;
+                    const aspect = mesh.userData.imageAspect;
+                    this.groundAspect = typeof aspect === "number" && aspect > 0 ? aspect : 1;
+                    this.spawnStamp = "";
+                    if (this.spawnArea) this.applySpawn(this.spawnArea);
+                }
+            }
+            mesh.userData.nodeId = node.id;
+            group.add(mesh);
+            if (mesh.userData.backdrop) continue;
+            if (!mesh.userData.block && this.usesPbr(node)) this.usePbr(mesh);
+            this.surfaces.push(mesh);
+        }
+    }
+
+    private ownedTexture(map: unknown): map is Texture {
+        return map instanceof Texture && !this.images.keeps(map);
+    }
+
+    assetReport(): ImageAssetItem[] {
+        return this.images.report();
+    }
+
+    retryAsset(url: string): void {
+        this.images.retry(url);
+    }
+
     private addNode(node: SceneNode, generation: number): void {
         if (node.kind === "skybox") {
             if (!node.url) return;
@@ -1473,19 +1573,13 @@ export class SceneWorld {
             group.userData.kind = "skybox";
             this.content.add(group);
             this.nodes.set(node.id, group);
-            this.loader.load(onlineAsset(node.url), (texture) => {
-                if (generation !== this.loadGeneration || !imageReady(texture)) {
-                    texture.dispose();
-                    return;
-                }
-                texture.colorSpace = SRGBColorSpace;
-                this.trackTexture(texture, node.url);
+            this.images.request(node.url, "天空", (texture) => {
+                if (generation !== this.loadGeneration) return;
                 texture.mapping = EquirectangularReflectionMapping;
-                if (this.sky && this.sky !== texture) this.sky.dispose();
                 this.sky = texture;
                 this.scene.backgroundRotation.set(0, node.rotation.y, 0);
                 this.showBackground();
-            }, undefined, () => this.status("天空盒加载失败，需要全景图允许跨域"));
+            });
             return;
         }
         if (isRoomKind(node.kind)) {
@@ -1495,48 +1589,30 @@ export class SceneWorld {
             group.userData.kind = node.kind;
             this.content.add(group);
             this.nodes.set(node.id, group);
+            this.installRoom(group, node, this.images.blank);
             if (node.kind === "fixedRoom" && node.farUrl) {
-                const farUrl = node.farUrl;
                 const distance = clampFarDistance(node.farDistance);
-                this.loader.load(onlineAsset(farUrl), (texture) => {
-                    if (generation !== this.loadGeneration || !imageReady(texture)) {
-                        texture.dispose();
-                        return;
+                let plate: Mesh | null = null;
+                const mountFar = (texture: Texture) => {
+                    if (generation !== this.loadGeneration) return;
+                    if (plate) {
+                        group.remove(plate);
+                        plate.geometry.dispose();
+                        const material = plate.material;
+                        if (!Array.isArray(material)) material.dispose();
                     }
-                    const plate = farBackdrop(texture, distance, this.roomPitch, this.roomFov);
+                    plate = farBackdrop(texture, distance, this.roomPitch, this.roomFov);
                     plate.userData.nodeId = node.id;
                     group.add(plate);
-                }, undefined, () => this.status("远景加载失败，需要图片允许跨域"));
+                };
+                mountFar(this.images.blank);
+                this.images.request(node.farUrl, "远景", mountFar);
             }
-            this.loader.load(onlineAsset(node.url), (texture) => {
-                if (generation !== this.loadGeneration || !imageReady(texture)) {
-                    texture.dispose();
-                    return;
-                }
-                texture.colorSpace = SRGBColorSpace;
-                this.trackTexture(texture, node.url);
-                for (const mesh of buildRoomBox(node, texture, this.roomPitch, this.roomFov)) {
-                    const loop = mesh.userData.floorLoop as { x: number; z: number }[] | undefined;
-                    if (loop) {
-                        this.floorPoly = loop;
-                        const limit = mesh.userData.roomLimit;
-                        if (typeof limit === "number" && Number.isFinite(limit)) this.roomLimit = limit;
-                        const mark = mesh.userData.groundMark as RoomMark | undefined;
-                        if (mark) {
-                            this.groundMark = mark;
-                            const aspect = mesh.userData.imageAspect;
-                            this.groundAspect = typeof aspect === "number" && aspect > 0 ? aspect : 1;
-                            this.spawnStamp = "";
-                            if (this.spawnArea) this.applySpawn(this.spawnArea);
-                        }
-                    }
-                    mesh.userData.nodeId = node.id;
-                    group.add(mesh);
-                    if (mesh.userData.backdrop) continue;
-                    if (!mesh.userData.block && this.usesPbr(node)) this.usePbr(mesh);
-                    this.surfaces.push(mesh);
-                }
-            }, undefined, () => this.status("背景图加载失败，需要图片允许跨域"));
+            const roomLabel = node.kind === "fixedRoom" ? "房间背景" : "房间盒";
+            this.images.request(node.url, roomLabel, (texture) => {
+                if (generation !== this.loadGeneration) return;
+                this.installRoom(group, node, texture);
+            });
             return;
         }
         if (node.kind === "mesh") {
@@ -1558,24 +1634,19 @@ export class SceneWorld {
         this.nodes.set(node.id, group);
         if (node.role === "ground" || node.role === "wall" || node.role === "byNormal") this.surfaces.push(group);
         if (node.kind === "image") {
+            const geo = new PlaneGeometry(1.2, 1.6);
+            if (node.role === "ground") geo.rotateX(-Math.PI / 2);
+            else geo.translate(0, 0.8, 0);
+            const mesh = new Mesh(geo, this.surfaceMaterial(node, node.url ? this.images.blank : null));
+            mesh.userData.role = node.role;
+            mesh.userData.nodeId = node.id;
+            group.userData.body = mesh;
+            group.add(mesh);
             if (!node.url) return;
-            this.loader.load(onlineAsset(node.url), (texture) => {
-                if (generation !== this.loadGeneration || !imageReady(texture)) {
-                    texture.dispose();
-                    return;
-                }
-                texture.colorSpace = SRGBColorSpace;
-                this.trackTexture(texture, node.url);
-                const geo = new PlaneGeometry(1.2, 1.6);
-                if (node.role === "ground") geo.rotateX(-Math.PI / 2);
-                else geo.translate(0, 0.8, 0);
-                const mesh = new Mesh(geo, this.surfaceMaterial(node, texture));
+            this.images.request(node.url, node.name?.trim() || "图片", (texture) => {
+                if (generation !== this.loadGeneration) return;
                 this.useMap(mesh, texture);
-                mesh.userData.role = node.role;
-                mesh.userData.nodeId = node.id;
-                group.userData.body = mesh;
-                group.add(mesh);
-            }, undefined, () => this.status("图片加载失败，需要图片允许跨域"));
+            });
             return;
         }
         this.gltf.load(onlineAsset(node.url), (gltf) => {
@@ -1598,7 +1669,7 @@ export class SceneWorld {
         const geometry = shape === "sphere" ? new SphereGeometry(0.5, 24, 16)
             : shape === "plane" ? new PlaneGeometry(1, 1)
             : new BoxGeometry(1, 1, 1);
-        const surface = this.surfaceMaterial(node, null);
+        const surface = this.surfaceMaterial(node, node.url ? this.images.blank : null);
         const mesh = new Mesh(geometry, surface);
         mesh.userData.role = node.role;
         mesh.userData.nodeId = node.id;
@@ -1608,17 +1679,10 @@ export class SceneWorld {
         this.nodes.set(node.id, group);
         if (node.role === "ground" || node.role === "wall" || node.role === "byNormal") this.surfaces.push(mesh);
         if (!node.url) return;
-        this.loader.load(onlineAsset(node.url), (texture) => {
-            if (generation !== this.loadGeneration || !imageReady(texture)) {
-                texture.dispose();
-                return;
-            }
-            texture.colorSpace = SRGBColorSpace;
-            this.trackTexture(texture, node.url);
-            surface.map = texture;
-            surface.needsUpdate = true;
+        this.images.request(node.url, node.name?.trim() || "贴图", (texture) => {
+            if (generation !== this.loadGeneration) return;
             this.useMap(mesh, texture);
-        }, undefined, () => this.status("贴图加载失败，需要图片允许跨域"));
+        });
     }
 
     private usesPbr(node: SceneNode): boolean {
@@ -1707,6 +1771,10 @@ export class SceneWorld {
     private faceImage(node: SceneNode, obj: Object3D): void {
         if (node.kind !== "image" || node.role === "ground") return;
         if (node.facing === "plane") return;
+        if (this.mode === "fixed") {
+            obj.quaternion.copy(this.camera.quaternion);
+            return;
+        }
         const facing = node.facing;
         this.facePoint.set(
             this.camera.position.x,
@@ -1743,6 +1811,10 @@ export class SceneWorld {
     }
 
     private syncShader(node: SceneNode, root: Object3D): void {
+        if (node.kind === "fixedRoom") {
+            this.syncRoomShader(node, root);
+            return;
+        }
         if (node.kind !== "mesh" && node.kind !== "image" && node.kind !== "model" && !isRoomKind(node.kind)) return;
         const source = node.materialType === "shader" && node.shader?.trim() ? node.shader : "";
         const mapKey = source ? `${shaderMapKey(node.maps)}\0${samplerKey(source)}` : "";
@@ -1761,6 +1833,29 @@ export class SceneWorld {
             for (const material of list) {
                 if (material instanceof ShaderMaterial) this.attachMaps(material, node.maps ?? [], OBJECT_MAP_RESERVED, source);
             }
+        });
+    }
+
+    /** 房间背景的全屏板改片段着色器。没写自定义代码时用默认取样。 */
+    private syncRoomShader(node: SceneNode, root: Object3D): void {
+        const custom = node.materialType === "shader" && Boolean(node.shader?.trim());
+        const source = custom ? node.shader ?? "" : BACKDROP_FRAGMENT;
+        if (custom) this.shaderLabels.set(source, node.name?.trim() || "房间背景");
+        const mapKey = `${shaderMapKey(custom ? node.maps : undefined)}\0${samplerKey(source)}`;
+        root.traverse((obj) => {
+            const mesh = obj as Mesh;
+            if (!mesh.isMesh || !mesh.userData.backdrop) return;
+            const material = mesh.material;
+            if (!(material instanceof ShaderMaterial)) return;
+            const fragment = source.includes("vUv") ? source : `varying vec2 vUv;\n${source}`;
+            if (material.fragmentShader !== fragment) {
+                material.fragmentShader = fragment;
+                material.needsUpdate = true;
+                mesh.userData.shaderMapKey = "";
+            }
+            if (mesh.userData.shaderMapKey === mapKey) return;
+            mesh.userData.shaderMapKey = mapKey;
+            this.attachMaps(material, custom ? node.maps ?? [] : [], BACKDROP_MAP_RESERVED, source);
         });
     }
 
@@ -1784,7 +1879,7 @@ export class SceneWorld {
 
     private objectShader(source: string, basis: Material): ShaderMaterial {
         const mapped = basis as Material & { map?: Texture | null };
-        const map = mapped.map instanceof Texture ? mapped.map : this.whiteMap;
+        const map = mapped.map instanceof Texture ? mapped.map : this.images.white;
         return new ShaderMaterial({
             uniforms: {
                 uTime: { value: 0 },
@@ -1814,8 +1909,18 @@ export class SceneWorld {
 
     /** 贴图晚到时，已经换上的着色器也要能读到这张图。 */
     private useMap(mesh: Mesh, texture: Texture): void {
-        const live = mesh.material;
-        if (live instanceof ShaderMaterial) live.uniforms.uMap.value = texture;
+        const saved = mesh.userData.standardMaterial as Material | Material[] | undefined;
+        const list = [
+            ...(Array.isArray(mesh.material) ? mesh.material : [mesh.material]),
+            ...(saved ? (Array.isArray(saved) ? saved : [saved]) : []),
+        ];
+        for (const live of list) {
+            if (live instanceof ShaderMaterial && live.uniforms.uMap) live.uniforms.uMap.value = texture;
+            else if (live instanceof MeshBasicMaterial || live instanceof MeshStandardMaterial) {
+                live.map = texture;
+                live.needsUpdate = true;
+            }
+        }
     }
 
     private clear(group: Group): void {
@@ -1824,10 +1929,10 @@ export class SceneWorld {
         const textures = new Set<Texture>();
         const take = (mat: Material): void => {
             const mapped = mat as Material & { map?: unknown };
-            if (mapped.map instanceof Texture && mapped.map !== this.whiteMap) textures.add(mapped.map);
+            if (this.ownedTexture(mapped.map)) textures.add(mapped.map);
             if (mat instanceof ShaderMaterial) {
                 const map = mat.uniforms.uMap?.value;
-                if (map instanceof Texture && map !== this.whiteMap) textures.add(map);
+                if (this.ownedTexture(map)) textures.add(map);
             }
         };
         for (const child of [...group.children]) {
@@ -1910,39 +2015,21 @@ export class SceneWorld {
         const next: string[] = [];
         for (const [name, url] of urls) {
             next.push(name);
-            if (!material.uniforms[name]) material.uniforms[name] = { value: this.whiteMap };
+            if (!material.uniforms[name]) material.uniforms[name] = { value: this.images.white };
             if (!url) {
-                const slot = material.uniforms[name];
-                const old = slot.value;
-                if (old !== this.whiteMap) {
-                    slot.value = this.whiteMap;
-                    if (old instanceof Texture) old.dispose();
-                }
+                material.uniforms[name].value = this.images.white;
                 continue;
             }
-            const sourceUrl = url;
-            this.loader.load(onlineAsset(sourceUrl), (texture) => {
-                if (material.userData.mapToken !== token || !imageReady(texture)) {
-                    texture.dispose();
-                    return;
-                }
-                texture.colorSpace = SRGBColorSpace;
-                this.trackTexture(texture, sourceUrl);
+            material.uniforms[name].value = this.images.white;
+            this.images.request(url, name, (texture) => {
+                if (material.userData.mapToken !== token) return;
                 const slot = material.uniforms[name];
-                if (!slot) {
-                    texture.dispose();
-                    return;
-                }
-                const old = slot.value;
-                slot.value = texture;
-                if (old instanceof Texture && old !== this.whiteMap && old !== texture) old.dispose();
-            }, undefined, () => this.status("贴图加载失败，先空着，不会改用角色图"));
+                if (slot) slot.value = texture;
+            });
         }
         for (const name of previous) {
             if (urls.has(name)) continue;
-            const old = material.uniforms[name]?.value;
             delete material.uniforms[name];
-            if (old instanceof Texture && old !== this.whiteMap) old.dispose();
         }
         material.userData.boundNames = next;
         this.rememberSamplers(material);
@@ -1954,36 +2041,10 @@ export class SceneWorld {
         props.uniformsList = null;
     }
 
-    private syncTextureModes(list: SceneTexture[] | undefined): void {
-        const key = (list ?? []).map((item) => `${item.wrap}\0${item.url}`).join("\n");
-        if (key === this.textureModeKey) return;
-        this.textureModeKey = key;
-        this.textureModes = list ?? [];
-        for (const item of this.liveTextures) this.applyMode(item.texture, item.url);
-    }
-
-    private trackTexture(texture: Texture, url: string): void {
-        this.applyMode(texture, url);
-        this.liveTextures.push({ url, texture });
-    }
-
-    private applyMode(texture: Texture, url: string): void {
-        const saved = this.textureModes.find((item) => sameAsset(item.url, url));
-        const wrap = textureWrap(saved?.wrap ?? "repeat");
-        if (texture.wrapS === wrap && texture.wrapT === wrap) return;
-        texture.wrapS = wrap;
-        texture.wrapT = wrap;
-        texture.needsUpdate = true;
-    }
-
     private releaseMaps(material: ShaderMaterial): void {
         material.userData.mapToken = ((material.userData.mapToken as number | undefined) ?? 0) + 1;
         const names = (material.userData.boundNames as string[] | undefined) ?? [];
-        for (const name of names) {
-            const old = material.uniforms[name]?.value;
-            delete material.uniforms[name];
-            if (old instanceof Texture && old !== this.whiteMap) old.dispose();
-        }
+        for (const name of names) delete material.uniforms[name];
         material.userData.boundNames = [];
     }
 
@@ -1994,20 +2055,10 @@ export class SceneWorld {
     }
 
     private clearSky(): void {
-        if (this.sky) {
-            this.sky.dispose();
-            this.sky = null;
-        }
+        this.sky = null;
         this.scene.backgroundRotation.set(0, 0, 0);
         this.showBackground();
     }
-}
-
-function imageReady(texture: Texture): boolean {
-    const image = texture.image as { naturalWidth?: number; width?: number } | null | undefined;
-    if (!image) return false;
-    const width = image.naturalWidth ?? image.width ?? 0;
-    return width > 0;
 }
 
 function samplerNames(source: string): string[] {
@@ -2027,12 +2078,6 @@ function samplerKey(source: string): string {
 
 function shaderMapKey(maps: ShaderMap[] | undefined): string {
     return (maps ?? []).map((item) => `${item.name}\0${item.url}`).join("\n");
-}
-
-function textureWrap(mode: WrapMode) {
-    if (mode === "clamp") return ClampToEdgeWrapping;
-    if (mode === "mirror") return MirroredRepeatWrapping;
-    return RepeatWrapping;
 }
 
 function closestPointInPoly(x: number, z: number, poly: { x: number; z: number }[]): { x: number; z: number } {

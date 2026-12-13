@@ -113,45 +113,33 @@ function quadCenter(corners: ImagePoint[]): ImagePoint {
     return { u: a.u + t * (b.u - a.u), v: a.v + t * (b.v - a.v) };
 }
 
-/** 网格正中那一格上的立绘。人的中线压在十字上，身高和地图里脚踩在同一点时一样。 */
+/** 参考立绘脚踩在四个地面点的交叉中心，宽高按这个落点量。 */
 export function standingBox(mark: RoomMark, aspect = 1, heightRatio = 1): StandingBox {
     const ratio = Number.isFinite(heightRatio) && heightRatio > 0 ? heightRatio : 1;
     const roomScale = clampRoomScale(mark.roomScale);
     const fit = imageFit(aspect);
     const center = gridCenterImage(mark.corners) ?? quadCenter(mark.corners);
     const camera = referenceCamera(mark.pitch, mark.fov);
-    const measure = (u: number, v: number): { w: number; h: number } | null => {
-        const ground = hitFloor(camera, u, v, fit);
-        const depth = gridCompensate(mark, aspect, ground.x, ground.z);
-        const worldH = PORTRAIT_H / roomScale * depth;
-        const worldW = worldH * (500 * ratio) / 1000 * PORTRAIT_WIDEN;
-        const feet = ground.clone();
-        feet.y = BODY_Y;
-        const turn = camera.quaternion;
-        const top = new Vector3(0, worldH, 0).applyQuaternion(turn).add(feet);
-        const mid = new Vector3(0, worldH / 2, 0).applyQuaternion(turn).add(feet);
-        const side = new Vector3(worldW / 2, worldH / 2, 0).applyQuaternion(turn).add(feet);
-        const head = top.clone().project(camera);
-        const foot = feet.clone().project(camera);
-        const midNdc = mid.clone().project(camera);
-        const sideNdc = side.clone().project(camera);
-        const hScreen = (-foot.y * 0.5 + 0.5) - (-head.y * 0.5 + 0.5);
-        const wScreen = Math.abs(sideNdc.x - midNdc.x);
-        if (!Number.isFinite(hScreen) || hScreen < 0.02 || !Number.isFinite(wScreen) || head.z > 1 || foot.z > 1) return null;
-        return { w: wScreen / fit.w, h: hScreen / fit.h };
-    };
-    let footV = center.v;
-    let size = measure(center.u, footV);
-    for (let i = 0; i < 4 && size; i++) {
-        footV = center.v + size.h / 2;
-        size = measure(center.u, footV) ?? size;
-    }
-    if (!size) {
-        const h = 0.42 / roomScale;
-        const w = h * (500 * ratio) / 1000 * PORTRAIT_WIDEN;
-        return { u: center.u - w / 2, v: center.v - h / 2, w, h };
-    }
-    return { u: center.u - size.w / 2, v: center.v - size.h / 2, w: size.w, h: size.h };
+    const ground = hitFloor(camera, center.u, center.v, fit);
+    const depth = gridCompensate(mark, aspect, ground.x, ground.z);
+    const worldH = PORTRAIT_H / roomScale * depth;
+    const worldW = worldH * (500 * ratio) / 1000 * PORTRAIT_WIDEN;
+    const feet = ground.clone();
+    feet.y = BODY_Y;
+    const turn = camera.quaternion;
+    const top = new Vector3(0, worldH, 0).applyQuaternion(turn).add(feet);
+    const mid = new Vector3(0, worldH / 2, 0).applyQuaternion(turn).add(feet);
+    const side = new Vector3(worldW / 2, worldH / 2, 0).applyQuaternion(turn).add(feet);
+    const head = top.clone().project(camera);
+    const foot = feet.clone().project(camera);
+    const midNdc = mid.clone().project(camera);
+    const sideNdc = side.clone().project(camera);
+    const hScreen = (-foot.y * 0.5 + 0.5) - (-head.y * 0.5 + 0.5);
+    const wScreen = Math.abs(sideNdc.x - midNdc.x);
+    const size = Number.isFinite(hScreen) && hScreen >= 0.02 && Number.isFinite(wScreen) && head.z <= 1 && foot.z <= 1
+        ? { w: wScreen / fit.w, h: hScreen / fit.h }
+        : { w: (0.42 / roomScale) * (500 * ratio) / 1000 * PORTRAIT_WIDEN, h: 0.42 / roomScale };
+    return { u: center.u - size.w / 2, v: center.v - size.h, w: size.w, h: size.h };
 }
 
 function hitFloor(camera: PerspectiveCamera, u: number, v: number, fit: ImageFit): Vector3 {
@@ -440,6 +428,32 @@ export function filmWindow(lock: BackdropLock, x: number, y: number, zoom: numbe
     };
 }
 
+/** 把一名角色放大到接近满屏。取景仍停在背景里面。 */
+export function filmFocus(lock: BackdropLock, x: number, z: number, height: number): FilmFrame {
+    const camera = referenceCamera(lock.pitch, lock.fov);
+    const feet = new Vector3(x, 0, z).project(camera);
+    const head = new Vector3(x, Math.max(height, 0.2), z).project(camera);
+    let cx = 0;
+    let cy = 0;
+    let spanY = 0.45;
+    if (Number.isFinite(feet.x) && feet.z <= 1) {
+        cx = feet.x;
+        cy = feet.y;
+        if (Number.isFinite(head.x) && head.z <= 1) {
+            cx = (feet.x + head.x) / 2;
+            cy = (feet.y + head.y) / 2;
+            spanY = Math.max(0.08, Math.abs(head.y - feet.y));
+        }
+    }
+    const zoom = clamp(spanY / 1.7, 0.08, 1);
+    const bounds = filmBounds(lock.fit);
+    return {
+        zoom,
+        x: clamp(cx, bounds.minX + zoom, bounds.maxX - zoom),
+        y: clamp(cy, bounds.minY + zoom, bounds.maxY - zoom),
+    };
+}
+
 /** 在配置好的那张画面上取一块，对准角色。取景不会伸出背景。 */
 export function filmFrame(lock: BackdropLock, x: number, z: number, height: number, zoom: number): FilmFrame {
     const span = clamp(zoom, 0.28, 1);
@@ -495,6 +509,89 @@ export function syncBackdrop(mesh: Mesh, play: PerspectiveCamera): void {
     const resolution = material.uniforms.uResolution.value as Vector2;
     const canvas = play.userData.viewSize as { width: number; height: number } | undefined;
     if (canvas) resolution.set(canvas.width, canvas.height);
+    placeBackdrop(mesh, play, lock, locked);
+}
+
+/** 房间背景板的默认片段着色器。顶点已经带好图片坐标，这里只取样。 */
+export const BACKDROP_FRAGMENT = `uniform sampler2D uMap;
+varying vec2 vUv;
+void main() {
+    gl_FragColor = linearToOutputTexel(texture2D(uMap, vUv));
+}`;
+
+const _focusView = new Vector3();
+const _floorHit = new Vector3();
+const _clip = new Vector4();
+
+/** 把取景写进四个顶点。position.xy 是裁剪坐标，position.z 是 w；uv 是原图坐标。 */
+function placeBackdrop(mesh: Mesh, play: PerspectiveCamera, lock: BackdropLock, locked: boolean): void {
+    const position = mesh.geometry.getAttribute("position") as BufferAttribute;
+    const uv = mesh.geometry.getAttribute("uv") as BufferAttribute;
+    if (locked) {
+        const film = play.userData.film as FilmFrame | undefined;
+        const zoom = Math.max(film?.zoom ?? 1, 1e-4);
+        const distance = typeof mesh.userData.distance === "number" ? mesh.userData.distance : 0;
+        let follow = 1;
+        const focus = play.userData.focusPoint as Vector3 | undefined;
+        if (distance > 0 && focus) {
+            _focusView.copy(focus).applyMatrix4(play.matrixWorldInverse);
+            follow = clamp(Math.max(-_focusView.z, 0.05) / distance, 0, 1);
+        }
+        placeLockedPlate(mesh, position, uv, lock.fit, zoom, (film?.x ?? 0) * follow, (film?.y ?? 0) * follow);
+        return;
+    }
+    const ref = referenceCamera(lock.pitch, lock.fov);
+    const corners: [number, number][] = [[0, 0], [1, 0], [0, 1], [1, 1]];
+    mesh.visible = true;
+    corners.forEach(([u, v], index) => {
+        _floorHit.copy(hitFloor(ref, u, v, lock.fit));
+        _clip.set(_floorHit.x, _floorHit.y, _floorHit.z, 1).applyMatrix4(play.matrixWorldInverse).applyMatrix4(play.projectionMatrix);
+        position.setXYZ(index, _clip.x, _clip.y, _clip.w);
+        uv.setXY(index, u, 1 - v);
+    });
+    position.needsUpdate = true;
+    uv.needsUpdate = true;
+}
+
+function placeLockedPlate(mesh: Mesh, position: BufferAttribute, uv: BufferAttribute, fit: ImageFit, zoom: number, ox: number, oy: number): void {
+    if (fit.w < 1e-4 || fit.h < 1e-4) {
+        mesh.visible = false;
+        return;
+    }
+    const a = imageToNdc(0, 0, fit, zoom, ox, oy);
+    const b = imageToNdc(1, 1, fit, zoom, ox, oy);
+    const minX = clamp(Math.min(a.x, b.x), -1, 1);
+    const maxX = clamp(Math.max(a.x, b.x), -1, 1);
+    const minY = clamp(Math.min(a.y, b.y), -1, 1);
+    const maxY = clamp(Math.max(a.y, b.y), -1, 1);
+    if (maxX - minX < 1e-4 || maxY - minY < 1e-4) {
+        mesh.visible = false;
+        return;
+    }
+    mesh.visible = true;
+    const corners: [number, number][] = [[minX, maxY], [maxX, maxY], [minX, minY], [maxX, minY]];
+    corners.forEach(([x, y], index) => {
+        const image = ndcToImage(x, y, fit, zoom, ox, oy);
+        position.setXYZ(index, x, y, 1);
+        uv.setXY(index, image.u, 1 - image.v);
+    });
+    position.needsUpdate = true;
+    uv.needsUpdate = true;
+}
+
+function imageToNdc(u: number, v: number, fit: ImageFit, zoom: number, ox: number, oy: number): { x: number; y: number } {
+    const screenX = fit.x + u * fit.w;
+    const screenY = fit.y + v * fit.h;
+    return {
+        x: (screenX * 2 - 1 - ox) / zoom,
+        y: (1 - screenY * 2 - oy) / zoom,
+    };
+}
+
+function ndcToImage(x: number, y: number, fit: ImageFit, zoom: number, ox: number, oy: number): { u: number; v: number } {
+    const screenX = (x * zoom + ox) * 0.5 + 0.5;
+    const screenY = 0.5 - (y * zoom + oy) * 0.5;
+    return { u: (screenX - fit.x) / fit.w, v: (screenY - fit.y) / fit.h };
 }
 
 function backdropMesh(texture: Texture, camera: PerspectiveCamera, fit: ImageFit, pitch: number): Mesh {
@@ -510,9 +607,11 @@ function backdropMesh(texture: Texture, camera: PerspectiveCamera, fit: ImageFit
             uInvMatrix: { value: new Matrix4() },
             uFit: { value: new Vector4(fit.x, fit.y, fit.w, fit.h) },
             uResolution: { value: new Vector2(1000, 1000) },
+            uTime: { value: 0 },
         },
         depthTest: false,
         depthWrite: false,
+        side: DoubleSide,
         toneMapped: false,
         blending: CustomBlending,
         blendEquation: AddEquation,
@@ -520,53 +619,18 @@ function backdropMesh(texture: Texture, camera: PerspectiveCamera, fit: ImageFit
         blendDst: OneMinusSrcAlphaFactor,
         premultipliedAlpha: false,
         vertexShader: `
+            varying vec2 vUv;
             void main() {
-                gl_Position = vec4(position.xy, 0.9999, 1.0);
+                vUv = uv;
+                float w = max(position.z, 0.0001);
+                gl_Position = vec4(position.xy, 0.9999 * w, w);
             }
         `,
-        fragmentShader: `
-            uniform sampler2D uMap;
-            uniform float uLocked;
-            uniform float uZoom;
-            uniform vec2 uCenter;
-            uniform vec3 uFocus;
-            uniform float uDistance;
-            uniform mat4 uRefMatrix;
-            uniform mat4 uInvMatrix;
-            uniform vec4 uFit;
-            uniform vec2 uResolution;
-            void main() {
-                vec2 ndc = vec2(gl_FragCoord.x / uResolution.x, gl_FragCoord.y / uResolution.y) * 2.0 - 1.0;
-                vec2 screen;
-                if (uLocked > 0.5) {
-                    float follow = 1.0;
-                    if (uDistance > 0.0) {
-                        float focusDepth = max(-(viewMatrix * vec4(uFocus, 1.0)).z, 0.05);
-                        follow = clamp(focusDepth / uDistance, 0.0, 1.0);
-                    }
-                    vec2 original = ndc * uZoom + uCenter * follow;
-                    screen = vec2(original.x * 0.5 + 0.5, 0.5 - original.y * 0.5);
-                } else {
-                    vec4 nearH = uInvMatrix * vec4(ndc, -1.0, 1.0);
-                    vec4 farH = uInvMatrix * vec4(ndc, 1.0, 1.0);
-                    vec3 ro = nearH.xyz / nearH.w;
-                    vec3 rd = farH.xyz / farH.w - ro;
-                    if (abs(rd.y) < 1e-5) discard;
-                    float t = -ro.y / rd.y;
-                    if (t < 0.05) discard;
-                    vec3 hit = ro + rd * t;
-                    vec4 clip = uRefMatrix * vec4(hit, 1.0);
-                    if (clip.w <= 0.0) discard;
-                    screen = vec2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
-                }
-                vec2 imageUv = (screen - uFit.xy) / uFit.zw;
-                if (imageUv.x < 0.0 || imageUv.y < 0.0 || imageUv.x > 1.0 || imageUv.y > 1.0) discard;
-                vec4 color = texture2D(uMap, vec2(imageUv.x, 1.0 - imageUv.y));
-                gl_FragColor = linearToOutputTexel(vec4(color.rgb, color.a));
-            }
-        `,
+        fragmentShader: BACKDROP_FRAGMENT,
     });
     const mesh = new Mesh(new PlaneGeometry(2, 2), material);
+    const position = mesh.geometry.getAttribute("position") as BufferAttribute;
+    for (let i = 0; i < position.count; i++) position.setZ(i, 1);
     mesh.name = "backdrop";
     mesh.frustumCulled = false;
     mesh.renderOrder = -100;
