@@ -230,9 +230,6 @@
             '  --shadow-inset:inset rgba(255,255,255,.04) 0 1px 0;',
             '  --btn-ink:#F2EEE6; --btn-ink-h:#FFFFFF; --btn-sink:#000000; --btn-label:#1A1917;',
             '}',
-            /* R135 起 html 字号为 min(4dvh, 2dvw)，约等于画布 40px。插件原先按浏览器默认 16px 排版， */
-            /* 把各界面根节点钉回 16px，继承文字和 em 才与改版前一致；已写死的 px/pt 不受影响。 */
-            '.lc-panel,#lianChatSettingsDialog,#lc-theme-host,#character-large-info-panel,#roomInfoPopup,#contextMenu,#confirmDialog,#mouseConfirmDialog{font-size:16px}',
             /* 图标尺寸 */
             '.lc-ico{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;line-height:0}',
             '.lc-ico svg{display:block;width:100%;height:100%}',
@@ -243,7 +240,7 @@
             '.lc-drag-scrolling{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}',
             /* 主题拨杆浮层宿主（Step3 头部重排后并入对话框 head，届时删此宿主）
                z=100001 与 fab 同级：保证 Step1 期间浮层恒在面板之上可点；并入面板后不适用 */
-            '#lc-theme-host{position:fixed;right:10px;bottom:162px;z-index:100001;display:flex;align-items:center;gap:8px;font-family:var(--lc-font);-webkit-tap-highlight-color:transparent}',
+            '#lc-theme-host{position:fixed;right:10px;bottom:162px;z-index:100001;display:flex;align-items:center;gap:8px;font-family:var(--lc-font);font-size:16px;-webkit-tap-highlight-color:transparent}',
             '#lc-theme-host.lc-pending{visibility:hidden;pointer-events:none}',
             '.lc-theme-chip{font-size:11px;color:var(--ink-2);letter-spacing:.06em;white-space:nowrap;transition:color .2s var(--ease)}',
             /* 3D 拨杆（72×48，home.css 旋钮文化 + v3.5 预览规格） */
@@ -626,7 +623,7 @@
         '.lc-chat-header{background:var(--content-surface)!important;color:var(--ink)!important;border-bottom:1px solid var(--seam)!important}',
         '.lc-chat-header h3,.lc-chat-header span{color:inherit}',
         '.lc-room-info-btn{border:1px solid var(--accent)!important;background:var(--accent-soft)!important;color:var(--accent)!important}',
-        '#roomInfoPopup{background:var(--list-surface)!important;color:var(--ink)!important;border:1px solid var(--divider)!important;border-radius:12px!important;box-shadow:var(--shadow-float)!important}',
+        '#roomInfoPopup{background:var(--list-surface)!important;color:var(--ink)!important;border:1px solid var(--divider)!important;border-radius:12px!important;box-shadow:var(--shadow-float)!important;font-size:16px!important}',
         '#roomInfoPopup .lc-room-description{color:var(--ink-2)!important}',
         '.lc-panel input,.lc-panel textarea,.lc-panel button{color:var(--ink)}',
         '.lc-panel h1,.lc-panel h2,.lc-panel h3,.lc-panel strong{color:var(--ink)}',
@@ -696,7 +693,9 @@
         /* 设置浮层 */
         '.lc-settings{background:var(--panel)!important;border:1px solid var(--seam)!important;border-radius:var(--r-card)!important;box-shadow:var(--shadow-float)!important;color:var(--ink)!important;font-family:var(--lc-font)!important}',
         /* reduced-motion 守卫 */
-        '@media (prefers-reduced-motion:reduce){.lc-head-btn,.lc-mini-btn,.lc-ico-send{transition:none!important}.lc-head-btn:active,.lc-mini-btn:active,.lc-ico-send:active{transform:none!important}}'
+        '@media (prefers-reduced-motion:reduce){.lc-head-btn,.lc-mini-btn,.lc-ico-send{transition:none!important}.lc-head-btn:active,.lc-mini-btn:active,.lc-ico-send:active{transform:none!important}}',
+        /* R135 的 html 字号约 40px。这些浮层不在面板内，单独钉回 16px。放在本段末尾，避免提前出现 lc-panel 字样让上面的幂等检查跳过整段背景样式。 */
+        '#character-large-info-panel,#contextMenu,#confirmDialog,#mouseConfirmDialog{font-size:16px}'
     ].join('\n');
 
     function injectDialogStyle() {
