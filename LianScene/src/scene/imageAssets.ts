@@ -37,6 +37,8 @@ export class ImageLibrary {
     private readonly jobs: ImageJob[] = [];
     private wraps: SceneTexture[] = [];
     private wrapKey = "";
+    /** 有图下完或失败时加一，2D 背景据此重画。 */
+    revision = 0;
 
     constructor() {
         this.loader.setCrossOrigin("anonymous");
@@ -67,6 +69,15 @@ export class ImageLibrary {
     /** 场景重建时丢掉上一批替换回调，避免换到已经拆掉的模型上。 */
     resetWaiters(): void {
         for (const job of this.jobs) job.waiters.length = 0;
+    }
+
+    /** 已经下好就返回这张图，否则开始下载并返回 null。 */
+    current(url: string, label: string): Texture | null {
+        const job = this.ensure(url, label);
+        job.needed = true;
+        if (job.state === "ready" && job.texture) return job.texture;
+        if (job.state !== "loading") this.start(job);
+        return null;
     }
 
     /** 登记一张图。已经下好就立刻回调，否则先等，画面继续用占位图。 */
@@ -149,11 +160,13 @@ export class ImageLibrary {
             if (job.texture && job.texture !== texture) job.texture.dispose();
             job.texture = texture;
             job.state = "ready";
+            this.revision += 1;
             const waiters = job.waiters.splice(0);
             for (const apply of waiters) apply(texture);
         }, undefined, () => {
             if (token !== job.token) return;
             job.state = "failed";
+            this.revision += 1;
         });
     }
 
@@ -184,7 +197,7 @@ export function sceneImages(data: SceneData): { url: string; label: string }[] {
     for (const map of data.envMaps ?? []) push(map.url, map.name || "环境贴图");
     for (const node of data.nodes) {
         if (node.kind === "skybox") push(node.url, "天空");
-        else if (node.kind === "fixedRoom") push(node.url, "房间背景");
+        else if (node.kind === "fixedRoom" || node.kind === "sheet") push(node.url, "背景图");
         else if (node.kind === "roomBox") push(node.url, "房间盒");
         else if (node.kind === "image") push(node.url, node.name?.trim() || "图片");
         else if (node.kind === "mesh") push(node.url, node.name?.trim() || "贴图");

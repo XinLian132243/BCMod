@@ -2,10 +2,14 @@ import { editBlocks, editCorners, editFarWall } from "./editor/corners";
 import { BACKDROP_FRAGMENT, type RoomMark } from "./scene/roomBox";
 import { PlayDock } from "./editor/dock";
 import { EditorPanel, SPAWN_ID } from "./editor/panel";
+import { modeOf, keepsKind, sceneModeOf } from "./scene/modes";
+import { FlatView } from "./scene/flatView";
 import { SceneWorld } from "./scene/world";
-import { clearRoomScene, cloneScene, moveNodeInScene, newLight, newMesh, newNode, publishRoomScene, readPose, readRoomScene, spawnTransform, writeLocalPose } from "./sync/sceneData";
+import { clearRoomScene, cloneScene, moveNodeInScene, newLight, newMesh, newNode, newText, publishRoomScene, readPose, readRoomScene, requestWalk, spawnTransform, writeLocalPose } from "./sync/sceneData";
+import { PersonMenu } from "./editor/personMenu";
 import { sameAsset } from "./assetUrl";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, DEFAULT_FIXED_PITCH, DEFAULT_FOV, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SHADER_MAPS, clampRoomScale, defaultCorners, isRoomKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderMap, type WrapMode } from "./types";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, DEFAULT_FIXED_PITCH, DEFAULT_FOV, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SHADER_MAPS, clampRoomScale, defaultCorners, isRoomKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderMap, type TextLook, type WrapMode } from "./types";
+import { normalizeTextLook } from "./scene/textPlate";
 
 let suppressBody = false;
 let hiddenFootName: string | null = null;
@@ -126,6 +130,10 @@ export class SceneApp {
     readonly world = new SceneWorld();
     readonly panel: EditorPanel;
     readonly dock: PlayDock;
+    private readonly flat: FlatView;
+    private readonly personMenu: PersonMenu;
+    /** 选了移动TA之后，下一次点地面让这个人走过去。 */
+    private placing: number | null = null;
     private hovered: number | null = null;
     private draft: SceneData | null = null;
     private editing = false;
@@ -145,6 +153,7 @@ export class SceneApp {
             toggleClassic: () => this.onSceneButton(),
             select: (id) => this.selectNode(id),
             addImage: (url, role) => this.add("image", url, role),
+            addSheet: (url) => this.addSheet(url),
             addModel: (url, role) => this.add("model", url, role),
             addRoom: (url, kind) => this.addRoom(url, kind),
             addSky: (url) => this.addSky(url),
@@ -183,6 +192,8 @@ export class SceneApp {
             setMaterialType: (id, type) => this.setMaterialType(id, type),
             setShader: (id, source) => this.setShader(id, source),
             setShaderMaps: (id, maps) => this.setShaderMaps(id, maps),
+            addText: (text) => this.addText(text),
+            setTextLook: (id, look) => this.setTextLook(id, look),
         });
         this.world.attachPreview(this.panel.previewBody);
         this.world.setStatus((text) => this.panel.message(text));
@@ -213,13 +224,30 @@ export class SceneApp {
             whisper: (member) => this.toggleWhisper(member),
             retryAsset: (url) => this.world.retryAsset(url),
         });
+        this.personMenu = new PersonMenu((member, action) => this.onPersonAction(member, action));
+        this.flat = new FlatView((scene) => this.world.paintFlat(scene), {
+            select: (id) => this.selectNode(id),
+            apply: (id, place) => this.applyFlat(id, place),
+        });
         this.bindPointers();
     }
 
     active(): boolean {
         if (this.classic || CurrentScreen !== "ChatRoom" || !ChatRoomCharacterViewIsActive()) return false;
         if ((Player.ArousalSettings?.OrgasmTimer ?? 0) > 0) return false;
+        const shown = this.viewScene();
+        if (shown && !modeOf(shown.mode).ownsView) return false;
         return this.editing || readRoomScene() !== null;
+    }
+
+    /**
+     * 2D 模式只换这一次背景绘制。角色仍走原版。
+     * 铺法、模糊、压暗和染色跟原作 DrawRoomBackground 一致。
+     */
+    paintFlatBackground(bounds: unknown, opts: unknown): boolean {
+        if (this.classic || CurrentScreen !== "ChatRoom" || !this.roomPictureVisible()) return false;
+        const scene = this.viewScene();
+        return scene !== null && this.flat.paintBackground(scene, this.editing, bounds, opts);
     }
 
     /** 没场景数据时左侧仍走原版，但管理员要能看见编辑入口。 */
@@ -231,17 +259,25 @@ export class SceneApp {
         if (!this.roomPictureVisible()) {
             this.hovered = null;
             this.world.setFocusMember(null);
+            this.dismissPeople();
             this.dock.hide();
             this.panel.root.style.display = "none";
             this.world.showEditorCanvas(false, this.panel.stage);
+            this.flat.show(false, null);
             return;
         }
+        if (this.classic || this.editing) this.dismissPeople();
         const admin = ChatRoomPlayerIsAdmin();
         const scene = readRoomScene() !== null;
         this.panel.setEditing(this.editing, admin);
         this.panel.setClassic(this.classic);
         this.panel.sync(this.editing ? this.draft : null, this.selected);
-        this.world.showEditorCanvas(this.editing, this.panel.stage);
+        const shown = this.editing ? this.draft : readRoomScene();
+        const profile = shown ? modeOf(shown.mode) : null;
+        if (shown && profile && !profile.ownsView) this.world.watchScene(shown);
+        this.world.showEditorCanvas(this.editing && profile?.ownsView === true, this.panel.stage);
+        const flatEdit = this.editing && profile?.flatEdit === true;
+        this.flat.show(flatEdit, flatEdit ? contentRect() : null, shown, this.selected);
         this.dock.setState({
             admin,
             classic: this.classic,
@@ -297,7 +333,7 @@ export class SceneApp {
         if (this.editing) this.world.showHover(null);
         else {
             const ndc = ndcFromGame();
-            this.world.showHover(ndc && !this.world.dragged ? ndc : null);
+            this.world.showHover(ndc && !this.world.dragged ? ndc : null, this.placingLead());
         }
         this.world.render(!this.editing);
         this.sendMotion();
@@ -342,14 +378,81 @@ export class SceneApp {
         if (!this.active() || this.editing || this.world.dragged) return;
         const ndc = ndcFromGame();
         if (!ndc) return;
-        const hit = this.world.pick(ndc.x, ndc.y);
-        if (hit?.kind === "person" && hit.member != null) {
-            const character = ChatRoomCharacter.find((item) => item.MemberNumber === hit.member);
-            if (character) ChatRoomFocusCharacter(character);
+        const people = this.world.pickPeople(ndc.x, ndc.y);
+        if (people.length) {
+            this.placing = null;
+            this.openPersonMenu(people);
+            return;
+        }
+        if (this.personMenu.isOpen()) {
+            this.personMenu.hide();
+            return;
+        }
+        if (this.placing != null) {
+            const member = this.placing;
+            const from = this.feetOf(member);
+            this.placing = null;
+            if (!from) return;
+            const spot = this.world.moveSpot(ndc.x, ndc.y, from.x, from.z, true);
+            if (spot) this.walkMember(member, spot);
             return;
         }
         const spot = this.world.moveSpot(ndc.x, ndc.y);
         if (spot) this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+    }
+
+    /** 对方点了移动TA，这里按自己的走路走向那个点。 */
+    receiveWalk(spot: { x: number; z: number }): void {
+        this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+    }
+
+    private onPersonAction(member: number, action: "open" | "move" | "info" | "whisper"): void {
+        if (action === "open") this.openCharacter(member);
+        else if (action === "info") this.openProfile(member);
+        else if (action === "whisper") this.toggleWhisper(member);
+        else this.placing = member;
+    }
+
+    private openPersonMenu(members: number[]): void {
+        const point = scenePointer();
+        if (!point) return;
+        const people = members.flatMap((member) => {
+            const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+            if (!character) return [];
+            const name = CharacterNickname(character) || String(member);
+            return [{ member, name }];
+        });
+        this.personMenu.show(point.x, point.y, people);
+    }
+
+    private placingLead(): { x: number; z: number } | null {
+        if (this.placing == null) return null;
+        return this.feetOf(this.placing);
+    }
+
+    private feetOf(member: number): { x: number; z: number } | null {
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        if (!character) return null;
+        if (character.IsPlayer()) return { x: this.world.local.x, z: this.world.local.z };
+        const shown = this.world.remoteFeet(member);
+        if (shown) return shown;
+        const saved = readPose(character.MapData);
+        return saved ? { x: saved.x, z: saved.z } : null;
+    }
+
+    private walkMember(member: number, spot: { x: number; z: number }): void {
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        if (!character) return;
+        if (character.IsPlayer()) {
+            this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+            return;
+        }
+        requestWalk(member, spot.x, spot.z);
+    }
+
+    private dismissPeople(): void {
+        this.personMenu.hide();
+        this.placing = null;
     }
 
     private viewScene(): SceneData | null {
@@ -362,6 +465,7 @@ export class SceneApp {
         this.classic = false;
         this.hovered = null;
         this.world.setFocusMember(null);
+        this.dismissPeople();
         this.world.localGoal = null;
         if (this.editing) {
             const existing = readRoomScene();
@@ -392,7 +496,13 @@ export class SceneApp {
     private setSceneMode(mode: SceneMode): void {
         if (!this.draft) return;
         this.draft.mode = mode;
-        const removed = this.dropOtherRoom(mode);
+        const adopted = this.adoptBackground(mode);
+        const removed = this.dropForeign(mode);
+        if (modeOf(mode).flatEdit) this.flattenImages();
+        if (modeOf(mode).flatEdit && this.selected === SPAWN_ID) {
+            this.selected = null;
+            this.world.select(null);
+        }
         this.world.setSceneMode(mode);
         if (mode === "fixed") {
             this.world.setPitch(this.draft.pitch ?? DEFAULT_FIXED_PITCH);
@@ -400,21 +510,74 @@ export class SceneApp {
         }
         if (removed) this.world.invalidate();
         if (!this.settingUp) {
-            if (removed) this.panel.message(mode === "fixed" ? "已删除房间盒。固定视角只用房间背景。" : "已删除房间背景。自由视角只用房间盒。");
+            if (adopted && mode === "2d") {
+                this.panel.message(removed
+                    ? "背景图和着色器已留在背景模式。不能叠在背景上的节点已去掉。"
+                    : "背景图和着色器已切到背景模式。角色仍按原版横排。");
+            } else if (adopted && mode === "fixed") {
+                this.panel.message(removed
+                    ? "背景模式的图已改回房间背景。不能用在固定视角的节点已去掉。"
+                    : "背景模式的图已改回房间背景。地面还是原来的四个角。");
+            } else if (removed) {
+                this.panel.message(mode === "2d"
+                    ? "已去掉不能画在背景上的节点。角色仍按原版横排。"
+                    : mode === "fixed"
+                        ? "已删除不能用在固定视角的节点。固定视角只用房间背景。"
+                        : "已删除不能用在自由视角的节点。自由视角只用房间盒。");
+            }
             return;
         }
         if (mode === "free") this.finishSetup();
-        else {
+        else if (mode === "2d") {
+            if (this.draft.nodes.some((node) => node.kind === "sheet" && node.url.trim())) {
+                this.finishSetup();
+                this.panel.message("背景图已切到背景模式。角色仍按原版横排。");
+            } else {
+                this.panel.showSheetStep();
+                this.panel.message("选一张背景图。角色仍按原版横排画，图片叠在这张图上。");
+            }
+        } else {
             this.panel.showBackgroundStep();
             this.panel.message("选一张背景图，接着标地面和身高。");
         }
     }
 
-    /** 固定视角只留房间背景，自由视角只留房间盒。 */
-    private dropOtherRoom(mode: SceneMode): boolean {
+    /** 房间背景和 2D 背景是同一张图：换模式只改类型，网址、着色器和地面四角都留着。 */
+    private adoptBackground(mode: SceneMode): boolean {
         if (!this.draft) return false;
-        const kind = mode === "fixed" ? "roomBox" : "fixedRoom";
-        const gone = new Set(this.draft.nodes.filter((node) => node.kind === kind).map((node) => node.id));
+        if (mode === "2d") {
+            if (this.draft.nodes.some((node) => node.kind === "sheet")) return false;
+            const room = this.draft.nodes.find((node) => node.kind === "fixedRoom");
+            if (!room) return false;
+            room.kind = "sheet";
+            room.role = "prop";
+            return true;
+        }
+        if (mode === "fixed") {
+            if (this.draft.nodes.some((node) => node.kind === "fixedRoom")) return false;
+            const sheet = this.draft.nodes.find((node) => node.kind === "sheet");
+            if (!sheet) return false;
+            sheet.kind = "fixedRoom";
+            sheet.role = "ground";
+            if (!sheet.corners || sheet.corners.length !== 4) sheet.corners = defaultCorners();
+            if (typeof sheet.roomScale !== "number") sheet.roomScale = 1;
+            return true;
+        }
+        return false;
+    }
+
+    /** 2D 只留一张背景和图片。固定视角去掉房间盒，自由视角去掉房间背景。 */
+    private dropForeign(mode: SceneMode): boolean {
+        if (!this.draft) return false;
+        const gone = new Set(this.draft.nodes.filter((node) => !keepsKind(mode, node.kind)).map((node) => node.id));
+        if (modeOf(mode).background === "sheet") {
+            let sheet = false;
+            for (const node of this.draft.nodes) {
+                if (node.kind !== "sheet" || gone.has(node.id)) continue;
+                if (sheet) gone.add(node.id);
+                else sheet = true;
+            }
+        }
         if (gone.size === 0) return false;
         for (const node of this.draft.nodes) {
             if (node.parent && gone.has(node.parent)) delete node.parent;
@@ -425,6 +588,39 @@ export class SceneApp {
             this.world.select(null);
         }
         return true;
+    }
+
+    /** 从立体场景切过来时，图片按米存的位置不能当背景坐标用。 */
+    private flattenImages(): void {
+        if (!this.draft) return;
+        for (const node of this.draft.nodes) {
+            if (node.kind !== "image" && node.kind !== "text") continue;
+            node.position = { x: 0.5, y: 0.5, z: 0 };
+            node.rotation = { x: 0, y: 0, z: 0 };
+            node.scale = node.kind === "text" ? { x: 0.46, y: 0.16, z: 1 } : { x: 0.25, y: 0.25, z: 1 };
+            node.role = "prop";
+        }
+    }
+
+    private addSheet(url: string): void {
+        if (!this.draft || !url) {
+            this.panel.message("先选一张背景图");
+            return;
+        }
+        this.draft.mode = "2d";
+        const existing = this.draft.nodes.find((node) => node.kind === "sheet");
+        if (existing) {
+            existing.url = url;
+            this.selectNode(existing.id);
+            this.panel.message("已更换背景图");
+        } else {
+            const node = newNode("sheet", url, "prop");
+            this.draft.nodes.unshift(node);
+            this.selectNode(node.id);
+            this.panel.message("背景图已放上。图片会叠在这张图上。");
+        }
+        this.world.invalidate();
+        if (this.settingUp) this.finishSetup();
     }
 
     private setEnv(source: string): void {
@@ -456,7 +652,7 @@ export class SceneApp {
         const node = this.draft?.nodes.find((item) => item.id === id);
         if (!node || !shadable(node.kind)) return;
         node.materialType = type;
-        if (type === "shader" && node.kind === "fixedRoom" && !node.shader?.trim()) node.shader = BACKDROP_FRAGMENT;
+        if (type === "shader" && (node.kind === "fixedRoom" || node.kind === "sheet") && !node.shader?.trim()) node.shader = BACKDROP_FRAGMENT;
     }
 
     private setShader(id: string, source: string): void {
@@ -541,7 +737,7 @@ export class SceneApp {
 
     private replaceScene(scene: SceneData): void {
         const next = cloneScene(scene);
-        if (next.mode !== "fixed" && next.mode !== "free") next.mode = "free";
+        next.mode = sceneModeOf(next.mode);
         this.draft = next;
         this.selected = null;
         this.world.select(null);
@@ -598,6 +794,11 @@ export class SceneApp {
             return;
         }
         const node = newNode(kind, url, role);
+        if (modeOf(this.draft.mode).flatEdit && kind === "image") {
+            node.position = { x: 0.5, y: 0.5, z: 0 };
+            node.scale = { x: 0.25, y: 0.25, z: 1 };
+            node.role = "prop";
+        }
         this.draft.nodes.push(node);
         this.selectNode(node.id);
         this.world.invalidate();
@@ -776,7 +977,7 @@ export class SceneApp {
 
     private setRole(id: string, role: NodeRole): void {
         const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node || isRoomKind(node.kind) || node.kind === "skybox" || node.kind === "light") return;
+        if (!node || isRoomKind(node.kind) || node.kind === "skybox" || node.kind === "light" || node.kind === "text") return;
         node.role = role;
         this.world.invalidate();
     }
@@ -855,6 +1056,44 @@ export class SceneApp {
         if (!box) return;
         box.frontColor = color;
         if (box.frontClosed) this.world.invalidate();
+    }
+
+    private addText(text: string): void {
+        if (!this.draft) return;
+        if (this.draft.nodes.length >= MAX_NODES) {
+            this.panel.message(`物件已到 ${MAX_NODES} 个上限`);
+            return;
+        }
+        const node = newText();
+        node.textStyle = normalizeTextLook({ ...(node.textStyle ?? {}), text });
+        if (modeOf(this.draft.mode).flatEdit) {
+            node.position = { x: 0.5, y: 0.5, z: 0 };
+            node.rotation = { x: 0, y: 0, z: 0 };
+            node.scale = { x: 0.46, y: 0.16, z: 1 };
+            node.facing = "plane";
+        }
+        this.draft.nodes.push(node);
+        this.selectNode(node.id);
+        this.world.invalidate();
+        this.panel.message("文字已放上。字体和样式在右侧改。");
+    }
+
+    private setTextLook(id: string, look: TextLook): void {
+        const node = this.draft?.nodes.find((item) => item.id === id && item.kind === "text");
+        if (!node) return;
+        node.textStyle = normalizeTextLook(look);
+    }
+
+    private applyFlat(id: string, place: { x: number; y: number; w: number; h: number; rotation: number }): void {
+        const node = this.draft?.nodes.find((item) => item.id === id && (item.kind === "image" || item.kind === "text"));
+        if (!node || !this.draft) return;
+        node.position.x = place.x;
+        node.position.y = place.y;
+        node.scale.x = place.w;
+        node.scale.y = place.h;
+        node.rotation.z = place.rotation;
+        this.panel.sync(this.draft, this.selected);
+        this.flat.show(true, contentRect(), this.draft, this.selected);
     }
 
     private selectNode(id: string | null): void {
@@ -936,7 +1175,7 @@ export class SceneApp {
     }
 
     private setFacing(id: string, facing: ImageFacing): void {
-        const node = this.draft?.nodes.find((item) => item.id === id && item.kind === "image");
+        const node = this.draft?.nodes.find((item) => item.id === id && (item.kind === "image" || item.kind === "text"));
         if (!node) return;
         node.facing = facing;
     }
@@ -979,8 +1218,10 @@ export class SceneApp {
         this.panel.root.style.display = "none";
         this.hovered = null;
         this.world.setFocusMember(null);
+        this.dismissPeople();
         this.dock.hide();
         this.world.showEditorCanvas(false, this.panel.stage);
+        this.flat.show(false, null);
         this.anchored = false;
         this.roomName = "";
     }
@@ -1083,8 +1324,20 @@ export class SceneApp {
             event.preventDefault();
         }, { passive: false });
         window.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                this.dismissPeople();
+                return;
+            }
             if (!this.editing || event.key !== "Delete") return;
             this.remove(this.selected);
+        });
+        document.addEventListener("pointerdown", (event) => {
+            if (!this.personMenu.isOpen()) return;
+            const target = event.target;
+            if (target instanceof Node && this.personMenu.contains(target)) return;
+            const canvas = document.getElementById("MainCanvas");
+            if (canvas && target instanceof Node && canvas.contains(target)) return;
+            this.personMenu.hide();
         });
     }
 }
@@ -1103,8 +1356,10 @@ function cleanMaps(maps: ShaderMap[]): ShaderMap[] {
 }
 
 function shadable(kind: NodeKind): boolean {
-    return kind === "image" || kind === "model" || isRoomKind(kind) || kind === "mesh";
+    return kind === "image" || kind === "model" || kind === "sheet" || isRoomKind(kind) || kind === "mesh";
 }
+
+declare const MainCanvas: CanvasRenderingContext2D;
 
 function ndcFromGame(): { x: number; y: number } | null {
     if (MouseX < 0 || MouseX >= 1000 || MouseY < 0 || MouseY > 1000) return null;
@@ -1125,6 +1380,15 @@ function contentRect(): DOMRect | null {
     const rect = main.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return null;
     return rect;
+}
+
+function scenePointer(): { x: number; y: number } | null {
+    const rect = contentRect();
+    if (!rect || MouseX < 0 || MouseY < 0) return null;
+    return {
+        x: rect.left + (MouseX / 1000) * (rect.width / 2),
+        y: rect.top + (MouseY / 1000) * rect.height,
+    };
 }
 
 function insideLeft(event: PointerEvent | WheelEvent, canvas: HTMLElement | null): boolean {

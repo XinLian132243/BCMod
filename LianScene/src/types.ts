@@ -18,11 +18,26 @@ export interface Vec3 {
     z: number;
 }
 
-export type NodeKind = "image" | "model" | "roomBox" | "fixedRoom" | "skybox" | "mesh" | "light";
+export type NodeKind = "image" | "model" | "roomBox" | "fixedRoom" | "sheet" | "skybox" | "mesh" | "light" | "text";
+/** 和原作图形设置里的字体是同一份名单。 */
+export const TEXT_FONT_IDS = ["Arial", "TimesNewRoman", "Papyrus", "ComicSans", "Impact", "HelveticaNeue", "Verdana", "CenturyGothic", "Georgia", "CourierNew", "Copperplate"] as const;
+export type TextFont = (typeof TEXT_FONT_IDS)[number];
+export type TextAlign = "left" | "center" | "right";
+
+/** 一块横排文字。描边为空表示不描。 */
+export interface TextLook {
+    text: string;
+    font: TextFont;
+    color: string;
+    align: TextAlign;
+    bold: boolean;
+    italic: boolean;
+    stroke: string;
+}
 export type NodeRole = "ground" | "wall" | "prop" | "byNormal";
 export type MeshShape = "box" | "plane" | "sphere";
 export type LightType = "directional" | "point" | "spot";
-export type SceneMode = "fixed" | "free";
+export type SceneMode = "fixed" | "free" | "2d";
 /** 图片怎么朝向。面片用节点旋转；面向相机会跟着镜头转；水平面向只左右转，仍然立在地上。 */
 export type ImageFacing = "plane" | "camera" | "upright";
 /** 图片只显示贴图和颜色。PBR 参与灯光。自定义着色器用片段着色器代替前两者。 */
@@ -98,6 +113,8 @@ export interface SceneNode {
     shader?: string;
     /** 着色器材质额外绑定的贴图。 */
     maps?: ShaderMap[];
+    /** 文字节点的内容和样式。 */
+    textStyle?: TextLook;
 }
 
 export interface ScenePose {
@@ -153,7 +170,7 @@ export function clampFarDistance(value: number | undefined): number {
 
 export interface SceneData {
     v: 1;
-    /** 没写时是自由场景。 */
+    /** 没写时是自由场景。2d 是原版横排，只换背景图。 */
     mode?: SceneMode;
     /** 房间参考相机的俯角，弧度。固定视角也用它。缺省用 DEFAULT_FIXED_PITCH。 */
     pitch?: number;

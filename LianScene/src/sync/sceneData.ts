@@ -1,8 +1,10 @@
 import { sameAsset } from "../assetUrl";
+import { nodesForMode, sceneModeOf } from "../scene/modes";
 import { farWallCorners } from "../scene/roomBox";
+import { defaultTextLook, normalizeTextLook } from "../scene/textPlate";
 import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, DEFAULT_ROOM_SCALE, defaultCorners, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SHADER_MAPS, type ImagePoint, type ImageRect, type LightType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type SceneTexture, type ShaderMap, type Vec3, type WrapMode } from "../types";
 
-const SHADABLE = new Set<NodeKind>(["image", "model", "roomBox", "fixedRoom", "mesh"]);
+const SHADABLE = new Set<NodeKind>(["image", "model", "roomBox", "fixedRoom", "sheet", "mesh"]);
 const MAP_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const OBJECT_MAP_RESERVED = new Set(["uMap", "uTime", "uResolution"]);
 const ENV_MAP_RESERVED = new Set(["uTime", "uResolution", "uZoom", "uCenter", "uFocus"]);
@@ -44,7 +46,7 @@ function imageRect(value: unknown): ImageRect | null {
     };
 }
 
-const KINDS = new Set<NodeKind>(["image", "model", "roomBox", "fixedRoom", "skybox", "mesh", "light"]);
+const KINDS = new Set<NodeKind>(["image", "model", "roomBox", "fixedRoom", "sheet", "skybox", "mesh", "light", "text"]);
 const ROLES = new Set<NodeRole>(["ground", "wall", "prop", "byNormal"]);
 const SHAPES = new Set<MeshShape>(["box", "plane", "sphere"]);
 const LIGHTS = new Set<LightType>(["directional", "point", "spot"]);
@@ -83,22 +85,27 @@ function parseNode(value: unknown): SceneNode | null {
         rotation: vec3(value.rotation, { x: 0, y: 0, z: 0 }),
         scale: vec3(value.scale, { x: 1, y: 1, z: 1 }),
         facing,
-        role: isRoomKind(kind) ? "ground" : kind === "skybox" || kind === "light" ? "prop" : role,
+        role: isRoomKind(kind) ? "ground" : kind === "skybox" || kind === "light" || kind === "text" ? "prop" : role,
     };
     if (typeof value.name === "string") {
         const name = value.name.trim().slice(0, 24);
         if (name) node.name = name;
     }
     if (typeof value.parent === "string" && value.parent && value.parent !== node.id) node.parent = value.parent.slice(0, 40);
-    if (isRoomKind(kind)) {
+    if (isRoomKind(kind) || kind === "sheet") {
         const corners = Array.isArray(value.corners) ? value.corners.map(point).filter((p): p is ImagePoint => p !== null) : [];
-        node.corners = corners.length === 4 ? corners : kind === "roomBox" ? farWallCorners() : defaultCorners();
-        node.roomScale = clampRoomScale(typeof value.roomScale === "number" ? value.roomScale : DEFAULT_ROOM_SCALE);
+        if (corners.length === 4) node.corners = corners;
+        else if (isRoomKind(kind)) node.corners = kind === "roomBox" ? farWallCorners() : defaultCorners();
+        if (typeof value.roomScale === "number" || isRoomKind(kind)) {
+            node.roomScale = clampRoomScale(typeof value.roomScale === "number" ? value.roomScale : DEFAULT_ROOM_SCALE);
+        }
         const blocks = Array.isArray(value.blocks) ? value.blocks.map(imageRect).filter((rect): rect is ImageRect => rect !== null).slice(0, 16) : [];
         if (blocks.length) node.blocks = blocks;
-        node.frontClosed = value.frontClosed === true;
-        node.frontColor = typeof value.frontColor === "string" ? value.frontColor.slice(0, 20) : "#d9d3c7";
-        if (kind === "fixedRoom") {
+        if (isRoomKind(kind)) {
+            node.frontClosed = value.frontClosed === true;
+            node.frontColor = typeof value.frontColor === "string" ? value.frontColor.slice(0, 20) : "#d9d3c7";
+        }
+        if (kind === "fixedRoom" || kind === "sheet") {
             const farUrl = typeof value.farUrl === "string" ? value.farUrl.trim().slice(0, 500) : "";
             if (farUrl) node.farUrl = farUrl;
             if (typeof value.farDistance === "number") node.farDistance = clampFarDistance(value.farDistance);
@@ -109,6 +116,10 @@ function parseNode(value: unknown): SceneNode | null {
         node.material = parseMaterial(value.material, defaultMaterial());
     }
     if (kind === "image") node.material = parseMaterial(value.material, defaultImageMaterial());
+    if (kind === "text") {
+        node.url = "";
+        node.textStyle = normalizeTextLook(value.textStyle);
+    }
     if (kind === "light") {
         const light = LIGHTS.has(value.light as LightType) ? value.light as LightType : "point";
         node.url = "";
@@ -175,8 +186,8 @@ export function parseScene(value: unknown): SceneData | null {
         nodes.push(node);
         if (nodes.length >= MAX_NODES) break;
     }
-    const mode = value.mode === "fixed" ? "fixed" : "free";
-    const kept = nodes.filter((node) => mode === "fixed" ? node.kind !== "roomBox" : node.kind !== "fixedRoom");
+    const mode = sceneModeOf(value.mode);
+    const kept = nodesForMode(mode, nodes);
     sanitizeParents(kept);
     const scene: SceneData = { v: 1, nodes: kept, mode };
     if (typeof value.pitch === "number" && Number.isFinite(value.pitch)) {
@@ -270,7 +281,7 @@ export function newNode(kind: NodeKind, url: string, role: NodeRole): SceneNode 
         facing: "plane",
         role: isRoomKind(kind) ? "ground" : kind === "skybox" ? "prop" : role,
     };
-    if (kind === "image" || kind === "model" || isRoomKind(kind) || kind === "mesh") node.materialType = "image";
+    if (kind === "image" || kind === "model" || kind === "sheet" || isRoomKind(kind) || kind === "mesh") node.materialType = "image";
     if (isRoomKind(kind)) {
         node.corners = kind === "roomBox" ? farWallCorners() : defaultCorners();
         node.roomScale = DEFAULT_ROOM_SCALE;
@@ -282,6 +293,7 @@ export function newNode(kind: NodeKind, url: string, role: NodeRole): SceneNode 
         node.material = defaultMaterial();
     }
     if (kind === "image") node.material = defaultImageMaterial();
+    if (kind === "text") node.textStyle = defaultTextLook();
     if (kind === "light") {
         node.light = "point";
         node.color = "#ffffff";
@@ -296,6 +308,14 @@ export function newMesh(shape: MeshShape, role: NodeRole): SceneNode {
     const node = newNode("mesh", "", role);
     node.shape = shape;
     node.position.y = 0.5;
+    return node;
+}
+
+export function newText(): SceneNode {
+    const node = newNode("text", "", "prop");
+    node.position.y = 1.1;
+    node.scale = { x: 1.8, y: 0.7, z: 1 };
+    node.facing = "camera";
     return node;
 }
 
@@ -373,6 +393,29 @@ export function readPose(map: ChatRoomMapData | undefined): ScenePose | null {
     return { x: num(pose.x, 0), y: 0, z: num(pose.z, 0), yaw: num(pose.yaw, 0) };
 }
 
+const WALK_MESSAGE = "LianSceneWalk";
+
+/** 让对方客户端按自己的走路逻辑走向这个点。对方没开插件时收不到。 */
+export function requestWalk(member: number, x: number, z: number): void {
+    if (!Number.isFinite(member) || !Number.isFinite(x) || !Number.isFinite(z)) return;
+    ServerSend("ChatRoomChat", {
+        Content: `${WALK_MESSAGE} ${x.toFixed(3)} ${z.toFixed(3)}`,
+        Type: "Hidden",
+        Target: member,
+    });
+}
+
+/** 从隐藏消息里读出走到哪里。不是这条消息时返回 null。 */
+export function readWalk(content: string): { x: number; z: number } | null {
+    if (!content.startsWith(`${WALK_MESSAGE} `)) return null;
+    const parts = content.split(" ");
+    const x = Number(parts[1]);
+    const z = Number(parts[2]);
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    if (Math.abs(x) > 80 || Math.abs(z) > 80) return null;
+    return { x, z };
+}
+
 export function writeLocalPose(pose: ScenePose): void {
     const map = (Player.MapData ?? {
         Pos: { X: 20, Y: 20 },
@@ -386,7 +429,7 @@ export function writeLocalPose(pose: ScenePose): void {
 }
 
 export function sceneMode(scene: SceneData): SceneMode {
-    return scene.mode === "fixed" ? "fixed" : "free";
+    return sceneModeOf(scene.mode);
 }
 
 export function spawnTransform(position: Vec3, rotation: Vec3, scale: Vec3): SceneSpawn {

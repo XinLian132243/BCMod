@@ -46,6 +46,11 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { onlineAsset } from "../assetUrl";
 import { ImageLibrary, sceneImages, type ImageAssetItem } from "./imageAssets";
+import { FlatLayer } from "./flatLayer";
+import { modeOf } from "./modes";
+import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlate";
+import { sceneModeOf } from "./modes";
+import { ensureUv, samplerKey, samplerSlots, writeTime } from "./shaderPlate";
 import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFocus, filmFrame, filmWindow, gridCompensate, gridEntrance, gridFootprint, gridShift, syncBackdrop, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
 import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderMap } from "../types";
 
@@ -212,6 +217,7 @@ type TransformHandler = (id: string, position: Vector3, rotation: { x: number; y
 
 export class SceneWorld {
     readonly renderer: WebGLRenderer;
+    private readonly flat = new FlatLayer();
     readonly scene = new Scene();
     readonly camera = new PerspectiveCamera(50, 1, 0.1, 80);
     readonly raycaster = new Raycaster();
@@ -427,7 +433,8 @@ export class SceneWorld {
     setSceneMode(mode: SceneMode): void {
         if (this.mode === mode) return;
         this.mode = mode;
-        if (mode === "fixed") {
+        if (!modeOf(mode).ownsView) return;
+        if (!modeOf(mode).orbit) {
             this.yaw = FIXED_YAW;
             this.pitch = DEFAULT_FIXED_PITCH;
         } else {
@@ -436,6 +443,20 @@ export class SceneWorld {
             this.camera.updateProjectionMatrix();
         }
         this.applyCamera();
+    }
+
+    /** 2D 横排不建三维场景，只让图片管线继续下载。 */
+    watchScene(data: SceneData): void {
+        this.images.setWraps(data.textures);
+        this.images.watch(sceneImages(data));
+    }
+
+    /** 按原图比例画出 2D 背景。背景图还没下到时返回 null。 */
+    paintFlat(data: SceneData): HTMLCanvasElement | HTMLImageElement | null {
+        this.shaderLabels.clear();
+        return this.flat.paint(data, this.images, this.renderer, (source, label) => {
+            if (source) this.shaderLabels.set(source, label);
+        });
     }
 
     setPitch(pitch: number): void {
@@ -455,7 +476,7 @@ export class SceneWorld {
     }
 
     allowsOrbit(): boolean {
-        return this.mode !== "fixed";
+        return modeOf(this.mode).orbit;
     }
 
     /** 把画布放进预览窗口。播放时仍从这块画布拷到游戏画面。 */
@@ -663,6 +684,10 @@ export class SceneWorld {
         this.editing = editing;
         this.images.setWraps(data.textures);
         this.images.watch(sceneImages(data));
+        if (!modeOf(data.mode).ownsView) {
+            this.mode = sceneModeOf(data.mode);
+            return;
+        }
         const fixed = data.mode === "fixed";
         this.roomPitch = Math.min(FIXED_PITCH_MAX, Math.max(FIXED_PITCH_MIN, data.pitch ?? DEFAULT_FIXED_PITCH));
         this.roomFov = Math.min(FOV_MAX, Math.max(FOV_MIN, data.fov ?? DEFAULT_FOV));
@@ -725,6 +750,7 @@ export class SceneWorld {
                 obj.scale.set(node.scale.x, node.scale.y, node.scale.z);
             }
             this.faceImage(node, obj);
+            this.syncText(node, obj);
             if (node.kind === "fixedRoom") {
                 const distance = clampFarDistance(node.farDistance);
                 obj.traverse((child) => {
@@ -1105,11 +1131,22 @@ export class SceneWorld {
         return current;
     }
 
-    /** 播放时的悬浮提示：地上是前往的虚线，角色是热区虚线框。指到走不到的地方时，停在最近的可走点。 */
-    showHover(ndc: { x: number; y: number } | null): void {
+    /** 别人在画面上的落脚点。还没收到位置时返回 null。 */
+    remoteFeet(member: number): { x: number; z: number } | null {
+        const pose = this.remote.get(member);
+        return pose ? { x: pose.x, z: pose.z } : null;
+    }
+
+    /** 播放时的悬浮提示：地上是前往的虚线，角色是热区虚线框。指到走不到的地方时，停在最近的可走点。lead 是正在给别人选落点。 */
+    showHover(ndc: { x: number; y: number } | null, lead: { x: number; z: number } | null = null): void {
         this.moveLine.visible = false;
         this.goalRing.visible = false;
         this.focusBox.visible = false;
+        if (lead && ndc) {
+            const aimed = this.moveSpot(ndc.x, ndc.y, lead.x, lead.z, true);
+            if (aimed) this.showTrail(lead.x, lead.z, aimed.x, aimed.z);
+            return;
+        }
         const goal = this.localGoal;
         const hit = !goal && ndc ? this.pick(ndc.x, ndc.y) : null;
         if (hit?.kind === "person" && hit.member != null) {
@@ -1118,16 +1155,18 @@ export class SceneWorld {
         }
         const aimed = !goal && ndc ? this.moveSpot(ndc.x, ndc.y) : null;
         const target = goal ?? aimed;
-        if (target) {
-            const positions = this.moveLine.geometry.getAttribute("position") as Float32BufferAttribute;
-            positions.setXYZ(0, this.local.x, GROUND_Y, this.local.z);
-            positions.setXYZ(1, target.x, GROUND_Y, target.z);
-            positions.needsUpdate = true;
-            this.moveLine.computeLineDistances();
-            this.moveLine.visible = true;
-            this.goalRing.position.set(target.x, GROUND_Y, target.z);
-            this.goalRing.visible = true;
-        }
+        if (target) this.showTrail(this.local.x, this.local.z, target.x, target.z);
+    }
+
+    private showTrail(x0: number, z0: number, x1: number, z1: number): void {
+        const positions = this.moveLine.geometry.getAttribute("position") as Float32BufferAttribute;
+        positions.setXYZ(0, x0, GROUND_Y, z0);
+        positions.setXYZ(1, x1, GROUND_Y, z1);
+        positions.needsUpdate = true;
+        this.moveLine.computeLineDistances();
+        this.moveLine.visible = true;
+        this.goalRing.position.set(x1, GROUND_Y, z1);
+        this.goalRing.visible = true;
     }
 
     private showFocus(member: number): void {
@@ -1159,12 +1198,12 @@ export class SceneWorld {
             if (!mesh.isMesh || !mesh.userData.backdrop) return;
             syncBackdrop(mesh, this.camera);
             const material = mesh.material;
-            if (material instanceof ShaderMaterial && material.uniforms.uTime) material.uniforms.uTime.value = elapsed;
+            if (material instanceof ShaderMaterial) writeTime(material.uniforms, elapsed);
         });
         const viewWidth = this.renderer.domElement.width;
         const viewHeight = this.renderer.domElement.height;
         if (this.envMesh.visible && this.envMaterial) {
-            this.envMaterial.uniforms.uTime.value = elapsed;
+            writeTime(this.envMaterial.uniforms, elapsed);
             const resolution = this.envMaterial.uniforms.uResolution.value as Vector2;
             resolution.set(viewWidth, viewHeight);
             const film = this.camera.userData.film as FilmFrame | undefined;
@@ -1176,7 +1215,7 @@ export class SceneWorld {
             this.envMesh.position.copy(this.camera.position);
         }
         for (const material of this.objectShaders) {
-            material.uniforms.uTime.value = elapsed;
+            writeTime(material.uniforms, elapsed);
             const resolution = material.uniforms.uResolution.value as Vector2;
             resolution.set(viewWidth, viewHeight);
         }
@@ -1212,12 +1251,26 @@ export class SceneWorld {
         return { x: centerX - 250 * zoom, y, zoom };
     }
 
-    pick(ndcX: number, ndcY: number): WalkHit | null {
+    /** 射线上所有点到的人，近的在前。透明的地方算没点到，所以叠在一起的人都会留下来。 */
+    pickPeople(ndcX: number, ndcY: number): number[] {
         this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
-        const people = this.raycaster.intersectObjects(this.people.children, false);
-        for (const hit of people) {
-            if (this.opaque(hit.object, hit.uv)) {
-                return { kind: "person", member: hit.object.userData.member as number, point: hit.point };
+        const members: number[] = [];
+        for (const hit of this.raycaster.intersectObjects(this.people.children, false)) {
+            if (!this.opaque(hit.object, hit.uv)) continue;
+            const member = hit.object.userData.member as number;
+            if (!members.includes(member)) members.push(member);
+        }
+        return members;
+    }
+
+    pick(ndcX: number, ndcY: number, skipPeople = false): WalkHit | null {
+        this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
+        if (!skipPeople) {
+            const people = this.raycaster.intersectObjects(this.people.children, false);
+            for (const hit of people) {
+                if (this.opaque(hit.object, hit.uv)) {
+                    return { kind: "person", member: hit.object.userData.member as number, point: hit.point };
+                }
             }
         }
         const list = this.fallback.visible ? [this.fallback, ...this.surfaces] : this.surfaces;
@@ -1250,17 +1303,19 @@ export class SceneWorld {
         return null;
     }
 
-    /** 光标落到最近的可走点，再沿直线停在墙前面。点空白或障碍时也有落点。 */
-    moveSpot(ndcX: number, ndcY: number): { x: number; z: number } | null {
-        const hit = this.pick(ndcX, ndcY);
-        if (hit?.kind === "person") return null;
+    /** 光标落到最近的可走点，再沿直线停在墙前面。from 是出发的脚，给别人选落点时用对方的位置。 */
+    moveSpot(ndcX: number, ndcY: number, fromX?: number, fromZ?: number, skipPeople = false): { x: number; z: number } | null {
+        const originX = fromX ?? this.local.x;
+        const originZ = fromZ ?? this.local.z;
+        const hit = this.pick(ndcX, ndcY, skipPeople);
+        if (!skipPeople && hit?.kind === "person") return null;
         const aim = hit?.kind === "ground" && hit.point
             ? { x: hit.point.x, z: hit.point.z }
             : this.floorAim(ndcX, ndcY);
         if (!aim) return null;
         const near = this.nearestWalkable(aim.x, aim.z);
         if (!near) return null;
-        const spot = this.reachable(this.local.x, this.local.z, near.x, near.z);
+        const spot = this.reachable(originX, originZ, near.x, near.z);
         if (this.walkableAt(spot.x, spot.z)) return spot;
         return this.walkableAt(near.x, near.z) ? near : null;
     }
@@ -1623,6 +1678,10 @@ export class SceneWorld {
             this.addLamp(node);
             return;
         }
+        if (node.kind === "text") {
+            this.addTextNode(node);
+            return;
+        }
         const group = new Group();
         group.userData.nodeId = node.id;
         group.userData.kind = node.kind;
@@ -1768,10 +1827,53 @@ export class SceneWorld {
         this.nodes.set(node.id, group);
     }
 
+    private addTextNode(node: SceneNode): void {
+        const canvas = document.createElement("canvas");
+        const texture = new CanvasTexture(canvas);
+        texture.colorSpace = SRGBColorSpace;
+        texture.generateMipmaps = false;
+        texture.minFilter = LinearFilter;
+        texture.magFilter = LinearFilter;
+        const group = new Group();
+        group.userData.nodeId = node.id;
+        group.userData.kind = "text";
+        group.userData.role = "prop";
+        group.userData.textCanvas = canvas;
+        group.userData.textMap = texture;
+        const mesh = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({
+            map: texture,
+            transparent: true,
+            depthWrite: false,
+            depthTest: true,
+            side: DoubleSide,
+            toneMapped: false,
+        }));
+        mesh.userData.nodeId = node.id;
+        group.userData.body = mesh;
+        group.add(mesh);
+        this.content.add(group);
+        this.nodes.set(node.id, group);
+        this.syncText(node, group);
+    }
+
+    private syncText(node: SceneNode, obj: Object3D): void {
+        if (node.kind !== "text") return;
+        const look = node.textStyle ?? defaultTextLook();
+        const aspect = plateAspect(node.scale.x, node.scale.y);
+        const key = textKey(look, aspect);
+        if (obj.userData.textKey === key) return;
+        const canvas = obj.userData.textCanvas as HTMLCanvasElement | undefined;
+        const map = obj.userData.textMap as CanvasTexture | undefined;
+        if (!canvas || !map) return;
+        drawTextPlate(canvas, look, aspect);
+        map.needsUpdate = true;
+        obj.userData.textKey = key;
+    }
+
     private faceImage(node: SceneNode, obj: Object3D): void {
-        if (node.kind !== "image" || node.role === "ground") return;
+        if ((node.kind !== "image" && node.kind !== "text") || node.role === "ground") return;
         if (node.facing === "plane") return;
-        if (this.mode === "fixed") {
+        if (modeOf(this.mode).imageFacing === "billboard") {
             obj.quaternion.copy(this.camera.quaternion);
             return;
         }
@@ -1847,7 +1949,7 @@ export class SceneWorld {
             if (!mesh.isMesh || !mesh.userData.backdrop) return;
             const material = mesh.material;
             if (!(material instanceof ShaderMaterial)) return;
-            const fragment = source.includes("vUv") ? source : `varying vec2 vUv;\n${source}`;
+            const fragment = ensureUv(source);
             if (material.fragmentShader !== fragment) {
                 material.fragmentShader = fragment;
                 material.needsUpdate = true;
@@ -2003,28 +2105,17 @@ export class SceneWorld {
         const token = ((material.userData.mapToken as number | undefined) ?? 0) + 1;
         material.userData.mapToken = token;
         const previous = (material.userData.boundNames as string[] | undefined) ?? [];
-        const urls = new Map<string, string>();
-        for (const name of samplerNames(source)) {
-            if (reserved.has(name)) continue;
-            urls.set(name, "");
-        }
-        for (const map of maps) {
-            if (reserved.has(map.name) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(map.name)) continue;
-            urls.set(map.name, map.url);
-        }
-        const next: string[] = [];
-        for (const [name, url] of urls) {
-            next.push(name);
-            if (!material.uniforms[name]) material.uniforms[name] = { value: this.images.white };
-            if (!url) {
-                material.uniforms[name].value = this.images.white;
-                continue;
-            }
-            material.uniforms[name].value = this.images.white;
-            this.images.request(url, name, (texture) => {
+        const slots = samplerSlots(source, maps, reserved);
+        const urls = new Set(slots.map((slot) => slot.name));
+        const next = slots.map((slot) => slot.name);
+        for (const slot of slots) {
+            if (!material.uniforms[slot.name]) material.uniforms[slot.name] = { value: this.images.white };
+            material.uniforms[slot.name].value = this.images.white;
+            if (!slot.url) continue;
+            this.images.request(slot.url, slot.name, (texture) => {
                 if (material.userData.mapToken !== token) return;
-                const slot = material.uniforms[name];
-                if (slot) slot.value = texture;
+                const target = material.uniforms[slot.name];
+                if (target) target.value = texture;
             });
         }
         for (const name of previous) {
@@ -2059,21 +2150,6 @@ export class SceneWorld {
         this.scene.backgroundRotation.set(0, 0, 0);
         this.showBackground();
     }
-}
-
-function samplerNames(source: string): string[] {
-    const names: string[] = [];
-    const pattern = /uniform\s+sampler2D\s+([A-Za-z_][A-Za-z0-9_]*)/g;
-    let found = pattern.exec(source);
-    while (found) {
-        names.push(found[1]);
-        found = pattern.exec(source);
-    }
-    return names;
-}
-
-function samplerKey(source: string): string {
-    return samplerNames(source).join(",");
 }
 
 function shaderMapKey(maps: ShaderMap[] | undefined): string {
