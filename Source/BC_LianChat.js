@@ -230,6 +230,9 @@
             '  --shadow-inset:inset rgba(255,255,255,.04) 0 1px 0;',
             '  --btn-ink:#F2EEE6; --btn-ink-h:#FFFFFF; --btn-sink:#000000; --btn-label:#1A1917;',
             '}',
+            /* R135 起 html 字号为 min(4dvh, 2dvw)，约等于画布 40px。插件原先按浏览器默认 16px 排版， */
+            /* 把各界面根节点钉回 16px，继承文字和 em 才与改版前一致；已写死的 px/pt 不受影响。 */
+            '.lc-panel,#lianChatSettingsDialog,#lc-theme-host,#character-large-info-panel,#roomInfoPopup,#contextMenu,#confirmDialog,#mouseConfirmDialog{font-size:16px}',
             /* 图标尺寸 */
             '.lc-ico{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;line-height:0}',
             '.lc-ico svg{display:block;width:100%;height:100%}',
@@ -597,7 +600,7 @@
 
     const LC_DIALOG_CSS = [
         /* 面板外壳 */
-        '.lc-panel{background:var(--panel);border:1px solid var(--seam);border-radius:var(--r-card);box-shadow:var(--shadow);color:var(--ink);font-family:var(--lc-font);animation:lcPanelIn .3s var(--ease-spring) both}',
+        '.lc-panel{background:var(--panel);border:1px solid var(--seam);border-radius:var(--r-card);box-shadow:var(--shadow);color:var(--ink);font-family:var(--lc-font);font-size:16px;animation:lcPanelIn .3s var(--ease-spring) both}',
         '@keyframes lcPanelIn{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}',
         /* 面板关闭动画：forwards 保持终态到 210ms 计时器隐藏元素；重新开启时会先清除此类。 */
         '.lc-panel--closing{animation:lcPanelOut .2s var(--ease) forwards;pointer-events:none}',
@@ -986,7 +989,7 @@
         '  background:var(--panel)!important;color:var(--ink)!important;',
         '  border:1px solid var(--seam)!important;border-radius:18px!important;',
         '  box-shadow:var(--shadow-float),0 0 0 1px rgba(0,0,0,.02)!important;',
-        '  padding:26px 28px 20px!important;font-family:var(--lc-font)!important;',
+        '  padding:26px 28px 20px!important;font-family:var(--lc-font)!important;font-size:16px!important;',
         '  animation:lcSetIn .28s var(--ease-spring) both;}',
         '@keyframes lcSetIn{from{opacity:0;transform:translate(-50%,-46%) scale(.96)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}',
         /* 标题 */
