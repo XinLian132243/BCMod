@@ -7060,7 +7060,8 @@
                 // 已經有更新的請求發出，這次回應過期，忽略
                 return;
             }
-            if (!res.err) {
+            // R135 把 Result.err 从布尔属性改成了方法，属性判断会把成功结果当成失败丢掉。
+            if (!res.err()) {
                 updateOnlineRoomListData(res.value ?? []);
             } else {
                 isReadyRevRoomList = false;
