@@ -47,18 +47,13 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { onlineAsset } from "../assetUrl";
 import { ImageLibrary, sceneImages, type ImageAssetItem } from "./imageAssets";
 import { FlatLayer } from "./flatLayer";
+import { PostPass } from "./postPass";
 import { modeOf } from "./modes";
 import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlate";
 import { sceneModeOf } from "./modes";
-import { ensureUv, samplerKey, samplerSlots, writeTime } from "./shaderPlate";
+import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ensureUv, OBJECT_RESERVED, writeTime } from "./shaderPlate";
 import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFocus, filmFrame, filmWindow, gridCompensate, gridEntrance, gridFootprint, gridShift, syncBackdrop, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
-import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderMap } from "../types";
-
-/** 天空球的顶点着色器。片段着色器由场景原文编译，这里不追加任何包装。 */
-const OBJECT_MAP_RESERVED = new Set(["uMap", "uTime", "uResolution"]);
-const BACKDROP_MAP_RESERVED = new Set(["uMap", "uTime", "uResolution", "uLocked", "uZoom", "uCenter", "uFocus", "uDistance", "uRefMatrix", "uInvMatrix", "uFit"]);
-const ENV_MAP_RESERVED = new Set(["uTime", "uResolution", "uZoom", "uCenter", "uFocus"]);
-
+import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam } from "../types";
 const ENV_VERTEX = `varying vec2 vUv;
 varying vec3 vDirection;
 void main() {
@@ -218,6 +213,8 @@ type TransformHandler = (id: string, position: Vector3, rotation: { x: number; y
 export class SceneWorld {
     readonly renderer: WebGLRenderer;
     private readonly flat = new FlatLayer();
+    private readonly post = new PostPass();
+    private frame: SceneData | null = null;
     readonly scene = new Scene();
     readonly camera = new PerspectiveCamera(50, 1, 0.1, 80);
     readonly raycaster = new Raycaster();
@@ -682,6 +679,7 @@ export class SceneWorld {
             this.viewZoom = 1;
         }
         this.editing = editing;
+        this.frame = data;
         this.images.setWraps(data.textures);
         this.images.watch(sceneImages(data));
         if (!modeOf(data.mode).ownsView) {
@@ -744,11 +742,9 @@ export class SceneWorld {
             this.syncShader(node, obj);
             const marker = obj.userData.marker as Object3D | undefined;
             if (marker) marker.visible = editing;
-            if (obj !== this.transform.object) {
-                obj.position.set(node.position.x, node.position.y, node.position.z);
-                obj.rotation.set(node.rotation.x, node.rotation.y, node.rotation.z);
-                obj.scale.set(node.scale.x, node.scale.y, node.scale.z);
-            }
+            obj.position.set(node.position.x, node.position.y, node.position.z);
+            obj.rotation.set(node.rotation.x, node.rotation.y, node.rotation.z);
+            obj.scale.set(node.scale.x, node.scale.y, node.scale.z);
             this.faceImage(node, obj);
             this.syncText(node, obj);
             if (node.kind === "fixedRoom") {
@@ -963,7 +959,7 @@ export class SceneWorld {
     /** 把节点上的位置、旋转、缩放写到场景里。旋转用弧度。 */
     applyStoredTransform(node: SceneNode): void {
         const obj = this.nodes.get(node.id);
-        if (obj && obj !== this.transform.object) {
+        if (obj) {
             obj.position.set(node.position.x, node.position.y, node.position.z);
             obj.rotation.set(node.rotation.x, node.rotation.y, node.rotation.z);
             obj.scale.set(node.scale.x, node.scale.y, node.scale.z);
@@ -1221,6 +1217,9 @@ export class SceneWorld {
         }
         this.renderer.initTexture(this.images.white);
         this.renderer.render(this.scene, this.camera);
+        if (!blit) this.post.gradeFramebuffer(this.renderer, this.frame, this.images, (source, label) => {
+            this.shaderLabels.set(source, label);
+        }, elapsed);
         if (this.envWatch) {
             this.envWatch = false;
             if (this.envMesh.visible) {
@@ -1233,6 +1232,22 @@ export class SceneWorld {
         }
         if (!blit || !MainCanvas) return;
         MainCanvas.drawImage(this.renderer.domElement, 0, 0, 1000, 1000);
+    }
+
+    /** 播放时角色和名字已经画上，再染整幅左侧画面。 */
+    gradeGame(scene: SceneData): void {
+        if (!MainCanvas) return;
+        this.post.gradeContext(this.renderer, MainCanvas, 0, 0, 1000, 1000, scene, this.images, (source, label) => {
+            this.shaderLabels.set(source, label);
+        }, this.clock.getElapsedTime());
+    }
+
+    /** 背景模式编辑框里的整图。没有后处理时原样返回。 */
+    gradePicture(scene: SceneData, source: CanvasImageSource | null): CanvasImageSource | null {
+        if (!source) return null;
+        return this.post.gradeSource(this.renderer, source, scene, this.images, (text, label) => {
+            this.shaderLabels.set(text, label);
+        }, this.clock.getElapsedTime()) ?? source;
     }
 
     portraitRect(member: number): PortraitRect | null {
@@ -1621,6 +1636,7 @@ export class SceneWorld {
     }
 
     private addNode(node: SceneNode, generation: number): void {
+        if (node.kind === "post") return;
         if (node.kind === "skybox") {
             if (!node.url) return;
             const group = new Group();
@@ -1919,7 +1935,7 @@ export class SceneWorld {
         }
         if (node.kind !== "mesh" && node.kind !== "image" && node.kind !== "model" && !isRoomKind(node.kind)) return;
         const source = node.materialType === "shader" && node.shader?.trim() ? node.shader : "";
-        const mapKey = source ? `${shaderMapKey(node.maps)}\0${samplerKey(source)}` : "";
+        const mapKey = source ? bindingKey(source, node.maps, OBJECT_RESERVED) : "";
         if (source) this.shaderLabels.set(source, node.name?.trim() || SHADE_NAME[node.kind] || "对象");
         root.traverse((obj) => {
             const mesh = obj as Mesh;
@@ -1933,7 +1949,7 @@ export class SceneWorld {
             mesh.userData.shaderMapKey = mapKey;
             const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
             for (const material of list) {
-                if (material instanceof ShaderMaterial) this.attachMaps(material, node.maps ?? [], OBJECT_MAP_RESERVED, source);
+                if (material instanceof ShaderMaterial) this.attachParams(material, node.maps, OBJECT_RESERVED, source);
             }
         });
     }
@@ -1943,7 +1959,7 @@ export class SceneWorld {
         const custom = node.materialType === "shader" && Boolean(node.shader?.trim());
         const source = custom ? node.shader ?? "" : BACKDROP_FRAGMENT;
         if (custom) this.shaderLabels.set(source, node.name?.trim() || "房间背景");
-        const mapKey = `${shaderMapKey(custom ? node.maps : undefined)}\0${samplerKey(source)}`;
+        const mapKey = bindingKey(source, custom ? node.maps : undefined, BACKDROP_RESERVED);
         root.traverse((obj) => {
             const mesh = obj as Mesh;
             if (!mesh.isMesh || !mesh.userData.backdrop) return;
@@ -1957,7 +1973,7 @@ export class SceneWorld {
             }
             if (mesh.userData.shaderMapKey === mapKey) return;
             mesh.userData.shaderMapKey = mapKey;
-            this.attachMaps(material, custom ? node.maps ?? [] : [], BACKDROP_MAP_RESERVED, source);
+            this.attachParams(material, custom ? node.maps : undefined, BACKDROP_RESERVED, source);
         });
     }
 
@@ -1985,6 +2001,8 @@ export class SceneWorld {
         return new ShaderMaterial({
             uniforms: {
                 uTime: { value: 0 },
+                uClock: { value: 0 },
+                uDate: { value: new Vector3() },
                 uResolution: { value: new Vector2(this.renderer.domElement.width, this.renderer.domElement.height) },
                 uMap: { value: map },
             },
@@ -2057,9 +2075,9 @@ export class SceneWorld {
         for (const texture of textures) texture.dispose();
     }
 
-    private applyEnv(source: string | undefined, maps: ShaderMap[] | undefined): void {
+    private applyEnv(source: string | undefined, maps: ShaderParam[] | undefined): void {
         const raw = source ?? "";
-        const mapKey = raw.trim() ? `${shaderMapKey(maps)}\0${samplerKey(raw)}` : "";
+        const mapKey = raw.trim() ? bindingKey(raw, maps, ENV_RESERVED) : "";
         if (raw !== this.envSource) {
             this.envSource = raw;
             this.envMapKey = "";
@@ -2078,6 +2096,8 @@ export class SceneWorld {
             this.envMaterial = new ShaderMaterial({
                 uniforms: {
                     uTime: { value: 0 },
+                    uClock: { value: 0 },
+                    uDate: { value: new Vector3() },
                     uResolution: { value: new Vector2(this.renderer.domElement.width, this.renderer.domElement.height) },
                     uZoom: { value: 1 },
                     uCenter: { value: new Vector2() },
@@ -2097,33 +2117,30 @@ export class SceneWorld {
         }
         if (!this.envMaterial || mapKey === this.envMapKey) return;
         this.envMapKey = mapKey;
-        this.attachMaps(this.envMaterial, maps ?? [], ENV_MAP_RESERVED, raw);
+        this.attachParams(this.envMaterial, maps, ENV_RESERVED, raw);
     }
 
-    /** 把额外贴图按名字放进着色器。没选图时用空白图，避免采样器落到角色立绘上。 */
-    private attachMaps(material: ShaderMaterial, maps: ShaderMap[], reserved: ReadonlySet<string>, source: string): void {
+    /** 把扫到的参数写进着色器。贴图没选或还没下到时用空白图，避免采样器落到角色立绘上。 */
+    private attachParams(material: ShaderMaterial, params: ShaderParam[] | undefined, reserved: ReadonlySet<string>, source: string): void {
         const token = ((material.userData.mapToken as number | undefined) ?? 0) + 1;
         material.userData.mapToken = token;
         const previous = (material.userData.boundNames as string[] | undefined) ?? [];
-        const slots = samplerSlots(source, maps, reserved);
-        const urls = new Set(slots.map((slot) => slot.name));
-        const next = slots.map((slot) => slot.name);
-        for (const slot of slots) {
-            if (!material.uniforms[slot.name]) material.uniforms[slot.name] = { value: this.images.white };
-            material.uniforms[slot.name].value = this.images.white;
-            if (!slot.url) continue;
-            this.images.request(slot.url, slot.name, (texture) => {
+        const names = applyShaderParams(material.uniforms, source, params, reserved, (name, url) => {
+            if (!url) return this.images.white;
+            this.images.request(url, name, (texture) => {
                 if (material.userData.mapToken !== token) return;
-                const target = material.uniforms[slot.name];
+                const target = material.uniforms[name];
                 if (target) target.value = texture;
             });
-        }
+            return this.images.current(url, name) ?? this.images.white;
+        });
+        const live = new Set(names);
         for (const name of previous) {
-            if (urls.has(name)) continue;
+            if (live.has(name)) continue;
             delete material.uniforms[name];
         }
-        material.userData.boundNames = next;
-        this.rememberSamplers(material);
+        material.userData.boundNames = names;
+        if (previous.join("\0") !== names.join("\0")) this.rememberSamplers(material);
     }
 
     /** 采样器是后加进材质的，Three 会沿用第一次编译时的名单，漏掉的就会去采样角色贴图。 */
@@ -2150,10 +2167,6 @@ export class SceneWorld {
         this.scene.backgroundRotation.set(0, 0, 0);
         this.showBackground();
     }
-}
-
-function shaderMapKey(maps: ShaderMap[] | undefined): string {
-    return (maps ?? []).map((item) => `${item.name}\0${item.url}`).join("\n");
 }
 
 function closestPointInPoly(x: number, z: number, poly: { x: number; z: number }[]): { x: number; z: number } {

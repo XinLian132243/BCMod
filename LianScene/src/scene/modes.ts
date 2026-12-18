@@ -67,8 +67,9 @@ export function modeOf(mode: unknown): ModeProfile {
     return MODES[sceneModeOf(mode)];
 }
 
-/** 这个模式留得下的节点。背景模式只留背景图、叠上去的图片和文字。 */
+/** 这个模式留得下的节点。背景模式只留背景图、叠上去的图片、文字和后处理。 */
 export function keepsKind(mode: SceneMode, kind: NodeKind): boolean {
+    if (kind === "post") return true;
     const profile = MODES[mode];
     if (profile.background === "sheet") return kind === "sheet" || kind === "image" || kind === "text";
     if (kind === "sheet") return false;
@@ -79,7 +80,7 @@ export function keepsKind(mode: SceneMode, kind: NodeKind): boolean {
 /** 添加菜单里能新建的种类。背景模式的背景图在场景设置里放，不从这里加。 */
 export function canAdd(mode: SceneMode, kind: NodeKind): boolean {
     if (!keepsKind(mode, kind)) return false;
-    return mode !== "2d" || kind === "image" || kind === "text";
+    return mode !== "2d" || kind === "image" || kind === "text" || kind === "post";
 }
 
 /** 读档和切换时丢掉不属于这个模式的节点。2D 只留第一张背景。 */

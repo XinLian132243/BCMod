@@ -1,13 +1,13 @@
 import { sameAsset } from "../assetUrl";
 import { nodesForMode, sceneModeOf } from "../scene/modes";
 import { farWallCorners } from "../scene/roomBox";
+import { POST_FRAGMENT, POST_DEFAULTS } from "../scene/postPass";
+import { ENV_RESERVED, POST_RESERVED, reservedFor } from "../scene/shaderPlate";
 import { defaultTextLook, normalizeTextLook } from "../scene/textPlate";
-import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, DEFAULT_ROOM_SCALE, defaultCorners, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SHADER_MAPS, type ImagePoint, type ImageRect, type LightType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type SceneTexture, type ShaderMap, type Vec3, type WrapMode } from "../types";
+import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, DEFAULT_ROOM_SCALE, defaultCorners, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SHADER_PARAMS, type ImagePoint, type ImageRect, type LightType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type SceneTexture, type ShaderParam, type Vec3, type WrapMode } from "../types";
 
 const SHADABLE = new Set<NodeKind>(["image", "model", "roomBox", "fixedRoom", "sheet", "mesh"]);
 const MAP_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const OBJECT_MAP_RESERVED = new Set(["uMap", "uTime", "uResolution"]);
-const ENV_MAP_RESERVED = new Set(["uTime", "uResolution", "uZoom", "uCenter", "uFocus"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -46,7 +46,7 @@ function imageRect(value: unknown): ImageRect | null {
     };
 }
 
-const KINDS = new Set<NodeKind>(["image", "model", "roomBox", "fixedRoom", "sheet", "skybox", "mesh", "light", "text"]);
+const KINDS = new Set<NodeKind>(["image", "model", "roomBox", "fixedRoom", "sheet", "skybox", "mesh", "light", "text", "post"]);
 const ROLES = new Set<NodeRole>(["ground", "wall", "prop", "byNormal"]);
 const SHAPES = new Set<MeshShape>(["box", "plane", "sphere"]);
 const LIGHTS = new Set<LightType>(["directional", "point", "spot"]);
@@ -120,6 +120,17 @@ function parseNode(value: unknown): SceneNode | null {
         node.url = "";
         node.textStyle = normalizeTextLook(value.textStyle);
     }
+    if (kind === "post") {
+        node.url = "";
+        node.role = "prop";
+        node.materialType = "shader";
+        if (typeof value.shader === "string") {
+            const shader = value.shader.slice(0, MAX_ENV_SHADER);
+            if (shader.trim()) node.shader = shader;
+        }
+        const maps = parseParams(value.maps, POST_RESERVED);
+        if (maps.length) node.maps = maps;
+    }
     if (kind === "light") {
         const light = LIGHTS.has(value.light as LightType) ? value.light as LightType : "point";
         node.url = "";
@@ -138,25 +149,34 @@ function parseNode(value: unknown): SceneNode | null {
         if (shader.trim()) node.shader = shader;
     }
     if (SHADABLE.has(kind)) {
-        const maps = parseMaps(value.maps, OBJECT_MAP_RESERVED);
+        const maps = parseParams(value.maps, reservedFor(kind));
         if (maps.length) node.maps = maps;
     }
     return node;
 }
 
-function parseMaps(value: unknown, reserved: ReadonlySet<string>): ShaderMap[] {
+function parseParams(value: unknown, reserved: ReadonlySet<string>): ShaderParam[] {
     if (!Array.isArray(value)) return [];
-    const maps: ShaderMap[] = [];
+    const params: ShaderParam[] = [];
     const seen = new Set<string>();
     for (const item of value) {
-        if (!isRecord(item) || maps.length >= MAX_SHADER_MAPS) continue;
+        if (!isRecord(item) || params.length >= MAX_SHADER_PARAMS) continue;
         const name = typeof item.name === "string" ? item.name.trim().slice(0, 32) : "";
         if (!MAP_NAME.test(name) || reserved.has(name) || seen.has(name)) continue;
         const url = typeof item.url === "string" ? item.url.trim().slice(0, 500) : "";
+        const color = typeof item.color === "string" && /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(item.color) ? item.color.toLowerCase() : "";
+        const numbers = Array.isArray(item.value)
+            ? item.value.filter((entry): entry is number => typeof entry === "number" && Number.isFinite(entry)).slice(0, 4)
+            : [];
+        if (!url && !color && !numbers.length) continue;
         seen.add(name);
-        maps.push({ name, url });
+        const param: ShaderParam = { name };
+        if (url) param.url = url;
+        if (color) param.color = color;
+        if (numbers.length) param.value = numbers;
+        params.push(param);
     }
-    return maps;
+    return params;
 }
 
 function parseTextures(value: unknown): SceneTexture[] {
@@ -213,7 +233,7 @@ export function parseScene(value: unknown): SceneData | null {
         const env = value.env.slice(0, MAX_ENV_SHADER);
         if (env.trim()) scene.env = env;
     }
-    const envMaps = parseMaps(value.envMaps, ENV_MAP_RESERVED);
+    const envMaps = parseParams(value.envMaps, ENV_RESERVED);
     if (envMaps.length) scene.envMaps = envMaps;
     const textures = parseTextures(value.textures);
     absorbLegacyWraps(value.envMaps, textures);
@@ -308,6 +328,14 @@ export function newMesh(shape: MeshShape, role: NodeRole): SceneNode {
     const node = newNode("mesh", "", role);
     node.shape = shape;
     node.position.y = 0.5;
+    return node;
+}
+
+export function newPost(): SceneNode {
+    const node = newNode("post", "", "prop");
+    node.materialType = "shader";
+    node.shader = POST_FRAGMENT;
+    node.maps = POST_DEFAULTS.map((item) => ({ ...item, value: item.value ? [...item.value] : undefined }));
     return node;
 }
 

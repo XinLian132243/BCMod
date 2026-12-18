@@ -5,11 +5,13 @@ import { EditorPanel, SPAWN_ID } from "./editor/panel";
 import { modeOf, keepsKind, sceneModeOf } from "./scene/modes";
 import { FlatView } from "./scene/flatView";
 import { SceneWorld } from "./scene/world";
-import { clearRoomScene, cloneScene, moveNodeInScene, newLight, newMesh, newNode, newText, publishRoomScene, readPose, readRoomScene, requestWalk, spawnTransform, writeLocalPose } from "./sync/sceneData";
+import { clearRoomScene, cloneScene, moveNodeInScene, newLight, newMesh, newNode, newPost, newText, publishRoomScene, readPose, readRoomScene, requestWalk, spawnTransform, writeLocalPose } from "./sync/sceneData";
 import { PersonMenu } from "./editor/personMenu";
 import { sameAsset } from "./assetUrl";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, DEFAULT_FIXED_PITCH, DEFAULT_FOV, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SHADER_MAPS, clampRoomScale, defaultCorners, isRoomKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderMap, type TextLook, type WrapMode } from "./types";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, DEFAULT_FIXED_PITCH, DEFAULT_FOV, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SHADER_PARAMS, clampRoomScale, defaultCorners, isRoomKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam, type TextLook, type WrapMode } from "./types";
 import { normalizeTextLook } from "./scene/textPlate";
+import { POST_DEFAULTS, POST_FRAGMENT } from "./scene/postPass";
+import { ENV_RESERVED, keptParams, reservedFor } from "./scene/shaderPlate";
 
 let suppressBody = false;
 let hiddenFootName: string | null = null;
@@ -193,6 +195,7 @@ export class SceneApp {
             setShader: (id, source) => this.setShader(id, source),
             setShaderMaps: (id, maps) => this.setShaderMaps(id, maps),
             addText: (text) => this.addText(text),
+            addPost: () => this.addPost(),
             setTextLook: (id, look) => this.setTextLook(id, look),
         });
         this.world.attachPreview(this.panel.previewBody);
@@ -225,7 +228,7 @@ export class SceneApp {
             retryAsset: (url) => this.world.retryAsset(url),
         });
         this.personMenu = new PersonMenu((member, action) => this.onPersonAction(member, action));
-        this.flat = new FlatView((scene) => this.world.paintFlat(scene), {
+        this.flat = new FlatView((scene) => this.world.paintFlat(scene), (scene, source) => this.world.gradePicture(scene, source), {
             select: (id) => this.selectNode(id),
             apply: (id, place) => this.applyFlat(id, place),
         });
@@ -358,6 +361,15 @@ export class SceneApp {
             const character = ChatRoomCharacter.find((item) => item.MemberNumber === entry.member);
             if (character) drawHeadName(character, this.world, entry.member);
         }
+        if (!this.editing) this.world.gradeGame(scene);
+    }
+
+    /** 背景模式不进三维绘制。角色画完之后再染左侧画面。 */
+    gradeCharacterView(): void {
+        if (this.classic || this.editing || CurrentScreen !== "ChatRoom" || !ChatRoomCharacterViewIsActive()) return;
+        const scene = this.viewScene();
+        if (!scene || modeOf(scene.mode).ownsView) return;
+        this.world.gradeGame(scene);
     }
 
     private openCharacter(member: number): void {
@@ -628,6 +640,9 @@ export class SceneApp {
         const text = source.slice(0, MAX_ENV_SHADER);
         if (text.trim()) this.draft.env = text;
         else delete this.draft.env;
+        const envMaps = assignParams(keptParams(this.draft.env ?? "", this.draft.envMaps, ENV_RESERVED));
+        if (envMaps) this.draft.envMaps = envMaps;
+        else delete this.draft.envMaps;
         if (source.length > MAX_ENV_SHADER) this.panel.message(`环境着色器只保留前 ${MAX_ENV_SHADER} 个字符`);
     }
 
@@ -641,10 +656,10 @@ export class SceneApp {
         this.draft.textures = list;
     }
 
-    private setEnvMaps(maps: ShaderMap[]): void {
+    private setEnvMaps(maps: ShaderParam[]): void {
         if (!this.draft) return;
-        const next = cleanMaps(maps);
-        if (next.length) this.draft.envMaps = next;
+        const next = assignParams(maps);
+        if (next) this.draft.envMaps = next;
         else delete this.draft.envMaps;
     }
 
@@ -661,14 +676,19 @@ export class SceneApp {
         const text = source.slice(0, MAX_ENV_SHADER);
         if (text.trim()) node.shader = text;
         else delete node.shader;
+        let params = keptParams(node.shader ?? "", node.maps, reservedFor(node.kind));
+        if (node.kind === "post" && node.shader?.trim() === POST_FRAGMENT.trim()) params = withDefaults(params, POST_DEFAULTS);
+        const next = assignParams(params);
+        if (next) node.maps = next;
+        else delete node.maps;
         if (source.length > MAX_ENV_SHADER) this.panel.message(`着色器只保留前 ${MAX_ENV_SHADER} 个字符`);
     }
 
-    private setShaderMaps(id: string, maps: ShaderMap[]): void {
+    private setShaderMaps(id: string, maps: ShaderParam[]): void {
         const node = this.draft?.nodes.find((item) => item.id === id);
         if (!node || !shadable(node.kind)) return;
-        const next = cleanMaps(maps);
-        if (next.length) node.maps = next;
+        const next = assignParams(maps);
+        if (next) node.maps = next;
         else delete node.maps;
     }
 
@@ -1058,6 +1078,19 @@ export class SceneApp {
         if (box.frontClosed) this.world.invalidate();
     }
 
+    private addPost(): void {
+        if (!this.draft) return;
+        if (this.draft.nodes.length >= MAX_NODES) {
+            this.panel.message(`物件已到 ${MAX_NODES} 个上限`);
+            return;
+        }
+        const node = newPost();
+        this.draft.nodes.push(node);
+        this.selectNode(node.id);
+        this.world.invalidate();
+        this.panel.message("后处理已加上。示例把画面染成粉色，着色器在右侧改。");
+    }
+
     private addText(text: string): void {
         if (!this.draft) return;
         if (this.draft.nodes.length >= MAX_NODES) {
@@ -1342,21 +1375,43 @@ export class SceneApp {
     }
 }
 
-function cleanMaps(maps: ShaderMap[]): ShaderMap[] {
-    const next: ShaderMap[] = [];
+function assignParams(params: ShaderParam[] | undefined): ShaderParam[] | undefined {
+    const next = cleanParams(params ?? []);
+    return next.length ? next : undefined;
+}
+
+function withDefaults(params: ShaderParam[], defaults: ShaderParam[]): ShaderParam[] {
+    const next = params.map((item) => ({ ...item, value: item.value ? [...item.value] : undefined }));
+    for (const item of defaults) {
+        if (next.some((saved) => saved.name === item.name)) continue;
+        next.push({ ...item, value: item.value ? [...item.value] : undefined });
+    }
+    return next;
+}
+
+function cleanParams(params: ShaderParam[]): ShaderParam[] {
+    const next: ShaderParam[] = [];
     const seen = new Set<string>();
-    for (const item of maps) {
-        if (next.length >= MAX_SHADER_MAPS) break;
+    for (const item of params) {
+        if (next.length >= MAX_SHADER_PARAMS) break;
         const name = item.name.trim().slice(0, 32);
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || seen.has(name)) continue;
+        const url = item.url?.trim().slice(0, 500) ?? "";
+        const color = item.color && /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(item.color) ? item.color.toLowerCase() : "";
+        const value = (item.value ?? []).filter((entry) => Number.isFinite(entry)).slice(0, 4).map((entry) => Math.min(1e6, Math.max(-1e6, entry)));
+        if (!url && !color && !value.length) continue;
         seen.add(name);
-        next.push({ name, url: item.url.trim().slice(0, 500) });
+        const param: ShaderParam = { name };
+        if (url) param.url = url;
+        if (color) param.color = color;
+        if (value.length) param.value = value;
+        next.push(param);
     }
     return next;
 }
 
 function shadable(kind: NodeKind): boolean {
-    return kind === "image" || kind === "model" || kind === "sheet" || isRoomKind(kind) || kind === "mesh";
+    return kind === "image" || kind === "model" || kind === "sheet" || isRoomKind(kind) || kind === "mesh" || kind === "post";
 }
 
 declare const MainCanvas: CanvasRenderingContext2D;

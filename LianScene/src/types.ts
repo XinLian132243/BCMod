@@ -18,7 +18,7 @@ export interface Vec3 {
     z: number;
 }
 
-export type NodeKind = "image" | "model" | "roomBox" | "fixedRoom" | "sheet" | "skybox" | "mesh" | "light" | "text";
+export type NodeKind = "image" | "model" | "roomBox" | "fixedRoom" | "sheet" | "skybox" | "mesh" | "light" | "text" | "post";
 /** 和原作图形设置里的字体是同一份名单。 */
 export const TEXT_FONT_IDS = ["Arial", "TimesNewRoman", "Papyrus", "ComicSans", "Impact", "HelveticaNeue", "Verdana", "CenturyGothic", "Georgia", "CourierNew", "Copperplate"] as const;
 export type TextFont = (typeof TEXT_FONT_IDS)[number];
@@ -45,11 +45,22 @@ export type MaterialType = "image" | "pbr" | "shader";
 /** 着色器贴图怎么铺。没写时是重复。 */
 export type WrapMode = "repeat" | "clamp" | "mirror";
 
-/** 着色器引用的一张图。name 是 uniform sampler2D 的名字，包裹方式跟图走。 */
-export interface ShaderMap {
+/**
+ * 着色器里一个非内置 uniform 的取值。
+ * 贴图写 url，数值写 value，颜色写 color。别名不存，每次从代码同一行的注释读。
+ */
+export interface ShaderParam {
     name: string;
-    url: string;
+    /** sampler2D 的图。包裹方式跟这张图走，不写在这里。 */
+    url?: string;
+    /** float、int 用第 1 个，vec2 用前 2 个。 */
+    value?: number[];
+    /** vec3 是 #rrggbb，vec4 是 #rrggbbaa。 */
+    color?: string;
 }
+
+/** 旧名字。贴图、数值和颜色都在这一份名单里。 */
+export type ShaderMap = ShaderParam;
 
 /** 一张图对应一种包裹方式。没写过的图按重复用。 */
 export interface SceneTexture {
@@ -111,8 +122,8 @@ export interface SceneNode {
     materialType?: MaterialType;
     /** 着色器材质的片段着色器，原样编译。 */
     shader?: string;
-    /** 着色器材质额外绑定的贴图。 */
-    maps?: ShaderMap[];
+    /** 着色器里非内置 uniform 的取值。名单由代码扫描，这里只留改过的值。 */
+    maps?: ShaderParam[];
     /** 文字节点的内容和样式。 */
     textStyle?: TextLook;
 }
@@ -183,8 +194,8 @@ export interface SceneData {
      * 顶点着色器由场景提供，这里不要写 Shadertoy 的 mainImage。
      */
     env?: string;
-    /** 环境着色器额外绑定的贴图。 */
-    envMaps?: ShaderMap[];
+    /** 环境着色器里非内置 uniform 的取值。 */
+    envMaps?: ShaderParam[];
     /** 每张图的包裹方式。同一地址只有一条。 */
     textures?: SceneTexture[];
 }
@@ -193,8 +204,10 @@ export const MAX_NODES = 64;
 export const MAX_LIGHTS = 8;
 /** 环境着色器和对象着色器的正文上限。超长的部分在读入和保存时丢掉。 */
 export const MAX_ENV_SHADER = 12000;
-/** 一段着色器最多绑这么多张额外贴图。 */
-export const MAX_SHADER_MAPS = 8;
+/** 一段着色器最多留这么多个参数。贴图、数值、颜色一起算。 */
+export const MAX_SHADER_PARAMS = 24;
+/** 一段着色器最多这么张额外贴图。再多的采样器用空白图。 */
+export const MAX_SHADER_TEXTURES = 8;
 
 export function defaultMaterial(): MeshMaterial {
     return { color: "#d9d3c7", roughness: 0.6, metalness: 0, emissive: "#000000" };

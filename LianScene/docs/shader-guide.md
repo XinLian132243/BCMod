@@ -20,6 +20,8 @@ gl_FragColor = linearToOutputTexel(gl_FragColor);
 
 ```glsl
 uniform float uTime;
+uniform float uClock;
+uniform vec3 uDate;
 uniform vec2 uResolution;
 uniform float uZoom;
 uniform vec2 uCenter;
@@ -28,7 +30,7 @@ varying vec2 vUv;
 varying vec3 vDirection;
 ```
 
-`uTime` 是秒。`uResolution` 是画面宽高，单位像素。`vUv` 是天空球网格坐标。`vDirection` 是从相机指向天空上该点的方向，使用前先 `normalize`。
+`uTime` 是从这次打开场景起的秒，每人各自从 0 开始。`uClock` 是本地系统时间，单位也是秒，从当天零点起算，大家用同一只钟。它的样子像 `58680.48`：下午四点十八分再过不到半秒。小数是这一秒里的时刻，每帧大约增加 `0.016`。做每秒闪一次可以写 `sin(uClock * 6.2831)`。`uDate` 是本地年月日，三位分开，今天是 `vec3(2026.0, 12.0, 18.0)`。判断某一天写 `uDate == vec3(2026.0, 12.0, 18.0)`。日期和秒不能加进同一个数，否则小数会被丢掉。`uResolution` 是画面宽高，单位像素。`vUv` 是天空球网格坐标。`vDirection` 是从相机指向天空上该点的方向，使用前先 `normalize`。
 
 `uZoom` 是取景放大，1 是整幅画面。`uCenter` 是这次取景在配置画面里的偏移。`uFocus` 是固定机位看向的房间焦点，不是走路的人。人走路只改变 `uCenter`，不改变相机到 `uFocus` 的距离。自由视角没有这层取景时，`uZoom` 为 1，`uCenter` 为 0。
 
@@ -58,6 +60,8 @@ vec2 layerUv = original * 0.5 + 0.5;
 
 ```glsl
 uniform float uTime;
+uniform float uClock;
+uniform vec3 uDate;
 uniform vec2 uResolution;
 uniform sampler2D uMap;
 varying vec2 vUv;
@@ -65,7 +69,7 @@ varying vec3 vNormal;
 varying vec3 vWorldPosition;
 ```
 
-`uMap` 是这个对象自己的贴图。没有贴图时是一张 1×1 白图。`vUv` 是贴图坐标。`vNormal` 是世界空间法线。`vWorldPosition` 是世界坐标。取样写 `texture2D(uMap, vUv)`。
+`uMap` 是这个对象自己的贴图。没有贴图时是一张 1×1 白图。`vUv` 是贴图坐标。`vNormal` 是世界空间法线。`vWorldPosition` 是世界坐标。取样写 `texture2D(uMap, vUv)`。`uTime`、`uClock` 和 `uDate` 与环境着色器相同，自己声明才会写入。
 
 ## 房间背景
 
@@ -78,24 +82,70 @@ uniform sampler2D uMap;
 varying vec2 vUv;
 ```
 
-`uMap` 是这张背景图。`vUv` 已经落在图上。要做动画，自己声明 `uniform float uTime;`，引擎会写入秒数。
+`uMap` 是这张背景图。`vUv` 已经落在图上。要做动画，自己声明 `uniform float uTime;`、`uniform float uClock;` 或 `uniform vec3 uDate;`。参照数见上面环境着色器。
 
 背景模式用同一份片段着色器。角色仍是原版横排，引擎按原作背景的铺法把这张图放进左侧画面。`vUv` 仍是这张图自己的坐标。叠在背景上的图片也用自己的 `uMap` 和 `vUv`。
 
-## 额外贴图
+## 后处理
 
-要多张图时，在片段着色器里自己声明，名字和面板上的引用一致：
+后处理染的是已经画好的整幅左侧画面，不是场景里的某一块模型。三种模式都能加。播放时连角色和名字一起染。背景模式编辑时染的是整张背景和叠上去的图片、文字，角色还没画上。多个后处理按列表从上往下依次叠。着色器留空就不跑。
+
+引擎每帧传入：
 
 ```glsl
-uniform sampler2D uNight;
+uniform sampler2D uScene;
+uniform float uTime;
+uniform float uClock;
+uniform vec3 uDate;
+uniform vec2 uResolution;
+varying vec2 vUv;
 ```
 
-面板里添加同名引用，再选一张图。着色器只写名字。包裹方式在选图时定好，一张图到处同一种：重复、夹边或镜像。没定过的图按重复用。换包裹方式会改到所有用这张图的地方。
+`uScene` 是当前画面。取样得到的是线性颜色。`vUv` 的 (0, 0) 在左下，(1, 1) 在右上。`uTime`、`uClock` 和 `uDate` 要自己声明才会写入。秒和日期的参照数见上面环境着色器。`uResolution` 是这次处理的宽高，单位像素。
 
-名字要像着色器变量，以字母或下划线开头，后面只放字母、数字和下划线。环境着色器不能用 `uTime`、`uResolution`、`uZoom`、`uCenter`、`uFocus` 当贴图名。对象着色器和房间背景不能用 `uMap`、`uTime`、`uResolution` 当贴图名。`uMap` 仍是这张图自己的贴图。
+最后一行仍写成 `gl_FragColor = linearToOutputTexel(color);`。漏掉时画面会发灰。示例用两个参数把画面染成粉色：
 
-最多 8 张。声明了却还没选图，或者图加载失败时，采样器接到一张空白图，不会去用角色立绘。
+```glsl
+uniform sampler2D uScene;
+uniform vec3 uTint; // 染色
+uniform float uAmount; // 浓度 [0, 1]
+varying vec2 vUv;
+void main() {
+    vec4 color = texture2D(uScene, vUv);
+    color.rgb *= mix(vec3(1.0), uTint, clamp(uAmount, 0.0, 1.0));
+    gl_FragColor = linearToOutputTexel(color);
+}
+```
+
+新建后处理时编辑框里就是这一份，染色是粉色，浓度是 0.65。点「填入示例」会换回这一份，缺了的参数会补上。
+
+## 参数
+
+不用在面板里添加参数。点「应用」之后，引擎按代码从上往下扫描 `uniform`，内置的不列出，其余的出现在着色器下面。
+
+同一行 `//` 后面的文字是别名，面板上用别名，变量名写在下面。块注释 `/* */` 也行。别名不进存档，改注释再应用就会换。
+
+数值还可以在别名后面加范围，写成 `[最小, 最大]`。两个数能读出来、而且不相等，输入框旁边就多一条滑动条，滑动范围就是这两个数。空格和中文逗号都可以。没写范围，或写得认不出来，就还是只有输入框。输入框仍能打出范围外的数，滑动条只在这段里拖。
+
+```glsl
+uniform float uAmount; // 浓度 [0, 1]
+uniform int uSteps; // 步数 [1, 8]
+uniform vec2 uOffset; // 偏移 [-1, 1]
+uniform vec3 uTint; // 染色
+uniform vec4 uFade; // 淡出
+uniform sampler2D uNight; // 夜景
+```
+
+`float`、`int`、`vec2` 是数值。`vec2` 的两个分量共用这一段范围。`vec3` 是颜色。`vec4` 是颜色加透明度。`sampler2D` 是贴图。一行只能声明一个，末尾要有分号。`mat3`、`bool`、数组扫不到。
+
+内置名字不会变成参数。环境着色器跳过 `uTime`、`uClock`、`uDate`、`uResolution`、`uZoom`、`uCenter`、`uFocus`。对象着色器再跳过 `uMap`。房间背景和背景图还会跳过取景用的 `uLocked`、`uDistance`、`uRefMatrix`、`uInvMatrix`、`uFit`。后处理跳过 `uScene`、`uTime`、`uClock`、`uDate`、`uResolution`。`uScene` 是整幅画面，`uMap` 仍是这张图自己的贴图。
+
+颜色按你选的颜色进着色器，引擎先转成线性再相乘。没改过的数值是 0，颜色是白。
+
+贴图的包裹方式在选图时定好，一张图到处同一种：重复、夹边或镜像。没定过的图按重复用。换包裹方式会改到所有用这张图的地方。
+
+一段着色器最多 24 个参数，其中贴图最多 8 张。声明了却还没选图，或者图加载失败时，采样器接到一张空白图，不会去用角色立绘。代码里删掉的 uniform，下次应用时它的取值也丢掉。
 
 ## 编译失败
 
-环境着色器编译失败时，天空回到颜色或全景图，编辑器里会写出第一行错误。对象着色器编译失败时，编辑器同样写出是哪一个对象、第一行错误是什么。
+环境着色器编译失败时，天空回到颜色或全景图，编辑器里会写出第一行错误。对象着色器和后处理编译失败时，编辑器同样写出是哪一个、第一行错误是什么。

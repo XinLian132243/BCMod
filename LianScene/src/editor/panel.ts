@@ -1,9 +1,11 @@
 import { descendantOf, sceneText } from "../sync/sceneData";
 import { BACKDROP_FRAGMENT } from "../scene/roomBox";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isRoomKind, MAX_ENV_SHADER, MAX_SHADER_MAPS, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ShaderMap, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isRoomKind, MAX_ENV_SHADER, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
 import { onlineAsset, sameAsset } from "../assetUrl";
 import { dismissPicker, imageCaption, pickImage, type ImageRef } from "./picker";
 import { canAdd, MODE_ORDER, modeOf, MODES } from "../scene/modes";
+import { POST_FRAGMENT } from "../scene/postPass";
+import { ENV_RESERVED, reservedFor, shaderDecls, type ShaderDecl } from "../scene/shaderPlate";
 import { cleanText, defaultTextLook, MAX_TEXT, normalizeTextLook, TEXT_FONT_LABEL } from "../scene/textPlate";
 import { openShaderGuide } from "./shaderGuide";
 import { dismissSceneTransfer, openSceneTransfer } from "./transfer";
@@ -55,12 +57,13 @@ export interface EditorActions {
     deleteScene(): void;
     setEnv(source: string): void;
     setTexture(url: string, wrap: WrapMode): void;
-    setEnvMaps(maps: ShaderMap[]): void;
+    setEnvMaps(maps: ShaderParam[]): void;
     setMaterialType(id: string, type: MaterialType): void;
     addSheet(url: string): void;
     setShader(id: string, source: string): void;
-    setShaderMaps(id: string, maps: ShaderMap[]): void;
+    setShaderMaps(id: string, maps: ShaderParam[]): void;
     addText(text: string): void;
+    addPost(): void;
     setTextLook(id: string, look: TextLook): void;
 }
 
@@ -74,6 +77,7 @@ const KIND_LABEL: Record<NodeKind, string> = {
     mesh: "基本体",
     light: "灯光",
     text: "文字",
+    post: "后处理",
 };
 
 const SHAPE_LABEL: Record<MeshShape, string> = {
@@ -104,6 +108,7 @@ const ROLE_LABEL: Record<NodeRole, string> = {
 const ADD_KINDS = [
     ["image", "图片", "立式贴图"],
     ["text", "文字", "横排文字，可选字体和样式"],
+    ["post", "后处理", "用片段着色器染整幅画面"],
     ["model", "模型", "glTF / GLB"],
     ["roomBox", "房间盒", "背景图折成房间，近边开口"],
     ["fixedRoom", "房间背景", "背景铺满，用身高对照大小"],
@@ -194,7 +199,7 @@ const STYLE = `
 .lse-twist.spacer{visibility:hidden}
 .lse-row-main{flex:1;min-width:0;display:flex;align-items:center;gap:5px;padding:0 2px;min-height:18px;border:0;border-radius:4px;background:transparent;color:inherit;font:12px/18px "Segoe UI",sans-serif;text-align:left;cursor:pointer}
 .lse-badge{flex:0 0 auto;width:14px;height:14px;border-radius:3px;display:grid;place-items:center;font-size:9px;font-weight:700;color:#1a1a1a}
-.lse-badge.image{background:#8eb7ff}.lse-badge.model{background:#c4b5fd}.lse-badge.roomBox{background:#e7b15a}.lse-badge.fixedRoom{background:#e7b15a}.lse-badge.sheet{background:#e7b15a}.lse-badge.skybox{background:#7ee0d6}.lse-badge.mesh{background:#f0a07a}.lse-badge.light{background:#ffe08a}.lse-badge.text{background:#f3efe6}.lse-badge.spawn{background:#9ed39a}.lse-badge.scene{background:#d9d6cf}
+.lse-badge.image{background:#8eb7ff}.lse-badge.model{background:#c4b5fd}.lse-badge.roomBox{background:#e7b15a}.lse-badge.fixedRoom{background:#e7b15a}.lse-badge.sheet{background:#e7b15a}.lse-badge.skybox{background:#7ee0d6}.lse-badge.mesh{background:#f0a07a}.lse-badge.light{background:#ffe08a}.lse-badge.text{background:#f3efe6}.lse-badge.post{background:#f3b6c8}.lse-badge.spawn{background:#9ed39a}.lse-badge.scene{background:#d9d6cf}
 .lse-text{width:100%;min-height:72px;resize:vertical;border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:8px;background:#070709;color:#f7f4ee;caret-color:#f7f4ee;font:13px/1.45 "Segoe UI",sans-serif;white-space:pre-wrap}
 .lse-stage{position:fixed;z-index:20;display:none;flex-direction:column;box-sizing:border-box;background:#101014;border:1px solid rgba(255,255,255,.16);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.04);overflow:hidden}
 .lse-stage-bar{height:40px;flex:0 0 40px;display:flex;align-items:center;gap:8px;padding:0 8px 0 6px;background:#24242b;border-bottom:1px solid rgba(255,255,255,.08);cursor:grab;user-select:none;touch-action:none}
@@ -242,6 +247,8 @@ const STYLE = `
 .lse-slot-clear{align-self:center;flex:0 0 auto;width:28px;height:28px;padding:0}
 .lse-facing{display:flex;flex-direction:column;gap:8px}
 .lse-map{display:flex;flex-direction:column;gap:8px;padding:8px;border:1px solid rgba(255,255,255,.08);border-radius:8px}
+.lse-num{display:grid;grid-template-columns:88px minmax(0,1fr);gap:8px;align-items:center}
+.lse-num input[type=range]{padding:0}
 .lse-map-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
 .lse-code{width:100%;min-height:220px;resize:vertical;border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:8px;background:#070709;color:#f7f4ee;caret-color:#f7f4ee;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre;overflow:auto}
 .lse-code:focus{outline:2px solid rgba(231,177,90,.45);border-color:transparent}
@@ -481,9 +488,9 @@ export class EditorPanel {
         const node = scene.nodes.find((item) => item.id === selected);
         const hasRoom = scene.nodes.some((item) => isRoomKind(item.kind));
         const inspectorKey = this.setupStep ? `setup:${this.setupStep}`
-            : !selected ? `settings:${scene.mode ?? "free"}:${hasRoom ? 1 : 0}:${scene.pitch ?? ""}:${scene.fov ?? ""}:${(scene.envMaps ?? []).map((item) => `${item.name}:${item.url}`).join(",")}:${(scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}`
+            : !selected ? `settings:${scene.mode ?? "free"}:${hasRoom ? 1 : 0}:${scene.pitch ?? ""}:${scene.fov ?? ""}:${declSig(scene.env ?? "", ENV_RESERVED)}:${urlSig(scene.envMaps)}:${(scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}`
             : selected === SPAWN_ID ? `spawn:${scene.spawn ? 1 : 0}`
-            : node ? `${node.id}:${node.role}:${node.frontClosed ? 1 : 0}:${node.frontColor ?? ""}:${node.shape ?? ""}:${node.light ?? ""}:${node.url}:${node.farUrl ?? ""}:${node.farDistance ?? ""}:${node.facing}:${node.name ?? ""}:${node.materialType ?? ""}:${(node.maps ?? []).map((item) => `${item.name}:${item.url}`).join(",")}:${(scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}:${node.blocks?.length ?? 0}:${node.corners?.map((point) => `${point.u.toFixed(3)},${point.v.toFixed(3)}`).join(";") ?? ""}` : "missing";
+            : node ? `${node.id}:${node.role}:${node.frontClosed ? 1 : 0}:${node.frontColor ?? ""}:${node.shape ?? ""}:${node.light ?? ""}:${node.url}:${node.farUrl ?? ""}:${node.farDistance ?? ""}:${node.facing}:${node.name ?? ""}:${node.materialType ?? ""}:${declSig(node.shader ?? "", reservedFor(node.kind))}:${urlSig(node.maps)}:${(scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}:${node.blocks?.length ?? 0}:${node.corners?.map((point) => `${point.u.toFixed(3)},${point.v.toFixed(3)}`).join(";") ?? ""}` : "missing";
         if (this.holdInspector) {
             if (!this.anchorReady) {
                 this.anchorReady = true;
@@ -560,6 +567,9 @@ export class EditorPanel {
             fields.push(labeled("类型", light));
             fields.push(hint("平行光和聚光默认朝下，用旋转来对准。没有阴影。"));
             fields.push(button("添加", () => this.actions.addLight(light.value as LightType), "primary"));
+        } else if (kind === "post") {
+            fields.push(hint("添加后自带粉色染色示例。它染整幅左侧画面，播放时连角色一起。多个后处理按列表从上往下叠。"));
+            fields.push(button("添加", () => this.actions.addPost(), "primary"));
         } else if (kind === "text") {
             const area = document.createElement("textarea");
             area.className = "lse-text";
@@ -652,6 +662,7 @@ export class EditorPanel {
                 : item.node.kind === "light" ? "朝下"
                 : ROLE_LABEL[item.node.role];
             const detail = item.node.kind === "text" ? textDetail(item.node)
+                : item.node.kind === "post" ? "整幅画面"
                 : item.node.materialType === "shader" ? `${base} · 自定义Shader`
                 : item.node.materialType === "pbr" ? `${base} · PBR`
                 : base;
@@ -875,7 +886,7 @@ export class EditorPanel {
         return section(
             "环境着色器",
             this.shaderCode(scene.env ?? "", (text) => this.actions.setEnv(text), { label: "填入示例", text: ENV_SAMPLE }),
-            this.shaderMaps(scene.envMaps ?? [], new Set(["uTime", "uResolution", "uZoom", "uCenter", "uFocus"]), (maps) => this.actions.setEnvMaps(maps)),
+            this.shaderParams(scene.env ?? "", ENV_RESERVED, () => this.scene?.envMaps ?? [], (maps) => this.actions.setEnvMaps(maps)),
         );
     }
 
@@ -921,58 +932,81 @@ export class EditorPanel {
         return wrap;
     }
 
-    private shaderMaps(maps: ShaderMap[], reserved: ReadonlySet<string>, onChange: (maps: ShaderMap[]) => void): HTMLElement {
-        const rows = maps.map((map, index) => {
-            const name = input("uNoise");
-            name.maxLength = 32;
-            name.value = map.name;
-            name.onchange = () => {
-                const next = name.value.trim();
-                if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(next) || reserved.has(next)) {
-                    name.value = map.name;
-                    this.message(reserved.has(next) ? "这个名字留给着色器自己用" : "贴图名要是着色器变量名，例如 uNoise");
-                    return;
-                }
-                if (maps.some((item, itemIndex) => itemIndex !== index && item.name === next)) {
-                    name.value = map.name;
-                    this.message("这个贴图名已经用过了");
-                    return;
-                }
-                const copy = maps.map((item) => ({ ...item }));
-                copy[index].name = next;
-                onChange(copy);
-            };
+    private shaderParams(source: string, reserved: ReadonlySet<string>, read: () => ShaderParam[], onChange: (params: ShaderParam[]) => void): HTMLElement {
+        const decls = shaderDecls(source, reserved);
+        const save = (name: string, patch: ShaderParam): void => {
+            const params = read();
+            const next = decls.flatMap((decl) => {
+                const prev = params.find((item) => item.name === decl.name);
+                const merged = decl.name === name ? { ...prev, ...patch, name } : prev;
+                return storedParam(decl, merged);
+            });
+            onChange(next);
+        };
+        const current = read();
+        const rows = decls.map((decl) => {
+            const saved = current.find((item) => item.name === decl.name);
             const card = document.createElement("div");
             card.className = "lse-map";
-            const head = document.createElement("div");
-            head.className = "lse-map-head";
-            head.append(name, button("删除", () => onChange(maps.filter((_, itemIndex) => itemIndex !== index)), "danger"));
-            card.append(
-                head,
-                this.imageSlot(map.url, (url) => {
-                    const copy = maps.map((item) => ({ ...item }));
-                    copy[index].url = url;
-                    onChange(copy);
-                }, "添加贴图", "从房间、背景、衣服、地图或图标里选，或填一个新地址", true),
-            );
+            const title = document.createElement("b");
+            title.textContent = decl.label || decl.name;
+            card.append(title);
+            if (decl.label) card.append(hint(decl.name));
+            card.append(this.paramControl(decl, saved, (patch) => save(decl.name, patch)));
             return card;
         });
-        const add = button("添加贴图", () => {
-            if (maps.length >= MAX_SHADER_MAPS) return;
-            const used = new Set(maps.map((item) => item.name));
-            let name = "uTex";
-            let n = 1;
-            while (used.has(name)) {
-                n += 1;
-                name = `uTex${n}`;
-            }
-            onChange([...maps, { name, url: "" }]);
-        }, "primary");
-        if (maps.length >= MAX_SHADER_MAPS) add.disabled = true;
         const box = document.createElement("div");
         box.className = "lse-facing";
-        box.append(...rows, add);
+        box.append(
+            hint(decls.length
+                ? "参数来自着色器里的 uniform。同一行 // 后面是别名，数值还可以再写 [最小, 最大]，配上后旁边出现滑动条。float、int、vec2 是数值，vec3 是颜色，vec4 带透明度，sampler2D 是贴图。"
+                : "在着色器里声明 uniform，点应用后会出现在这里。同一行 // 后面写别名，数值范围写成 [0, 1]。"),
+            ...rows,
+        );
         return box;
+    }
+
+    private paramControl(decl: ShaderDecl, saved: ShaderParam | undefined, onChange: (patch: ShaderParam) => void): HTMLElement {
+        if (decl.kind === "sampler2D") {
+            return this.imageSlot(saved?.url ?? "", (url) => onChange({ name: decl.name, url }), "添加贴图", "从房间、背景、衣服、地图或图标里选，或填一个新地址", true);
+        }
+        if (decl.kind === "vec3" || decl.kind === "vec4") {
+            const rgb = (saved?.color ?? "#ffffff").slice(0, 7);
+            const color = colorInput(/^#[0-9a-fA-F]{6}$/.test(rgb) ? rgb : "#ffffff");
+            const bar = decl.kind === "vec4" ? rangeInput(alphaOf(saved?.color)) : null;
+            const commit = (nextRgb: string, nextAlpha: number): void => {
+                const body = /^#[0-9a-fA-F]{6}$/.test(nextRgb) ? nextRgb : "#ffffff";
+                onChange({ name: decl.name, color: decl.kind === "vec4" ? `${body}${alphaHex(nextAlpha)}` : body });
+            };
+            color.oninput = () => commit(color.value, bar ? Number(bar.value) : 1);
+            if (!bar) return color;
+            bar.oninput = () => commit(color.value, Number(bar.value));
+            const wrap = document.createElement("div");
+            wrap.className = "lse-facing";
+            wrap.append(color, labeled("透明度", bar));
+            return wrap;
+        }
+        const count = decl.kind === "vec2" ? 2 : 1;
+        const numbers: HTMLInputElement[] = [];
+        const commit = (): void => {
+            const value: number[] = [];
+            for (const field of numbers) {
+                const parsed = liveNumber(field.value, decl.kind === "int");
+                if (parsed == null) return;
+                value.push(parsed);
+            }
+            onChange({ name: decl.name, value });
+        };
+        const fields = Array.from({ length: count }, (_, index) => {
+            const row = numberRow(decl, saved?.value?.[index] ?? 0, commit);
+            numbers.push(row.field);
+            return count === 1 ? row.box : labeled(index === 0 ? "X" : "Y", row.box);
+        });
+        if (count === 1) return fields[0] ?? document.createElement("div");
+        const wrap = document.createElement("div");
+        wrap.className = "lse-facing";
+        wrap.append(...fields);
+        return wrap;
     }
 
     private sheetForm(setup: boolean): HTMLElement {
@@ -1116,6 +1150,10 @@ export class EditorPanel {
     private transformSection(node: SceneNode): HTMLElement {
         const wrap = document.createElement("div");
         wrap.style.display = "contents";
+        if (node.kind === "post") {
+            wrap.append(this.nameSection(node));
+            return wrap;
+        }
         if (modeOf(this.scene?.mode).flatEdit && (node.kind === "image" || node.kind === "sheet" || node.kind === "text")) {
             wrap.append(this.nameSection(node), ...(node.kind === "image" || node.kind === "text" ? [this.flatPlacement(node)] : []));
             return wrap;
@@ -1174,6 +1212,14 @@ export class EditorPanel {
     }
 
     private detailSection(node: SceneNode): HTMLElement {
+        if (node.kind === "post") {
+            return section(
+                "后处理",
+                hint("uScene 是当前画面。播放时连角色和名字一起染。背景模式编辑时染的是整张背景，角色还没画上。最后一行写 linearToOutputTexel。"),
+                this.shaderCode(node.shader ?? "", (text) => this.actions.setShader(node.id, text), { label: "填入示例", text: POST_FRAGMENT }),
+                this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => node.maps ?? [], (maps) => this.actions.setShaderMaps(node.id, maps)),
+            );
+        }
         if (node.kind === "mesh") return section("基本体", ...this.meshFields(node));
         if (node.kind === "light") return section("灯光", ...this.lightFields(node));
         if (node.kind === "text") {
@@ -1313,9 +1359,7 @@ export class EditorPanel {
                     (text) => this.actions.setShader(node.id, text),
                     room ? { label: "恢复默认", text: BACKDROP_FRAGMENT } : { label: "填入示例", text: OBJECT_SAMPLE },
                 ),
-                this.shaderMaps(node.maps ?? [], room
-                    ? new Set(["uMap", "uTime", "uResolution", "uLocked", "uZoom", "uCenter", "uFocus", "uDistance", "uRefMatrix", "uInvMatrix", "uFit"])
-                    : new Set(["uMap", "uTime", "uResolution"]), (maps) => this.actions.setShaderMaps(node.id, maps)),
+                this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => node.maps ?? [], (maps) => this.actions.setShaderMaps(node.id, maps)),
             );
             return fields;
         }
@@ -1463,11 +1507,13 @@ export class EditorPanel {
         el.autocomplete = "off";
         el.value = formatNum(degrees ? value * 180 / Math.PI : value);
         el.title = axis.toUpperCase();
-        el.onchange = () => {
-            const next = Number(el.value);
-            if (!Number.isFinite(next)) return;
+        const commit = (): void => {
+            const next = liveNumber(el.value, false);
+            if (next == null) return;
             this.actions.setTransform(id, part, axis, degrees ? next * Math.PI / 180 : next);
         };
+        el.oninput = commit;
+        el.onchange = commit;
         this.liveInputs.set(`${part}.${axis}`, el);
         return el;
     }
@@ -1669,6 +1715,86 @@ function button(text: string, onClick: () => void, variant: "ghost" | "primary" 
         onClick();
     };
     return el;
+}
+
+/** 正在输入的半截数字先不提交，避免把画面打成 0。 */
+function liveNumber(text: string, integer: boolean): number | null {
+    const raw = text.trim();
+    if (!/^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return null;
+    return integer ? Math.round(parsed) : parsed;
+}
+
+function declSig(source: string, reserved: ReadonlySet<string>): string {
+    return shaderDecls(source, reserved).map((decl) => `${decl.kind}:${decl.name}:${decl.label}:${decl.min ?? ""}:${decl.max ?? ""}`).join(",");
+}
+
+function numberRow(decl: ShaderDecl, current: number, commit: () => void): { box: HTMLElement; field: HTMLInputElement } {
+    const field = document.createElement("input");
+    field.type = "number";
+    field.step = decl.kind === "int" ? "1" : "any";
+    field.value = String(current);
+    field.oninput = commit;
+    field.onchange = commit;
+    const ranged = decl.min != null && decl.max != null;
+    if (!ranged) return { box: field, field };
+    const min = decl.min ?? 0;
+    const max = decl.max ?? 1;
+    const bar = document.createElement("input");
+    bar.type = "range";
+    bar.min = String(min);
+    bar.max = String(max);
+    bar.step = decl.kind === "int" ? "1" : String((max - min) / 1000);
+    bar.value = String(Math.min(max, Math.max(min, current)));
+    const pull = (raw: number): number => decl.kind === "int" ? Math.round(raw) : raw;
+    bar.oninput = () => {
+        field.value = String(pull(Number(bar.value)));
+        commit();
+    };
+    field.oninput = () => {
+        const parsed = Number(field.value);
+        if (!Number.isFinite(parsed)) return;
+        bar.value = String(Math.min(max, Math.max(min, parsed)));
+    };
+    const box = document.createElement("div");
+    box.className = "lse-num";
+    box.append(field, bar);
+    return { box, field };
+}
+
+function urlSig(params: ShaderParam[] | undefined): string {
+    return (params ?? []).map((item) => `${item.name}:${item.url ?? ""}`).join(",");
+}
+
+function storedParam(decl: ShaderDecl, param: ShaderParam | undefined): ShaderParam[] {
+    if (!param) return [];
+    if (decl.kind === "sampler2D") {
+        const url = param.url?.trim() ?? "";
+        return url ? [{ name: decl.name, url }] : [];
+    }
+    if (decl.kind === "vec3" || decl.kind === "vec4") {
+        const color = param.color?.toLowerCase() ?? "";
+        if (!/^#[0-9a-f]{6}([0-9a-f]{2})?$/.test(color)) return [];
+        return [{ name: decl.name, color: decl.kind === "vec4" && color.length === 7 ? `${color}ff` : color }];
+    }
+    const count = decl.kind === "vec2" ? 2 : 1;
+    const value = Array.from({ length: count }, (_, index) => {
+        const entry = param.value?.[index];
+        return typeof entry === "number" && Number.isFinite(entry) ? entry : 0;
+    });
+    if (value.every((entry) => entry === 0)) return [];
+    return [{ name: decl.name, value }];
+}
+
+function alphaOf(color: string | undefined): number {
+    if (!color || !/^#[0-9a-fA-F]{8}$/.test(color)) return 1;
+    return parseInt(color.slice(7, 9), 16) / 255;
+}
+
+function alphaHex(alpha: number): string {
+    const byte = Math.round(Math.min(1, Math.max(0, alpha)) * 255);
+    return byte.toString(16).padStart(2, "0");
 }
 
 function toColor(value: string | undefined): string {

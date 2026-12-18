@@ -9,14 +9,15 @@ import {
     Scene,
     ShaderMaterial,
     SRGBColorSpace,
+    Vector3,
     WebGLRenderTarget,
     type Texture,
     type WebGLRenderer,
 } from "three";
-import type { SceneData, SceneNode, ShaderMap } from "../types";
+import type { SceneData, SceneNode, ShaderParam } from "../types";
 import { BACKDROP_FRAGMENT } from "./roomBox";
 import type { ImageLibrary } from "./imageAssets";
-import { ensureUv, IMAGE_FRAGMENT, PLATE_VERTEX, samplerSlots, writeTime } from "./shaderPlate";
+import { applyShaderParams, bindingKey, ensureUv, IMAGE_FRAGMENT, PLATE_VERTEX, reservedFor, writeTime } from "./shaderPlate";
 import { defaultTextLook, drawTextPlate, plateAspect } from "./textPlate";
 
 const MAX_EDGE = 1024;
@@ -54,7 +55,7 @@ export class FlatLayer {
         if (plain && sourceImage && sourceImage.width > 1 && sourceImage.height > 1) return sourceImage;
         const size = imageSize(map);
         const time = (performance.now() - this.started) / 1000;
-        const animated = (sheet.shader ?? "").includes("uTime") || overlays.some((node) => (node.shader ?? "").includes("uTime"));
+        const animated = [sheet, ...overlays].some((node) => /uTime|uClock/.test(node.shader ?? ""));
         const key = `${size.w}x${size.h}\n${images.revision}\n${stamp(sheet, overlays)}${animated ? `\n${Math.floor(time * 30)}` : ""}`;
         if (key === this.key && this.canvas.width === size.w && this.canvas.height === size.h) return this.canvas;
 
@@ -102,11 +103,14 @@ export class FlatLayer {
         const uniforms: Record<string, { value: unknown }> = {
             uMap: { value: map },
             uTime: { value: 0 },
+            uClock: { value: 0 },
+            uDate: { value: new Vector3() },
         };
         writeTime(uniforms, (performance.now() - this.started) / 1000);
-        for (const slot of samplerSlots(source, node.maps, new Set(["uMap"]))) {
-            uniforms[slot.name] = { value: slot.url ? images.current(slot.url, slot.name) ?? images.white : images.white };
-        }
+        applyShaderParams(uniforms, source, node.maps, reservedFor(node.kind), (name, url) => {
+            if (!url) return images.white;
+            return images.current(url, name) ?? images.white;
+        });
         const material = new ShaderMaterial({
             uniforms,
             vertexShader: PLATE_VERTEX,
@@ -183,9 +187,8 @@ function fragmentOf(node: SceneNode): string {
 }
 
 function stamp(sheet: SceneNode, overlays: SceneNode[]): string {
-    const maps = (items: ShaderMap[] | undefined) => (items ?? []).map((item) => `${item.name}:${item.url}`).join(",");
     const one = (node: SceneNode) => [
-        node.id, node.url, node.materialType ?? "", node.shader ?? "", maps(node.maps),
+        node.id, node.url, node.materialType ?? "", node.shader ?? "", bindingKey(node.shader ?? "", node.maps, reservedFor(node.kind)),
         node.position.x, node.position.y, node.scale.x, node.scale.y, node.rotation.z,
         node.textStyle?.text ?? "", node.textStyle?.font ?? "", node.textStyle?.color ?? "",
         node.textStyle?.align ?? "", node.textStyle?.bold ? 1 : 0, node.textStyle?.italic ? 1 : 0, node.textStyle?.stroke ?? "",

@@ -20,6 +20,7 @@ export class FlatView {
 
     constructor(
         private readonly picture: (scene: SceneData) => CanvasImageSource | null,
+        private readonly grade: (scene: SceneData, source: CanvasImageSource | null) => CanvasImageSource | null,
         actions: {
             select(id: string | null): void;
             apply(id: string, place: FlatPlace): void;
@@ -51,6 +52,9 @@ export class FlatView {
     /** 编辑时打开整图。关掉时只藏框。 */
     show(open: boolean, rect: DOMRect | null, scene: SceneData | null = null, selected: string | null = null): void {
         this.board.show(open, open ? rect : null);
-        if (open && scene) this.board.paint(scene, selected, this.picture(scene));
+        if (open && scene) {
+            const picture = this.picture(scene);
+            this.board.paint(scene, selected, this.grade(scene, picture));
+        }
     }
 }

@@ -12,7 +12,11 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
         return next(args);
     });
     mod.hookFunction("ChatRoomCharacterViewDraw", 10, (args, next) => {
-        if (!app.active()) return next(args);
+        if (!app.active()) {
+            const result = next(args);
+            app.gradeCharacterView();
+            return result;
+        }
         app.draw();
     });
     mod.hookFunction("ChatRoomCharacterViewClick", 10, (args, next) => {

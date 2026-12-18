@@ -608,6 +608,8 @@ function backdropMesh(texture: Texture, camera: PerspectiveCamera, fit: ImageFit
             uFit: { value: new Vector4(fit.x, fit.y, fit.w, fit.h) },
             uResolution: { value: new Vector2(1000, 1000) },
             uTime: { value: 0 },
+            uClock: { value: 0 },
+            uDate: { value: new Vector3() },
         },
         depthTest: false,
         depthWrite: false,
