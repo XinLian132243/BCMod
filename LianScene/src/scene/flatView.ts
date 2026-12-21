@@ -24,9 +24,16 @@ export class FlatView {
         actions: {
             select(id: string | null): void;
             apply(id: string, place: FlatPlace): void;
+            begin?(): void;
+            end?(): void;
+            refuse?(): void;
         },
     ) {
         this.board = new FlatBoard(actions);
+    }
+
+    setLocked(locked: boolean): void {
+        this.board.setLocked(locked);
     }
 
     /** 播放时换掉原作背景。编辑时整图已经盖在上面，这里不再画第二遍。 */

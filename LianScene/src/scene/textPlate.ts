@@ -1,3 +1,4 @@
+import { t } from "../locale";
 import { TEXT_FONT_IDS, type TextAlign, type TextFont, type TextLook } from "../types";
 
 /** 一段文字最多这么多个字。 */

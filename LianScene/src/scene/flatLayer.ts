@@ -14,6 +14,7 @@ import {
     type Texture,
     type WebGLRenderer,
 } from "three";
+import { t } from "../locale";
 import type { SceneData, SceneNode, ShaderParam } from "../types";
 import { BACKDROP_FRAGMENT } from "./roomBox";
 import type { ImageLibrary } from "./imageAssets";
@@ -99,7 +100,7 @@ export class FlatLayer {
 
     private plate(node: SceneNode, map: Texture, images: ImageLibrary, order: number, frame: { w: number; h: number }, noteShader: (source: string, label: string) => void): Mesh {
         const source = fragmentOf(node);
-        if (node.kind !== "text" && node.materialType === "shader" && node.shader?.trim()) noteShader(source, node.kind === "sheet" ? "背景图" : node.name?.trim() || "图片");
+        if (node.kind !== "text" && node.materialType === "shader" && node.shader?.trim()) noteShader(source, node.kind === "sheet" ? t("kind.sheet") : node.name?.trim() || t("kind.image"));
         const uniforms: Record<string, { value: unknown }> = {
             uMap: { value: map },
             uTime: { value: 0 },

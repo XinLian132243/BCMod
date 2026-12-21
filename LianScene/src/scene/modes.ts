@@ -1,3 +1,4 @@
+import { t } from "../locale";
 import type { NodeKind, SceneMode } from "../types";
 
 /**
@@ -24,9 +25,9 @@ export interface ModeProfile {
 export const MODES: Record<SceneMode, ModeProfile> = {
     fixed: {
         id: "fixed",
-        label: "固定视角场景",
-        summary: "背景图原样铺满画面。四个角标出地面，相机只在左右轻轻跟着人。",
-        hint: "游玩时滚轮放大，画面跟着人左右移。编辑时不锁定到角色，中键拖动画面。不转动视角。",
+        get label() { return t("mode.fixed.label"); },
+        get summary() { return t("mode.fixed.summary"); },
+        get hint() { return t("mode.fixed.hint"); },
         ownsView: true,
         flatEdit: false,
         orbit: false,
@@ -35,9 +36,9 @@ export const MODES: Record<SceneMode, ModeProfile> = {
     },
     free: {
         id: "free",
-        label: "自由场景",
-        summary: "第三人称相机，可以拖动转动视角，滚轮放大或缩小画面。",
-        hint: "第三人称相机，拖动转视角，滚轮放大或缩小画面。",
+        get label() { return t("mode.free.label"); },
+        get summary() { return t("mode.free.summary"); },
+        get hint() { return t("mode.free.hint"); },
         ownsView: true,
         flatEdit: false,
         orbit: true,
@@ -46,9 +47,9 @@ export const MODES: Record<SceneMode, ModeProfile> = {
     },
     "2d": {
         id: "2d",
-        label: "背景模式",
-        summary: "角色仍是原版横排。只换左侧背景图，图片叠在背景上。",
-        hint: "角色仍按原版横排画。只换左侧背景，图片叠在背景上。编辑时看整张图，不跟人数裁切。",
+        get label() { return t("mode.2d.label"); },
+        get summary() { return t("mode.2d.summary"); },
+        get hint() { return t("mode.2d.hint"); },
         ownsView: false,
         flatEdit: true,
         orbit: false,

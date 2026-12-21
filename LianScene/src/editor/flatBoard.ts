@@ -1,3 +1,4 @@
+import { t } from "../locale";
 import type { SceneData, SceneNode } from "../types";
 
 const HANDLES = [
@@ -45,10 +46,14 @@ export class FlatBoard {
     private readonly ctx = this.canvas.getContext("2d");
     private drag: Drag | null = null;
     private fit: Fit = { x: 0, y: 0, w: 1, h: 1 };
+    private locked = false;
 
     constructor(private readonly actions: {
         select(id: string | null): void;
         apply(id: string, place: Place): void;
+        begin?(): void;
+        end?(): void;
+        refuse?(): void;
     }) {
         this.root.className = "lse-flat";
         this.canvas.className = "lse-flat-canvas";
@@ -61,9 +66,15 @@ export class FlatBoard {
         this.canvas.addEventListener("pointercancel", (event) => this.onUp(event));
     }
 
+    setLocked(locked: boolean): void {
+        this.locked = locked;
+        if (locked) this.drag = null;
+    }
+
     show(open: boolean, rect: DOMRect | null): void {
         if (!open || !rect) {
             this.root.style.display = "none";
+            if (this.drag) this.actions.end?.();
             this.drag = null;
             return;
         }
@@ -98,7 +109,7 @@ export class FlatBoard {
             this.ready = false;
             ctx.fillStyle = "#ece8e1";
             ctx.font = "14px sans-serif";
-            ctx.fillText("背景图还没准备好", 24, 36);
+            ctx.fillText(t("ui.backdropPending"), 24, 36);
             return;
         }
         this.ready = true;
@@ -123,6 +134,11 @@ export class FlatBoard {
             const place = this.screenPlace(selected, this.fit);
             const handle = hitHandle(point.x, point.y, place);
             if (handle) {
+                if (this.locked) {
+                    this.actions.refuse?.();
+                    return;
+                }
+                this.actions.begin?.();
                 this.begin(selected, handle, point.x, point.y, place);
                 event.preventDefault();
                 this.canvas.setPointerCapture(event.pointerId);
@@ -133,7 +149,12 @@ export class FlatBoard {
         this.actions.select(hit?.id ?? null);
         this.selectedId = hit?.id ?? null;
         if (!hit) return;
+        if (this.locked) {
+            this.actions.refuse?.();
+            return;
+        }
         const place = this.screenPlace(hit, this.fit);
+        this.actions.begin?.();
         this.begin(hit, "move", point.x, point.y, place);
         this.canvas.setPointerCapture(event.pointerId);
     }
@@ -153,6 +174,7 @@ export class FlatBoard {
     private onUp(event: PointerEvent): void {
         if (!this.drag) return;
         this.drag = null;
+        this.actions.end?.();
         if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
     }
 

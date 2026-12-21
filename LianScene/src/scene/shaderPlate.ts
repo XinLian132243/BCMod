@@ -9,6 +9,26 @@ void main() {
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 
+export const ENV_VERTEX = `varying vec2 vUv;
+varying vec3 vDirection;
+void main() {
+    vUv = uv;
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vDirection = worldPosition.xyz - cameraPosition;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+export const OBJECT_VERTEX = `varying vec2 vUv;
+varying vec3 vNormal;
+varying vec3 vWorldPosition;
+void main() {
+    vUv = uv;
+    vNormal = normalize(mat3(modelMatrix) * normal);
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vWorldPosition = worldPosition.xyz;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
 /** 叠在背景上的图片。没有自定义着色器时用这一份。 */
 export const IMAGE_FRAGMENT = `uniform sampler2D uMap;
 varying vec2 vUv;

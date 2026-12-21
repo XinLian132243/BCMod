@@ -19,18 +19,37 @@ import {
 import type { SceneData, SceneNode } from "../types";
 import type { ImageLibrary } from "./imageAssets";
 import type { ShaderParam } from "../types";
+import { t } from "../locale";
 import { applyShaderParams, ensureUv, IMAGE_FRAGMENT, PLATE_VERTEX, POST_RESERVED, writeTime } from "./shaderPlate";
 
-/** 整幅画面按染色和浓度混色。uScene 是当前画面，采到的颜色已经是线性的。 */
-export const POST_FRAGMENT = `uniform sampler2D uScene;
-uniform vec3 uTint; // 染色
-uniform float uAmount; // 浓度 [0, 1]
+const POST_BODY = `uniform sampler2D uScene;
+uniform vec3 uTint;
+uniform float uAmount;
 varying vec2 vUv;
 void main() {
     vec4 color = texture2D(uScene, vUv);
     color.rgb *= mix(vec3(1.0), uTint, clamp(uAmount, 0.0, 1.0));
     gl_FragColor = linearToOutputTexel(color);
 }`;
+
+/** 整幅画面按染色和浓度混色。别名跟当前语言走，代码本身不变。 */
+export function postFragment(): string {
+    return `uniform sampler2D uScene;
+uniform vec3 uTint; // ${t("alias.tint")}
+uniform float uAmount; // ${t("alias.amount")} [0, 1]
+varying vec2 vUv;
+void main() {
+    vec4 color = texture2D(uScene, vUv);
+    color.rgb *= mix(vec3(1.0), uTint, clamp(uAmount, 0.0, 1.0));
+    gl_FragColor = linearToOutputTexel(color);
+}`;
+}
+
+/** 去掉注释和空白后，和示例是同一份着色器。中英文别名都算。 */
+export function isPostExample(source: string): boolean {
+    const fold = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "").replace(/\s+/g, "");
+    return fold(source) === fold(POST_BODY);
+}
 
 /** 示例刚加上时的染色和浓度。代码里没有写初值，WebGL 1 也不让 uniform 带初值。 */
 export const POST_DEFAULTS: ShaderParam[] = [
@@ -210,7 +229,7 @@ export class PostPass {
 
     private materialFor(node: SceneNode, note: (source: string, label: string) => void): ShaderMaterial {
         const source = ensureUv(node.shader?.trim() || "");
-        note(source, node.name?.trim() || "后处理");
+        note(source, node.name?.trim() || t("kind.post"));
         const found = this.cache.get(node.id);
         if (found && found.source === source) return found.material;
         found?.material.dispose();

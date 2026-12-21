@@ -1,3 +1,5 @@
+import { t, type MessageKey } from "../locale";
+
 export interface PersonChoice {
     member: number;
     name: string;
@@ -5,11 +7,11 @@ export interface PersonChoice {
 
 export type PersonAction = "open" | "move" | "info" | "whisper";
 
-const ACTIONS: { id: PersonAction; label: string }[] = [
-    { id: "open", label: "交互" },
-    { id: "move", label: "移动TA" },
-    { id: "info", label: "信息" },
-    { id: "whisper", label: "悄悄话" },
+const ACTIONS: { id: PersonAction; label: MessageKey }[] = [
+    { id: "open", label: "menu.open" },
+    { id: "move", label: "menu.move" },
+    { id: "info", label: "menu.info" },
+    { id: "whisper", label: "menu.whisper" },
 ];
 
 /** 点角色后的菜单。一个人时名字在上、功能在下。叠在一起时先选名字，功能向右展开。 */
@@ -48,13 +50,14 @@ export class PersonMenu {
         }
         this.paint();
         this.root.style.display = "block";
-        const width = this.root.offsetWidth;
-        const height = this.root.offsetHeight;
-        const left = Math.max(8, Math.min(x, window.innerWidth - width - 8));
-        const top = Math.max(8, Math.min(y, window.innerHeight - height - 8));
-        this.root.style.left = `${left}px`;
-        this.root.style.top = `${top}px`;
+        if (this.people.length > 1) {
+            const row = this.column.querySelector(".lse-people-pick");
+            if (row instanceof HTMLButtonElement) this.openFly(this.people[0], row);
+        }
         this.root.classList.remove("flip");
+        this.alignInteract(x, y);
+        this.updateFlip();
+        if (this.root.classList.contains("flip")) this.alignInteract(x, y);
     }
 
     hide(): void {
@@ -100,6 +103,33 @@ export class PersonMenu {
         this.fly.replaceChildren(...this.actionButtons(person.member));
         this.fly.style.display = "flex";
         this.fly.style.top = `${row.offsetTop}px`;
+        this.updateFlip();
+    }
+
+    /** 把「交互」的中心放到光标上，下一击就是点这项。 */
+    private alignInteract(x: number, y: number): void {
+        this.root.style.left = "0px";
+        this.root.style.top = "0px";
+        const button = this.root.querySelector("[data-action='open']");
+        const width = this.root.offsetWidth;
+        const height = this.root.offsetHeight;
+        let left = x;
+        let top = y;
+        if (button instanceof HTMLElement) {
+            const rootBox = this.root.getBoundingClientRect();
+            const box = button.getBoundingClientRect();
+            left = x - (box.left + box.width / 2 - rootBox.left);
+            top = y - (box.top + box.height / 2 - rootBox.top);
+        }
+        this.root.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
+        this.root.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+    }
+
+    private updateFlip(): void {
+        if (this.fly.style.display !== "flex") {
+            this.root.classList.remove("flip");
+            return;
+        }
         const rect = this.root.getBoundingClientRect();
         const width = this.fly.offsetWidth || 132;
         this.root.classList.toggle("flip", rect.right + width > window.innerWidth - 8);
@@ -109,12 +139,14 @@ export class PersonMenu {
         return ACTIONS.map((action) => {
             const button = document.createElement("button");
             button.type = "button";
-            button.textContent = action.label;
-            button.onclick = (event) => {
+            button.dataset.action = action.id;
+            button.textContent = t(action.label);
+            button.addEventListener("pointerup", (event) => {
+                if (event.button !== 0) return;
                 event.stopPropagation();
                 this.hide();
                 this.onAction(member, action.id);
-            };
+            });
             return button;
         });
     }

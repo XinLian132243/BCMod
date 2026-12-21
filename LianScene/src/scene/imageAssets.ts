@@ -9,9 +9,11 @@ import {
     type Wrapping,
 } from "three";
 import { onlineAsset, sameAsset } from "../assetUrl";
+import { kindLabel, labelSep, t } from "../locale";
+import { mayDownload } from "../sync/hostTrust";
 import type { SceneData, SceneTexture, WrapMode } from "../types";
 
-export type ImageAssetState = "loading" | "ready" | "failed";
+export type ImageAssetState = "loading" | "ready" | "failed" | "blocked";
 
 export interface ImageAssetItem {
     url: string;
@@ -61,9 +63,20 @@ export class ImageLibrary {
             job.url = item.url;
             job.needed = true;
             live.add(job);
-            if (job.state === "idle") this.start(job);
+            if (job.state === "idle" || job.state === "blocked") this.start(job);
         }
         for (const job of this.jobs) job.needed = live.has(job);
+    }
+
+    /** 另外几份场景也要用的图。只补进名单，不把当前场景的图拿掉。 */
+    remember(items: { url: string; label: string }[]): void {
+        for (const item of items) {
+            const job = this.ensure(item.url, item.label);
+            job.label = item.label;
+            job.url = item.url;
+            job.needed = true;
+            if (job.state === "idle" || job.state === "blocked") this.start(job);
+        }
     }
 
     /** 场景重建时丢掉上一批替换回调，避免换到已经拆掉的模型上。 */
@@ -76,7 +89,7 @@ export class ImageLibrary {
         const job = this.ensure(url, label);
         job.needed = true;
         if (job.state === "ready" && job.texture) return job.texture;
-        if (job.state !== "loading") this.start(job);
+        if (job.state !== "loading" && job.state !== "ready") this.start(job);
         return null;
     }
 
@@ -89,13 +102,20 @@ export class ImageLibrary {
             return;
         }
         job.waiters.push(apply);
-        if (job.state !== "loading") this.start(job);
+        if (job.state !== "loading" && job.state !== "ready") this.start(job);
     }
 
     retry(url: string): void {
         const job = this.find(url);
-        if (!job || job.state !== "failed") return;
+        if (!job || job.state === "ready") return;
         this.start(job);
+    }
+
+    /** 白名单变了以后，已经允许的地址重新开始下载。 */
+    releaseTrusted(): void {
+        for (const job of this.jobs) {
+            if (job.needed && job.state === "blocked") this.start(job);
+        }
     }
 
     setWraps(list: SceneTexture[] | undefined): void {
@@ -107,6 +127,10 @@ export class ImageLibrary {
         for (const job of this.jobs) {
             if (job.texture) this.applyWrap(job.texture, job.url);
         }
+    }
+
+    pending(): boolean {
+        return this.jobs.some((job) => job.needed && job.state !== "ready");
     }
 
     report(): ImageAssetItem[] {
@@ -143,6 +167,13 @@ export class ImageLibrary {
     }
 
     private start(job: ImageJob): void {
+        if (!mayDownload(job.url)) {
+            if (job.state !== "blocked") {
+                job.state = "blocked";
+                this.revision += 1;
+            }
+            return;
+        }
         const token = ++job.token;
         job.state = "loading";
         this.loader.load(onlineAsset(job.url), (texture) => {

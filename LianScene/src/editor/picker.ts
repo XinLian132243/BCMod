@@ -1,11 +1,16 @@
 /** 选择图片。房间里已有的图、BC 资源，或一条新地址。选中时带上这张图的包裹方式。 */
 
 import { onlineAsset, sameAsset } from "../assetUrl";
+import { t, textOf, uiLocale } from "../locale";
+import { addTrustedHost, previewUrl, trustDomain } from "../sync/hostTrust";
+import { askTrust } from "./trustDialog";
 import type { SceneTexture, WrapMode } from "../types";
 
 export interface PickedImage {
     url: string;
     wrap: WrapMode;
+    name?: string;
+    created: boolean;
 }
 
 export interface ImageRef {
@@ -64,26 +69,12 @@ interface BcGlobals {
 type Tab = "room" | "game" | "url";
 type GameKind = "background" | "wardrobe" | "map" | "icons";
 
-const EMOTICON_LABEL: Record<string, string> = {
-    Afk: "离开", Brb: "马上回来", SOS: "求救", Whisper: "悄悄话", Sleep: "睡觉", Hearts: "爱心",
-    Tear: "眼泪", Hearing: "在听", Confusion: "疑惑", Exclamation: "惊叹", Annoyed: "不耐烦",
-    Read: "阅读", RaisedHand: "举手", Spectator: "旁观", ThumbsDown: "踩", ThumbsUp: "赞",
-    LoveRope: "喜欢绳子", LoveGag: "喜欢口塞", LoveLock: "喜欢锁", Wardrobe: "衣柜", Gaming: "游戏",
-    Work: "工作", Shopping: "购物", Coffee: "咖啡", Fork: "吃饭", Music: "音乐", Car: "出行",
-    Hanger: "衣架", Call: "通话", Lightbulb: "想法", Warning: "警告", BrokenHeart: "心碎",
-    Drawing: "画画", Coding: "写代码", TV: "电视", Bathing: "洗澡",
-};
-
-const MAP_TYPE_LABEL: Record<string, string> = {
-    Floor: "室内地面", FloorExterior: "室外地面", Wall: "墙", Water: "水面",
-    LivingRoom: "客厅", Bathroom: "浴室", Bedroom: "卧室", Kitchen: "厨房",
-    Office: "办公室", School: "学校", ABDL: "ABDL", Functional: "功能",
-    FloorDecorationThemed: "主题摆件", FloorDecorationParty: "派对", FloorDecorationCamping: "露营",
-    FloorDecorationExpanding: "可延伸", FloorDecorationAnimal: "动物", FloorItem: "地面物品",
-    FloorObstacle: "障碍", FloorNumber: "数字", FloorLetter: "字母", FloorIcon: "地面图标",
-    FloorFoamTiles: "泡沫地垫", WallDecoration: "墙饰", WallPath: "门", Banners: "旗帜",
-    Sign: "牌子", Teleporter: "传送",
-};
+const EMOTICON_IDS = [
+    "Afk", "Brb", "SOS", "Whisper", "Sleep", "Hearts", "Tear", "Hearing", "Confusion", "Exclamation", "Annoyed",
+    "Read", "RaisedHand", "Spectator", "ThumbsDown", "ThumbsUp", "LoveRope", "LoveGag", "LoveLock", "Wardrobe", "Gaming",
+    "Work", "Shopping", "Coffee", "Fork", "Music", "Car", "Hanger", "Call", "Lightbulb", "Warning", "BrokenHeart",
+    "Drawing", "Coding", "TV", "Bathing",
+];
 
 const PAGE = 36;
 const recent: ImageRef[] = [];
@@ -92,6 +83,11 @@ let wardrobeCache: ImageChoice[] | null = null;
 let mapCache: ImageChoice[] | null = null;
 let iconCache: ImageChoice[] | null = null;
 let open: { close: (picked: PickedImage | null) => void } | null = null;
+let closeSibling: (() => void) | null = null;
+
+export function watchPicker(closeOther: () => void): void {
+    closeSibling = closeOther;
+}
 
 function globals(): BcGlobals {
     return globalThis as unknown as BcGlobals;
@@ -152,7 +148,7 @@ function backgrounds(): ImageChoice[] {
         const url = onlineAsset(`Backgrounds/${item.Name}.jpg`);
         return { url, label, group: "", groupLabel: "", search: `${label} ${item.Name} ${url}`.toLowerCase() };
     });
-    items.sort((a, b) => a.label.localeCompare(b.label, "zh"));
+    items.sort((a, b) => a.label.localeCompare(b.label, uiLocale()));
     backgroundCache = items;
     return items;
 }
@@ -183,7 +179,7 @@ function wardrobe(): ImageChoice[] {
             search: `${label} ${group.Name} ${asset.Name} ${url}`.toLowerCase(),
         });
     }
-    items.sort((a, b) => a.label.localeCompare(b.label, "zh"));
+    items.sort((a, b) => a.label.localeCompare(b.label, uiLocale()));
     wardrobeCache = items;
     return items;
 }
@@ -198,7 +194,8 @@ function mapUrl(kind: "Object" | "Tile", type: string, style: string): string {
 }
 
 function mapTypeLabel(kind: "Object" | "Tile", type: string): string {
-    if (MAP_TYPE_LABEL[type]) return MAP_TYPE_LABEL[type];
+    const mapped = textOf("map", type);
+    if (mapped) return mapped;
     const key = kind === "Tile" ? `TileTypeName${type}` : `ObjectTypeName${type}`;
     const text = globals().TextGetInScope?.("Screens/Online/ChatRoom/Text_ChatRoom.csv", key) ?? "";
     if (text && !text.startsWith("MISSING")) return text;
@@ -233,7 +230,7 @@ function mapPieces(): ImageChoice[] {
     };
     for (const tile of tiles ?? []) push("Tile", tile);
     for (const object of objects ?? []) push("Object", object);
-    items.sort((a, b) => a.label.localeCompare(b.label, "zh"));
+    items.sort((a, b) => a.label.localeCompare(b.label, uiLocale()));
     mapCache = items;
     return items;
 }
@@ -249,17 +246,17 @@ function icons(): ImageChoice[] {
             const raw = activityText?.(`Activity${activity.Name}`) ?? "";
             const name = raw && !raw.startsWith("MISSING") ? raw : activity.Name;
             const url = onlineAsset(`Icons/Activity/${activity.Name}.png`);
-            items.push(choice(url, `动作 · ${name}`, "activity", "动作", activity.Name));
+            items.push(choice(url, t("picker.activity", { name }), "activity", t("picker.action"), activity.Name));
         }
     }
     const expressions = globals().AssetGroup?.find((group) => group.Name === "Emoticon")?.AllowExpression;
-    const names = expressions?.length ? expressions : Object.keys(EMOTICON_LABEL);
+    const names = expressions?.length ? expressions : EMOTICON_IDS;
     for (const name of names) {
-        const label = EMOTICON_LABEL[name] ?? name;
-        items.push(choice(onlineAsset(`Icons/Expressions/Emoticon/${name}.png`), `表情 · ${label}`, "emoticon", "表情", name));
+        const label = textOf("emo", name) ?? name;
+        items.push(choice(onlineAsset(`Icons/Expressions/Emoticon/${name}.png`), t("picker.emote", { name: label }), "emoticon", t("picker.emoteKind"), name));
     }
     if (items.length === 0) return [];
-    items.sort((a, b) => a.label.localeCompare(b.label, "zh"));
+    items.sort((a, b) => a.label.localeCompare(b.label, uiLocale()));
     iconCache = items;
     return items;
 }
@@ -300,15 +297,16 @@ export function imageCaption(url: string, room: ImageRef[]): string {
 
 function remember(url: string): void {
     if (recent.some((item) => item.url === url)) return;
-    recent.unshift({ url, label: `自定义 · ${fileTail(url)}` });
+    recent.unshift({ url, label: t("picker.custom", { name: fileTail(url) }) });
     if (recent.length > 24) recent.pop();
 }
 
 export function dismissPicker(): void {
+    closeSibling?.();
     open?.close(null);
 }
 
-function ensureStyle(): void {
+export function ensurePickerStyle(): void {
     if (document.getElementById("lian-scene-picker-style")) return;
     const style = document.createElement("style");
     style.id = "lian-scene-picker-style";
@@ -318,30 +316,34 @@ function ensureStyle(): void {
 .lsp *{box-sizing:border-box}
 .lsp-head{display:flex;align-items:center;gap:8px;padding:12px 12px 8px 16px}
 .lsp-title{font-size:14px;font-weight:650;letter-spacing:.04em}
-.lsp-x{margin-left:auto;width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer}
-.lsp-x:hover{background:rgba(255,255,255,.06)}
+.lsp-x{margin-left:auto;width:32px;height:32px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.lsp-x:hover{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.28)}
 .lsp-tabs,.lsp-sub{display:flex;flex-wrap:wrap;gap:4px;padding:0 12px 8px}
 .lsp-sub[hidden]{display:none}
-.lsp-tab{border:0;border-radius:8px;padding:7px 12px;background:transparent;color:#a8a39a;font:inherit;cursor:pointer}
-.lsp-tab:hover{background:rgba(255,255,255,.05);color:#ece8e1}
-.lsp-tab.on{background:rgba(231,177,90,.16);color:#f3e2c2}
+.lsp-tab{border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:7px 12px;background:transparent;color:#a8a39a;font:inherit;cursor:pointer}
+.lsp-tab:hover{background:rgba(255,255,255,.05);color:#ece8e1;border-color:rgba(255,255,255,.28)}
+.lsp-tab.on{background:#7ee0d6;color:#102422;border-color:transparent}
 .lsp-tools{display:flex;gap:8px;padding:0 14px 8px}
 .lsp-search{flex:1;position:relative}
-.lsp-search input,.lsp-url input,.lsp-group{width:100%;border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:8px 10px;background:#070709;color:#f7f4ee;-webkit-text-fill-color:#f7f4ee;font:inherit}
+.lsp-search input{width:100%;border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:8px 10px;background:#070709;color:#f7f4ee;-webkit-text-fill-color:#f7f4ee;font:inherit}
 .lsp-search input{padding-right:32px}
-.lsp-search input:focus,.lsp-url input:focus,.lsp-group:focus{outline:2px solid rgba(231,177,90,.45);border-color:transparent}
+.lsp-search input:focus,.lsp-url input:focus,.lsp-name input:focus,.lsp-group:focus{outline:2px solid rgba(231,177,90,.45);border-color:transparent}
 .lsp-clear{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:#a8a39a;font:inherit;cursor:pointer}
 .lsp-clear:hover{background:rgba(255,255,255,.06);color:#ece8e1}
 .lsp-group{width:auto;max-width:42%}
 .lsp-count{padding:0 16px 6px;color:#a8a39a;font-size:12px}
 .lsp-grid{flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px;padding:0 14px 12px;align-content:start}
-.lsp-card{display:flex;flex-direction:column;gap:6px;padding:6px;border:1px solid transparent;border-radius:10px;background:#101013;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.lsp-card:hover{border-color:rgba(255,255,255,.16)}
+.lsp-card{display:flex;flex-direction:column;gap:6px;padding:6px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:#101013;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.lsp-card:hover{border-color:rgba(255,255,255,.22)}
 .lsp-card.on{border-color:#e7b15a;box-shadow:0 0 0 1px #e7b15a}
 .lsp-thumb{aspect-ratio:1;border-radius:8px;overflow:hidden;display:grid;place-items:center;background:#0c0c10;color:#6f6a63;font-size:11px}
 .lsp-thumb img{width:100%;height:100%;object-fit:contain}
+.lsp-thumb pre{margin:0;padding:6px;width:100%;height:100%;overflow:hidden;color:#d9d3c7;font:10px/1.35 ui-monospace,Consolas,monospace;white-space:pre-wrap;text-align:left}
 .lsp-card b{font-size:11px;font-weight:550;line-height:1.3;min-height:2.6em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .lsp-empty{grid-column:1/-1;padding:36px 12px;text-align:center;color:#a8a39a}
+.lsp-name{display:flex;flex-direction:column;gap:6px;color:#a8a39a;font-size:12px}
+.lsp-name input,.lsp-url input,.lsp-shader input,.lsp-group{width:100%;border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:8px 10px;background:#070709;color:#f7f4ee;-webkit-text-fill-color:#f7f4ee;font:inherit}
+.lsp-name[hidden]{display:none}
 .lsp-url{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;padding:4px 14px 12px}
 .lsp-preview{flex:1;min-height:120px;border-radius:10px;background:#0c0c10 center/contain no-repeat;display:grid;place-items:center;color:#6f6a63;overflow:hidden}
 .lsp-preview img{max-width:100%;max-height:100%;object-fit:contain}
@@ -352,16 +354,23 @@ function ensureStyle(): void {
 .lsp-use{border:0;border-radius:8px;padding:8px 14px;background:#e7b15a;color:#241c10;font:inherit;font-weight:650;cursor:pointer}
 .lsp-use:hover{background:#f0c27a}
 .lsp-use:disabled{opacity:.4;cursor:default}
+.lsp-code{flex:1;min-height:180px;resize:none;border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:8px;background:#070709;color:#f7f4ee;caret-color:#f7f4ee;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre;overflow:auto}
+.lsp-check{margin:0;padding:8px 14px;border-top:1px solid rgba(255,255,255,.06);color:#a8a39a;font-size:12px;display:flex;flex-direction:column;gap:4px}
+.lsp-check .ok{color:#9dcea0}
+.lsp-check .bad{color:#e08a7a}
+.lsp-shader{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:4px 14px 12px}
+.lsp-shader input,.lsp-shader textarea{width:100%}
+.lsp-shader[hidden],.lsp-url[hidden],.lsp-grid[hidden],.lsp-tools[hidden],.lsp-count[hidden],.lsp-sub[hidden]{display:none}
 `;
     document.head.appendChild(style);
 }
 
-export function pickImage(current: string, room: ImageRef[], known: SceneTexture[] = []): Promise<PickedImage | null> {
+export function pickImage(current: string, room: ImageRef[], known: SceneTexture[] = [], defaultName = "", startCreate = false): Promise<PickedImage | null> {
     dismissPicker();
-    ensureStyle();
+    ensurePickerStyle();
     const roomChoices = roomChoicesOf(room);
     const located = locateAsset(current, roomChoices);
-    let tab: Tab = located.tab;
+    let tab: Tab = startCreate ? "url" : located.tab;
     let kind: GameKind = located.kind;
     let query = "";
     let group = "";
@@ -381,25 +390,25 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
     dialog.className = "lsp";
     dialog.role = "dialog";
     dialog.setAttribute("aria-modal", "true");
-    dialog.setAttribute("aria-label", "选择图片");
+    dialog.setAttribute("aria-label", t("picker.dialog"));
 
     const head = document.createElement("div");
     head.className = "lsp-head";
     const title = document.createElement("div");
     title.className = "lsp-title";
-    title.textContent = "选择图片";
+    title.textContent = t("picker.dialog");
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "lsp-x";
     closeBtn.textContent = "×";
-    closeBtn.setAttribute("aria-label", "关闭");
+    closeBtn.setAttribute("aria-label", t("transfer.close"));
     head.append(title, closeBtn);
 
     const tabs = document.createElement("div");
     tabs.className = "lsp-tabs";
     tabs.setAttribute("role", "tablist");
     const tabButtons = new Map<Tab, HTMLButtonElement>();
-    for (const [id, label] of [["room", "房间已有"], ["game", "BC资源"], ["url", "新地址"]] as const) {
+    for (const [id, label] of [["room", t("picker.room")], ["game", t("picker.game")], ["url", t("picker.url")]] as const) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "lsp-tab";
@@ -412,9 +421,9 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
     const subs = document.createElement("div");
     subs.className = "lsp-sub";
     subs.setAttribute("role", "tablist");
-    subs.setAttribute("aria-label", "BC资源分类");
+    subs.setAttribute("aria-label", t("picker.kinds"));
     const kindButtons = new Map<GameKind, HTMLButtonElement>();
-    for (const [id, label] of [["background", "房间背景"], ["wardrobe", "衣服道具"], ["map", "地图"], ["icons", "图标"]] as const) {
+    for (const [id, label] of [["background", t("picker.background")], ["wardrobe", t("picker.wardrobe")], ["map", t("picker.map")], ["icons", t("picker.icons")]] as const) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "lsp-tab";
@@ -431,18 +440,18 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
     searchWrap.className = "lsp-search";
     const search = document.createElement("input");
     search.type = "text";
-    search.placeholder = "搜索";
+    search.placeholder = t("picker.search");
     search.spellcheck = false;
-    search.setAttribute("aria-label", "搜索图片");
+    search.setAttribute("aria-label", t("picker.searchLabel"));
     const clear = document.createElement("button");
     clear.type = "button";
     clear.className = "lsp-clear";
     clear.textContent = "×";
-    clear.setAttribute("aria-label", "清空搜索");
+    clear.setAttribute("aria-label", t("picker.clearSearch"));
     searchWrap.append(search, clear);
     const groupSelect = document.createElement("select");
     groupSelect.className = "lsp-group";
-    groupSelect.setAttribute("aria-label", "部位");
+    groupSelect.setAttribute("aria-label", t("picker.group"));
     tools.append(searchWrap, groupSelect);
 
     const count = document.createElement("div");
@@ -452,18 +461,28 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
 
     const urlForm = document.createElement("form");
     urlForm.className = "lsp-url";
+    const nameWrap = document.createElement("label");
+    nameWrap.className = "lsp-name";
+    const nameLabel = document.createElement("span");
+    nameLabel.textContent = t("picker.assetName");
+    const nameInput = document.createElement("input");
+    nameInput.placeholder = defaultName;
+    nameInput.spellcheck = false;
+    nameInput.maxLength = 24;
+    nameInput.setAttribute("aria-label", t("picker.assetName"));
+    nameWrap.append(nameLabel, nameInput);
     const urlInput = document.createElement("input");
-    urlInput.placeholder = "https:// 图片地址";
+    urlInput.placeholder = t("picker.urlPlaceholder");
     urlInput.spellcheck = false;
     urlInput.maxLength = 500;
-    urlInput.setAttribute("aria-label", "图片地址");
+    urlInput.setAttribute("aria-label", t("picker.urlLabel"));
     if (tab === "url") urlInput.value = selected;
     const preview = document.createElement("div");
     preview.className = "lsp-preview";
     const note = document.createElement("p");
     note.className = "lsp-note";
-    note.textContent = "外链图片需要允许跨域，否则放进场景后加载不出来。地址最长 500 字。";
-    urlForm.append(urlInput, preview, note);
+    note.textContent = t("picker.cors");
+    urlForm.append(nameWrap, urlInput, preview, note);
 
     const foot = document.createElement("div");
     foot.className = "lsp-foot";
@@ -471,8 +490,8 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
     picked.className = "lsp-picked";
     const wrapSelect = document.createElement("select");
     wrapSelect.className = "lsp-wrap";
-    wrapSelect.setAttribute("aria-label", "包裹方式");
-    for (const [value, label] of [["repeat", "重复"], ["clamp", "夹边"], ["mirror", "镜像"]] as const) {
+    wrapSelect.setAttribute("aria-label", t("picker.wrap"));
+    for (const [value, label] of [["repeat", t("wrap.repeat")], ["clamp", t("wrap.clamp")], ["mirror", t("wrap.mirror")]] as const) {
         const option = document.createElement("option");
         option.value = value;
         option.textContent = label;
@@ -482,7 +501,7 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
     const use = document.createElement("button");
     use.type = "button";
     use.className = "lsp-use";
-    use.textContent = "使用这张";
+    use.textContent = t("picker.use");
     foot.append(picked, wrapSelect, use);
 
     dialog.append(head, tabs, subs, tools, count, grid, urlForm, foot);
@@ -565,10 +584,18 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
         const url = choice();
         if (!url) return;
         if (url.startsWith("data:")) {
-            picked.textContent = "不能用内嵌图片，请填 http 地址或游戏里的图";
+            picked.textContent = t("picker.noData");
             return;
         }
-        finish({ url, wrap: currentWrap() });
+        const fromLibrary = tab === "room";
+        const typed = nameInput.value.trim().slice(0, 24);
+        const roomName = room.find((item) => item.url === url)?.label;
+        finish({
+            url,
+            wrap: currentWrap(),
+            name: fromLibrary ? roomName : (typed || imageCaption(url, room) || defaultName || undefined),
+            created: !fromLibrary,
+        });
     }
 
     function choice(): string {
@@ -611,6 +638,7 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
         count.hidden = !browsing;
         grid.hidden = !browsing;
         urlForm.hidden = browsing;
+        nameWrap.hidden = browsing;
         clear.hidden = !query;
         for (const [id, button] of tabButtons) {
             const on = id === tab;
@@ -623,11 +651,11 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
             button.classList.toggle("on", on);
             button.setAttribute("aria-selected", on ? "true" : "false");
         }
-        search.placeholder = tab === "room" ? "搜索已用过的图"
-            : kind === "background" ? "搜索背景"
-            : kind === "map" ? "搜索家具、地面或墙"
-            : kind === "icons" ? "搜索动作或表情"
-            : "搜索衣服或道具";
+        search.placeholder = tab === "room" ? t("picker.searchRoom")
+            : kind === "background" ? t("picker.searchBg")
+            : kind === "map" ? t("picker.searchMap")
+            : kind === "icons" ? t("picker.searchIcons")
+            : t("picker.searchClothes");
         if (browsing && groupSelect.options.length === 0) fillGroups();
         groupSelect.hidden = tab !== "game" || groupSelect.options.length <= 1;
         if (!browsing) {
@@ -658,9 +686,9 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
         groupSelect.replaceChildren();
         const all = document.createElement("option");
         all.value = "";
-        all.textContent = kind === "wardrobe" ? "全部部位" : kind === "map" ? "全部分类" : "全部";
+        all.textContent = kind === "wardrobe" ? t("picker.allSlots") : kind === "map" ? t("picker.allGroups") : t("picker.all");
         groupSelect.append(all);
-        for (const [name, label] of [...names.entries()].sort((a, b) => a[1].localeCompare(b[1], "zh"))) {
+        for (const [name, label] of [...names.entries()].sort((a, b) => a[1].localeCompare(b[1], uiLocale()))) {
             const option = document.createElement("option");
             option.value = name;
             option.textContent = label;
@@ -677,7 +705,7 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
         }
         if (view.length === 0) {
             if (reset) grid.append(emptyState());
-            count.textContent = "没有匹配的图片";
+            count.textContent = t("picker.none");
             return;
         }
         const addPage = (): void => {
@@ -690,15 +718,15 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
         } else if (cursor < view.length) {
             addPage();
         }
-        count.textContent = cursor < view.length ? `${cursor} / ${view.length} 张` : `${view.length} 张`;
+        count.textContent = cursor < view.length ? t("picker.progress", { shown: cursor, total: view.length }) : t("picker.total", { total: view.length });
     }
 
     function emptyState(): HTMLElement {
         const el = document.createElement("div");
         el.className = "lsp-empty";
         el.textContent = tab === "room"
-            ? "场景里还没有图片。选过的图和填过的地址会出现在这里。"
-            : query || group ? "没有匹配的图片" : "没有可显示的图片";
+            ? t("picker.roomEmpty")
+            : query || group ? t("picker.none") : t("picker.empty");
         return el;
     }
 
@@ -713,12 +741,17 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
         img.alt = "";
         img.loading = "lazy";
         img.decoding = "async";
-        img.src = item.url;
-        img.onerror = () => {
-            img.remove();
-            thumb.textContent = "无预览";
-        };
-        thumb.append(img);
+        const src = previewUrl(item.url);
+        if (!src) {
+            thumb.textContent = t("dock.untrusted");
+        } else {
+            img.src = src;
+            img.onerror = () => {
+                img.remove();
+                thumb.textContent = t("ui.noPreview");
+            };
+            thumb.append(img);
+        }
         const name = document.createElement("b");
         name.textContent = item.label;
         button.append(thumb, name);
@@ -732,7 +765,7 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
             event.preventDefault();
             if (!sameAsset(selected, item.url)) wrapSelect.value = modeOf(item.url);
             selected = item.url;
-            finish({ url: item.url, wrap: currentWrap() });
+            confirm();
         };
         return button;
     }
@@ -741,14 +774,32 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
         preview.replaceChildren();
         const url = urlInput.value.trim();
         if (!url || url.startsWith("data:")) {
-            preview.textContent = "粘贴图片地址后在这里预览";
+            preview.textContent = t("picker.previewWait");
+            return;
+        }
+        const src = previewUrl(url);
+        if (!src) {
+            preview.textContent = t("dock.untrusted");
+            const domain = trustDomain(url);
+            if (domain) {
+                const trust = document.createElement("button");
+                trust.type = "button";
+                trust.textContent = t("dock.trust");
+                trust.onclick = () => {
+                    askTrust(domain, () => {
+                        addTrustedHost(domain);
+                        paintPreview();
+                    });
+                };
+                preview.append(trust);
+            }
             return;
         }
         const img = document.createElement("img");
         img.alt = "";
-        img.src = url;
+        img.src = src;
         img.onerror = () => {
-            preview.textContent = "这张图预览不出来，仍可以使用这个地址";
+            preview.textContent = t("picker.previewFail");
         };
         preview.append(img);
     }
@@ -756,8 +807,8 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
     function paintFoot(): void {
         const url = choice();
         use.disabled = !url || url.startsWith("data:");
-        if (!url) picked.textContent = "还没有选择";
-        else if (url.startsWith("data:")) picked.textContent = "不能用内嵌图片";
+        if (!url) picked.textContent = t("picker.noneChosen");
+        else if (url.startsWith("data:")) picked.textContent = t("picker.embedded");
         else picked.textContent = imageCaption(url, room) || fileTail(url);
     }
 

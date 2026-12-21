@@ -51,7 +51,9 @@ export type WrapMode = "repeat" | "clamp" | "mirror";
  */
 export interface ShaderParam {
     name: string;
-    /** sampler2D 的图。包裹方式跟这张图走，不写在这里。 */
+    /** 贴图资源的 GUID。保存时写这项。 */
+    tex?: string;
+    /** sampler2D 的图。内存里由资源库解开。包裹方式跟这张图走。 */
     url?: string;
     /** float、int 用第 1 个，vec2 用前 2 个。 */
     value?: number[];
@@ -68,6 +70,25 @@ export interface SceneTexture {
     wrap: WrapMode;
 }
 
+export type AssetKind = "image" | "model" | "shader";
+
+/** 资产名称最长字数。和节点名称同一档。 */
+export const MAX_ASSET_NAME = 24;
+
+/** 场景资源库里的一条。节点和参数只引用 id。 */
+export interface SceneAsset {
+    id: string;
+    kind: AssetKind;
+    /** 资产库和引用槽上显示的名字。 */
+    name?: string;
+    /** 下载地址。内联着色器可以没有网址。 */
+    url?: string;
+    /** 仅贴图。没写时是重复。 */
+    wrap?: WrapMode;
+    /** 仅内联着色器正文。有网址时不写这项。 */
+    source?: string;
+}
+
 /** 基本体的材质。颜色都是 #rrggbb，粗糙度和金属度在 0 到 1。 */
 export interface MeshMaterial {
     color: string;
@@ -78,9 +99,12 @@ export interface MeshMaterial {
 
 export interface SceneNode {
     id: string;
-    /** 左侧列表上的自定义名称。空着就用类型名。 */
+    /** 左侧列表上的名称。新建时写成图片1 这样，留空也会回到这个名字。 */
     name?: string;
     kind: NodeKind;
+    /** 贴图或模型资源的 GUID。保存时写这项。 */
+    asset?: string;
+    /** 内存里由资源库解开的网址。 */
     url: string;
     position: Vec3;
     rotation: Vec3;
@@ -105,10 +129,17 @@ export interface SceneNode {
     /**
      * 固定视角房间相对主角的大小。1 是默认身高。
      * 越大，房间越大，人在画面里越矮。
+     * 配过最近和最远身高之后，播放按那两个身高的透视走，这个数只留作旧档。
      */
     roomScale?: number;
+    /** 固定视角里，最近那个角上的立绘占背景图高度的比例。 */
+    nearHeight?: number;
+    /** 固定视角里，最远那个角上的立绘占背景图高度的比例。不能高于最近处。 */
+    farHeight?: number;
     /** 地面上不能走的区域，按背景图上的矩形。 */
     blocks?: ImageRect[];
+    /** 远景资源的 GUID。保存时写这项。 */
+    far?: string;
     /** 固定视角窗户后面的远景。房间背景透明的地方露出它。 */
     farUrl?: string;
     /** 远景离相机的距离，米。着色器用它和固定机位的距离算视差。 */
@@ -120,8 +151,12 @@ export interface SceneNode {
     parent?: string;
     /** 图片、基本体、模型和房间盒使用。没写时按图片。 */
     materialType?: MaterialType;
-    /** 着色器材质的片段着色器，原样编译。 */
+    /** 着色器资源的 GUID。保存时写这项。 */
+    shaderRef?: string;
+    /** 着色器材质的片段着色器，原样编译。有 shaderUrl 时以网址下载的正文为准。 */
     shader?: string;
+    /** 片段着色器源码的下载地址。 */
+    shaderUrl?: string;
     /** 着色器里非内置 uniform 的取值。名单由代码扫描，这里只留改过的值。 */
     maps?: ShaderParam[];
     /** 文字节点的内容和样式。 */
@@ -159,6 +194,21 @@ export const DEFAULT_FOV = 50;
 export const ROOM_SCALE_MIN = 0.25;
 export const ROOM_SCALE_MAX = 4;
 export const DEFAULT_ROOM_SCALE = 1;
+/** 配置时立绘身高占背景图高度的范围。 */
+export const BODY_HEIGHT_MIN = 0.04;
+export const BODY_HEIGHT_MAX = 1.4;
+
+export function clampBodyHeight(value: number): number {
+    if (!Number.isFinite(value)) return 0.2;
+    return Math.min(BODY_HEIGHT_MAX, Math.max(BODY_HEIGHT_MIN, value));
+}
+
+/** 最近处的画面身高不能低于最远处。 */
+export function orderBodyHeights(near: number, far: number): { near: number; far: number } {
+    const farHeight = clampBodyHeight(far);
+    const nearHeight = Math.max(clampBodyHeight(near), farHeight);
+    return { near: nearHeight, far: farHeight };
+}
 
 export function isRoomKind(kind: NodeKind): boolean {
     return kind === "roomBox" || kind === "fixedRoom";
@@ -179,6 +229,35 @@ export function clampFarDistance(value: number | undefined): number {
     return Math.min(FAR_DISTANCE_MAX, Math.max(FAR_DISTANCE_MIN, value));
 }
 
+/** 房间里的一个场景。线上只存压缩字符或网址，读入后再解成 scene。 */
+export interface SceneSlot {
+    id: string;
+    /** 列表上的名字。空着就用「场景」。 */
+    name?: string;
+    /** 场景 JSON 的下载地址。 */
+    url?: string;
+    /** 压缩后的场景字符。不写原文长度。 */
+    pack?: string;
+    /** 解开或下载之后的场景。写回房间时不带这项。 */
+    scene?: SceneData;
+}
+
+/** 房间上的多场景文档。旧房间只有一份场景时，读入后收成这里的一项。 */
+export interface RoomBook {
+    v: 1;
+    /** 进入房间时显示的场景。 */
+    main: string;
+    scenes: SceneSlot[];
+    /** 解开后的完整内容哈希。网址场景算的是下载后的正文，不是地址本身。 */
+    hash?: string;
+}
+
+export const MAX_SCENES = 16;
+export const MAX_SCENE_NAME = 24;
+export const MAX_SCENE_URL = 500;
+/** 一份场景 JSON 下载上限。 */
+export const MAX_SCENE_JSON = 512_000;
+
 export interface SceneData {
     v: 1;
     /** 没写时是自由场景。2d 是原版横排，只换背景图。 */
@@ -189,16 +268,28 @@ export interface SceneData {
     fov?: number;
     nodes: SceneNode[];
     spawn?: SceneSpawn;
+    /** 资源库。贴图、模型、着色器都在这里，节点只引用 GUID。 */
+    assets?: SceneAsset[];
+    /** 环境着色器资源的 GUID。保存时写这项。 */
+    envRef?: string;
     /**
      * 可选的环境片段着色器，原样编译。不写就用天空颜色或全景图。
      * 顶点着色器由场景提供，这里不要写 Shadertoy 的 mainImage。
      */
     env?: string;
+    /** 环境着色器源码的下载地址。有地址时以网址下载的正文为准。 */
+    envUrl?: string;
     /** 环境着色器里非内置 uniform 的取值。 */
     envMaps?: ShaderParam[];
     /** 每张图的包裹方式。同一地址只有一条。 */
     textures?: SceneTexture[];
 }
+
+/**
+ * 官方服务器一条 Socket 消息的上限，见服务器 `maxHttpBufferSize: 180000`。
+ * 保存场景时，整段 `ChatRoomAdmin` 更新都算在里面，不单是场景 JSON。
+ */
+export const MAX_ROOM_PACKET_BYTES = 180_000;
 
 export const MAX_NODES = 64;
 export const MAX_LIGHTS = 8;
@@ -208,6 +299,7 @@ export const MAX_ENV_SHADER = 12000;
 export const MAX_SHADER_PARAMS = 24;
 /** 一段着色器最多这么张额外贴图。再多的采样器用空白图。 */
 export const MAX_SHADER_TEXTURES = 8;
+export const MAX_SHADER_URL = 500;
 
 export function defaultMaterial(): MeshMaterial {
     return { color: "#d9d3c7", roughness: 0.6, metalness: 0, emissive: "#000000" };
@@ -219,7 +311,36 @@ export function defaultImageMaterial(): MeshMaterial {
 }
 
 export function emptyScene(): SceneData {
-    return { v: 1, nodes: [] };
+    return { v: 1, nodes: [], assets: [] };
+}
+
+export function newSceneId(): string {
+    return `sc${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** 节点和资源共用的 GUID。 */
+export function newGuid(): string {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (ch) => {
+        const n = Math.random() * 16 | 0;
+        return (ch === "x" ? n : (n & 0x3 | 0x8)).toString(16);
+    });
+}
+
+export function isGuid(value: string): boolean {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+export function emptySlot(name?: string): SceneSlot {
+    const slot: SceneSlot = { id: newSceneId(), scene: emptyScene() };
+    const clean = name?.trim().slice(0, MAX_SCENE_NAME);
+    if (clean) slot.name = clean;
+    return slot;
+}
+
+export function emptyBook(): RoomBook {
+    const slot = emptySlot();
+    return { v: 1, main: slot.id, scenes: [slot] };
 }
 
 /** 地面四角：左上、右上、右下、左下。 */

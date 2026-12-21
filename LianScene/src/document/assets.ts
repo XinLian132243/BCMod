@@ -1,0 +1,252 @@
+import { sameAsset } from "../assetUrl";
+import { isGuid, MAX_ASSET_NAME, newGuid, type AssetKind, type SceneAsset, type SceneData, type SceneNode, type ShaderParam, type WrapMode } from "../types";
+
+const GUID_MAX = 40;
+
+export function readGuid(value: unknown): string {
+    if (typeof value !== "string") return "";
+    return value.trim().slice(0, GUID_MAX);
+}
+
+export function parseAssets(value: unknown): SceneAsset[] {
+    if (!Array.isArray(value)) return [];
+    const list: SceneAsset[] = [];
+    const seen = new Set<string>();
+    for (const item of value) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+        const raw = item as Record<string, unknown>;
+        const id = readGuid(raw.id);
+        if (!id || !isGuid(id) || seen.has(id)) continue;
+        const kind = raw.kind === "model" || raw.kind === "shader" || raw.kind === "image" ? raw.kind : null;
+        if (!kind) continue;
+        const asset: SceneAsset = { id, kind };
+        if (typeof raw.name === "string") {
+            const name = raw.name.trim().slice(0, MAX_ASSET_NAME);
+            if (name) asset.name = name;
+        }
+        if (typeof raw.url === "string" && raw.url.trim()) asset.url = raw.url.trim().slice(0, 500);
+        if (kind === "image") asset.wrap = raw.wrap === "clamp" || raw.wrap === "mirror" ? raw.wrap : "repeat";
+        if (kind === "shader" && typeof raw.source === "string" && raw.source.trim() && !asset.url) {
+            asset.source = raw.source.slice(0, 12000);
+        }
+        if (kind !== "shader" && !asset.url) continue;
+        if (kind === "shader" && !asset.url && !asset.source) continue;
+        seen.add(id);
+        list.push(asset);
+    }
+    return list;
+}
+
+function assetOf(assets: SceneAsset[], id: string | undefined): SceneAsset | undefined {
+    if (!id) return undefined;
+    return assets.find((item) => item.id === id);
+}
+
+function wrapOf(scene: SceneData, url: string): WrapMode {
+    const saved = scene.textures?.find((item) => sameAsset(item.url, url));
+    return saved?.wrap ?? "repeat";
+}
+
+function reuseAsset(
+    assets: SceneAsset[],
+    kind: SceneAsset["kind"],
+    url: string,
+    source: string | undefined,
+    previous: SceneAsset[],
+): SceneAsset {
+    const found = assets.find((item) => {
+        if (item.kind !== kind) return false;
+        if (url) return Boolean(item.url && sameAsset(item.url, url));
+        return Boolean(source && item.source === source);
+    });
+    if (found) return found;
+    const kept = previous.find((item) => {
+        if (item.kind !== kind) return false;
+        if (url) return Boolean(item.url && sameAsset(item.url, url));
+        return Boolean(source && item.source === source);
+    });
+    const asset: SceneAsset = { id: kept?.id ?? newGuid(), kind };
+    if (kept?.name) asset.name = kept.name;
+    if (url) asset.url = url;
+    if (kind === "image") asset.wrap = kept?.wrap ?? "repeat";
+    if (kind === "shader" && source && !url) asset.source = source;
+    assets.push(asset);
+    return asset;
+}
+
+export function readAssetName(value: string | undefined): string {
+    return (value ?? "").trim().slice(0, MAX_ASSET_NAME);
+}
+
+/** 新建后把名字写到刚绑上的那条资产。选已有资产时不要改原来的名字。 */
+export function nameBoundAsset(scene: SceneData, kind: AssetKind, url: string, source: string | undefined, name: string): void {
+    const clean = readAssetName(name);
+    if (!clean) return;
+    const asset = (scene.assets ?? []).find((item) => {
+        if (item.kind !== kind) return false;
+        if (url) return Boolean(item.url && sameAsset(item.url, url));
+        return Boolean(source && item.source === source);
+    });
+    if (asset) asset.name = clean;
+}
+
+function keepGuid(id: string, used: Set<string>): string {
+    if (isGuid(id) && !used.has(id)) {
+        used.add(id);
+        return id;
+    }
+    let next = newGuid();
+    while (used.has(next)) next = newGuid();
+    used.add(next);
+    return next;
+}
+
+/** 把资源库解开到节点和参数上，渲染和编辑继续按网址工作。 */
+export function hydrateScene(scene: SceneData): SceneData {
+    const assets = scene.assets ?? [];
+    if (scene.envRef) {
+        const shader = assetOf(assets, scene.envRef);
+        if (shader?.url) scene.envUrl = shader.url;
+        else if (shader?.source) scene.env = shader.source;
+    }
+    scene.envMaps = hydrateParams(scene.envMaps, assets);
+    const textures = assets.filter((item) => item.kind === "image" && item.url).map((item) => ({
+        url: item.url!,
+        wrap: item.wrap ?? "repeat",
+    }));
+    if (textures.length) scene.textures = textures;
+    for (const node of scene.nodes) hydrateNode(node, assets);
+    return scene;
+}
+
+function hydrateNode(node: SceneNode, assets: SceneAsset[]): void {
+    if (node.asset) {
+        const asset = assetOf(assets, node.asset);
+        if (asset?.url) node.url = asset.url;
+    }
+    if (node.far) {
+        const asset = assetOf(assets, node.far);
+        if (asset?.url) node.farUrl = asset.url;
+    }
+    if (node.shaderRef) {
+        const asset = assetOf(assets, node.shaderRef);
+        if (asset?.url) node.shaderUrl = asset.url;
+        else if (asset?.source) node.shader = asset.source;
+    }
+    node.maps = hydrateParams(node.maps, assets);
+}
+
+function hydrateParams(params: ShaderParam[] | undefined, assets: SceneAsset[]): ShaderParam[] | undefined {
+    if (!params) return params;
+    for (const item of params) {
+        if (!item.tex) continue;
+        const asset = assetOf(assets, item.tex);
+        if (asset?.url) item.url = asset.url;
+    }
+    return params;
+}
+
+/**
+ * 按当前网址重建资源库，节点写回 GUID。
+ * 同一网址共用一条资源；编辑过程中尽量沿用原来的 GUID。
+ * 库里尚未被节点引用的资产也保留，方便先新建再引用。
+ * 不改节点 id，保存时再换成 GUID。
+ */
+export function bindSceneAssets(scene: SceneData): SceneData {
+    const previous = scene.assets ?? [];
+    const assets: SceneAsset[] = [];
+    if (scene.envUrl?.trim() || scene.env?.trim()) {
+        scene.envRef = reuseAsset(assets, "shader", scene.envUrl?.trim() ?? "", scene.envUrl ? undefined : scene.env, previous).id;
+    } else delete scene.envRef;
+    scene.envMaps = packParams(scene.envMaps, assets, previous);
+    hydrateParams(scene.envMaps, assets);
+    for (const node of scene.nodes) bindNode(node, assets, previous);
+    for (const kept of previous) {
+        if (kept.kind !== "shader" && !kept.url) continue;
+        if (kept.kind === "shader" && !kept.url && !kept.source) continue;
+        reuseAsset(assets, kept.kind, kept.url?.trim() ?? "", kept.kind === "shader" && !kept.url ? kept.source : undefined, previous);
+    }
+    for (const asset of assets) {
+        if (asset.kind !== "image" || !asset.url) continue;
+        const kept = previous.find((item) => item.id === asset.id && item.kind === "image");
+        asset.wrap = kept?.wrap ?? wrapOf(scene, asset.url);
+    }
+    if (assets.length) scene.assets = assets;
+    else delete scene.assets;
+    return hydrateScene(scene);
+}
+
+function bindNode(node: SceneNode, assets: SceneAsset[], previous: SceneAsset[]): void {
+    const url = node.url.trim();
+    if (url) node.asset = reuseAsset(assets, node.kind === "model" ? "model" : "image", url, undefined, previous).id;
+    else delete node.asset;
+    const far = node.farUrl?.trim() ?? "";
+    if (far) node.far = reuseAsset(assets, "image", far, undefined, previous).id;
+    else delete node.far;
+    if (node.shaderUrl?.trim() || node.shader?.trim()) {
+        node.shaderRef = reuseAsset(assets, "shader", node.shaderUrl?.trim() ?? "", node.shaderUrl ? undefined : node.shader, previous).id;
+    } else delete node.shaderRef;
+    node.maps = packParams(node.maps, assets, previous);
+    hydrateParams(node.maps, assets);
+}
+
+/** 从当前网址和着色器收成资源库，节点只留 GUID。同一网址共用一条资源。 */
+export function packSceneGraph(scene: SceneData): SceneData {
+    const next = JSON.parse(JSON.stringify(scene)) as SceneData;
+    bindSceneAssets(next);
+    const used = new Set<string>();
+    const idMap = new Map<string, string>();
+    for (const node of next.nodes) {
+        const id = keepGuid(node.id, used);
+        idMap.set(node.id, id);
+        node.id = id;
+    }
+    for (const node of next.nodes) {
+        if (node.parent) node.parent = idMap.get(node.parent) ?? node.parent;
+        delete (node as { url?: string }).url;
+        delete node.farUrl;
+        delete node.shader;
+        delete node.shaderUrl;
+        if (node.maps) {
+            for (const item of node.maps) delete item.url;
+            if (node.maps.length === 0) delete node.maps;
+        }
+    }
+    delete next.env;
+    delete next.envUrl;
+    if (next.envMaps) {
+        for (const item of next.envMaps) delete item.url;
+        if (next.envMaps.length === 0) delete next.envMaps;
+    }
+    delete next.textures;
+    next.assets = next.assets ?? [];
+    return next;
+}
+
+function packParams(params: ShaderParam[] | undefined, assets: SceneAsset[], previous: SceneAsset[]): ShaderParam[] | undefined {
+    if (!params) return params;
+    for (const item of params) {
+        const url = item.url?.trim() ?? "";
+        if (url) item.tex = reuseAsset(assets, "image", url, undefined, previous).id;
+        else delete item.tex;
+    }
+    return params;
+}
+
+export function assetUrl(scene: SceneData, id: string | undefined): string {
+    if (!id) return "";
+    return scene.assets?.find((item) => item.id === id)?.url?.trim() ?? "";
+}
+
+/** 这份场景资源库里要下载的网址。同一地址只列一次。 */
+export function sceneAssetUrls(scene: SceneData, kind?: AssetKind): { url: string; kind: AssetKind; label: string }[] {
+    const items: { url: string; kind: AssetKind; label: string }[] = [];
+    for (const asset of scene.assets ?? []) {
+        const url = asset.url?.trim();
+        if (!url) continue;
+        if (kind && asset.kind !== kind) continue;
+        if (items.some((item) => item.kind === asset.kind && sameAsset(item.url, url))) continue;
+        items.push({ url, kind: asset.kind, label: url });
+    }
+    return items;
+}

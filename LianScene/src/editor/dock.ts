@@ -1,3 +1,7 @@
+import { t } from "../locale";
+import { trustDomain } from "../sync/hostTrust";
+import { askTrust, openTrustSettings } from "./trustDialog";
+
 export interface DockPerson {
     member: number;
     name: string;
@@ -11,12 +15,14 @@ export interface DockActions {
     profile(member: number): void;
     whisper(member: number): void;
     retryAsset(url: string): void;
+    trustAsset(url: string): void;
+    trustChanged(): void;
 }
 
 export interface DockAsset {
     url: string;
     label: string;
-    state: "loading" | "ready" | "failed";
+    state: "loading" | "ready" | "failed" | "blocked";
 }
 
 export interface DockState {
@@ -30,28 +36,34 @@ const DOCK_STYLE = `
 .lse-dock{position:fixed;z-index:100000;display:flex;flex-direction:row;align-items:flex-end;gap:8px;color:#ece8e1;font:13px/1.4 "Segoe UI",sans-serif}
 .lse-dock *{box-sizing:border-box}
 .lse-icons{display:flex;flex-direction:column;gap:6px}
-.lse-icon{width:36px;height:36px;padding:0;border:1px solid rgba(255,255,255,.14);border-radius:9px;background:rgba(22,22,26,.9);color:#ece8e1;display:grid;place-items:center;cursor:pointer}
+.lse-icon{position:relative;width:36px;height:36px;padding:0;border:1px solid rgba(255,255,255,.14);border-radius:9px;background:rgba(22,22,26,.9);color:#ece8e1;display:grid;place-items:center;cursor:pointer}
 .lse-icon:hover{background:#2a2a31}
-.lse-icon.on{background:#e7b15a;color:#241c10;border-color:transparent}
+.lse-icon.on{background:#7ee0d6;color:#102422;border-color:transparent}
 .lse-icon svg{width:18px;height:18px;display:block}
 .lse-sheet{display:flex;flex-direction:column;width:232px;min-height:0;overflow:hidden;background:#16161a;color:#ece8e1;border:1px solid rgba(255,255,255,.1);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
-.lse-tabs{display:flex;gap:4px;flex:0 0 auto;padding:6px;background:#16161a}
-.lse-tab{margin:0;padding:6px 10px;border:0;border-radius:8px;background:#3a3a44;color:#ddd8d0;font:inherit;cursor:pointer;white-space:nowrap}
-.lse-tab.on{background:#4e4e5a;color:#fff;font-weight:600}
+.lse-tabs{display:flex;align-items:center;gap:4px;flex:0 0 auto;padding:6px;background:#16161a}
+.lse-tab{position:relative;margin:0;padding:6px 10px;border:1px solid rgba(255,255,255,.16);border-radius:8px;background:#3a3a44;color:#ddd8d0;font:inherit;cursor:pointer;white-space:nowrap}
+.lse-tab.on{background:#7ee0d6;color:#102422;font-weight:600;border-color:transparent}
 .lse-tab.bad,.lse-tab.bad.on{color:#ff7a7a}
+.lse-gear{margin-left:auto;width:28px;height:28px;padding:0;border:1px solid rgba(255,255,255,.18);border-radius:7px;background:transparent;color:#c8c2b8;display:grid;place-items:center;cursor:pointer}
+.lse-gear:hover{background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.28)}
+.lse-gear svg{width:16px;height:16px;display:block}
+.lse-dot{position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:#e23b3b;box-shadow:0 0 0 2px #16161a;pointer-events:none}
+.lse-icon .lse-dot{top:2px;right:2px}
 .lse-asset{display:flex;align-items:center;gap:6px;padding:4px 2px;border-radius:7px}
 .lse-asset-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lse-asset-state{flex:0 0 auto;color:#9a958c;font-size:12px}
 .lse-asset.bad .lse-asset-state{color:#ff7a7a}
 .lse-retry{flex:0 0 auto;padding:2px 6px;border:0;border-radius:5px;background:#c43838;color:#fff;font:12px/1.4 inherit;cursor:pointer}
+.lse-trust{flex:0 0 auto;padding:2px 6px;border:0;border-radius:5px;background:#e7b15a;color:#241c10;font:12px/1.4 inherit;cursor:pointer}
 .lse-roster{display:grid;grid-auto-flow:column;align-content:start;gap:0 8px;width:100%;height:312px;box-sizing:border-box;overflow:hidden;padding:6px}
 .lse-assets{display:flex;flex-direction:column;gap:2px;width:100%;height:312px;box-sizing:border-box;overflow:auto;padding:6px}
 .lse-person{display:flex;align-items:center;gap:4px;height:30px;min-width:0;border-radius:7px}
 .lse-person.lse-hot{background:rgba(255,255,255,.1)}
 .lse-person-name{flex:1;min-width:0;padding:5px 6px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lse-mini{width:22px;height:22px;flex:0 0 auto;padding:0;border:0;border-radius:5px;background:transparent;color:#c8c2b8;display:grid;place-items:center;cursor:pointer}
-.lse-mini:hover{background:rgba(255,255,255,.08);color:#fff}
-.lse-mini.on{background:#e7b15a;color:#241c10}
+.lse-mini{width:22px;height:22px;flex:0 0 auto;padding:0;border:1px solid rgba(255,255,255,.16);border-radius:5px;background:transparent;color:#c8c2b8;display:grid;place-items:center;cursor:pointer}
+.lse-mini:hover{background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.28)}
+.lse-mini.on{background:#7ee0d6;color:#102422;border-color:transparent}
 .lse-mini svg{width:14px;height:14px;display:block}
 `;
 
@@ -65,6 +77,7 @@ const ICON_EDIT = icon(`<path d="M4 20h4l11-11-4-4L4 16v4z"/><path d="M13 7l4 4"
 const ICON_LIST = icon(`<path d="M9 7h11M9 12h11M9 17h11"/><path d="M5 7h.01M5 12h.01M5 17h.01"/>`);
 const ICON_INFO = icon(`<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/>`);
 const ICON_CHAT = icon(`<path d="M6 17l-2 3V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6z"/>`);
+const ICON_GEAR = icon(`<circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>`);
 
 export class PlayDock {
     readonly root = document.createElement("div");
@@ -74,6 +87,8 @@ export class PlayDock {
     private readonly roster = document.createElement("div");
     private readonly assets = document.createElement("div");
     private readonly assetTab: HTMLButtonElement;
+    private readonly playerTab: HTMLButtonElement;
+    private readonly gear = document.createElement("button");
     private readonly toggle = document.createElement("button");
     private readonly edit = document.createElement("button");
     private readonly expand = document.createElement("button");
@@ -110,8 +125,8 @@ export class PlayDock {
         this.expand.type = "button";
         this.edit.innerHTML = ICON_EDIT;
         this.expand.innerHTML = ICON_LIST;
-        this.edit.title = "编辑场景";
-        this.expand.title = "玩家列表";
+        this.edit.title = t("ui.edit");
+        this.expand.title = t("dock.playersTitle");
         this.press(this.toggle, () => this.actions.sceneButton());
         this.press(this.edit, () => this.actions.toggleEdit());
         this.press(this.expand, () => {
@@ -126,8 +141,14 @@ export class PlayDock {
             if (next instanceof Node && this.roster.contains(next)) return;
             this.setHot(null);
         });
-        this.addTab("players", "玩家");
-        this.assetTab = this.addTab("assets", "资源");
+        this.playerTab = this.addTab("players", t("dock.players"));
+        this.assetTab = this.addTab("assets", t("dock.assets"));
+        this.gear.type = "button";
+        this.gear.className = "lse-gear";
+        this.gear.innerHTML = ICON_GEAR;
+        this.gear.title = t("dock.settings");
+        this.press(this.gear, () => openTrustSettings(() => this.actions.trustChanged()));
+        this.tabs.append(this.gear);
         this.panes.set("assets", this.assets);
         this.sheet.append(this.tabs, this.roster, this.assets);
         this.icons.append(this.expand, this.toggle, this.edit);
@@ -143,12 +164,16 @@ export class PlayDock {
         setDisplay(this.edit, !lineup && state.admin ? "" : "none");
         setDisplay(this.toggle, sceneButton ? "" : "none");
         const icon = lineup ? ICON_SCENE : ICON_CLASSIC;
-        const title = lineup ? (state.scene ? "显示场景" : "创建场景") : "原版横排";
+        const title = lineup ? (state.scene ? t("ui.showScene") : t("ui.createScene")) : t("ui.classic");
         if (icon !== this.sceneIcon) {
             this.sceneIcon = icon;
             this.toggle.innerHTML = icon;
         }
         if (this.toggle.title !== title) this.toggle.title = title;
+        this.edit.title = t("ui.edit");
+        this.expand.title = t("dock.playersTitle");
+        this.playerTab.textContent = t("dock.players");
+        this.gear.title = t("dock.settings");
         const list = !lineup && !state.editing;
         setDisplay(this.expand, list ? "" : "none");
         if (list !== this.listShown) {
@@ -209,9 +234,12 @@ export class PlayDock {
         const total = items.length;
         const done = items.filter((item) => item.state === "ready").length;
         const failed = items.some((item) => item.state === "failed");
-        const label = total > 0 && (failed || done < total) ? `资源 ${done}/${total}` : "资源";
+        const waiting = items.some((item) => item.state === "failed" || item.state === "blocked");
+        const label = total > 0 && (waiting || done < total) ? t("dock.assetsProgress", { done, total }) : t("dock.assets");
         if (this.assetTab.textContent !== label) this.assetTab.textContent = label;
         this.assetTab.classList.toggle("bad", failed);
+        this.markDot(this.assetTab, waiting);
+        this.markDot(this.expand, waiting);
         const key = items.map((item) => `${item.state}|${item.label}|${item.url}`).join(";");
         if (key === this.assetKey) return;
         this.assetKey = key;
@@ -219,28 +247,42 @@ export class PlayDock {
         if (items.length === 0) {
             const empty = document.createElement("div");
             empty.className = "lse-asset-state";
-            empty.textContent = "这个房间没有要下载的图片";
+            empty.textContent = t("dock.noAssets");
             this.assets.append(empty);
             return;
         }
         for (const item of items) {
             const row = document.createElement("div");
-            row.className = item.state === "failed" ? "lse-asset bad" : "lse-asset";
+            row.className = item.state === "failed" || item.state === "blocked" ? "lse-asset bad" : "lse-asset";
             const name = document.createElement("span");
             name.className = "lse-asset-name";
             name.textContent = item.label;
             name.title = item.url;
             const state = document.createElement("span");
             state.className = "lse-asset-state";
-            state.textContent = item.state === "ready" ? "完成" : item.state === "failed" ? "失败" : "下载中";
+            state.textContent = item.state === "ready" ? t("dock.ready")
+                : item.state === "failed" ? t("dock.failed")
+                : item.state === "blocked" ? t("dock.untrusted")
+                : t("dock.loading");
             row.append(name, state);
             if (item.state === "failed") {
                 const retry = document.createElement("button");
                 retry.type = "button";
                 retry.className = "lse-retry";
-                retry.textContent = "重试";
+                retry.textContent = t("dock.retry");
                 this.press(retry, () => this.actions.retryAsset(item.url));
                 row.append(retry);
+            } else if (item.state === "blocked") {
+                const trust = document.createElement("button");
+                trust.type = "button";
+                trust.className = "lse-trust";
+                trust.textContent = t("dock.trust");
+                this.press(trust, () => {
+                    const domain = trustDomain(item.url);
+                    if (!domain) return;
+                    askTrust(domain, () => this.actions.trustAsset(item.url));
+                });
+                row.append(trust);
             }
             this.assets.append(row);
         }
@@ -278,7 +320,7 @@ export class PlayDock {
         info.type = "button";
         info.className = "lse-mini";
         info.innerHTML = ICON_INFO;
-        info.title = "资料";
+        info.title = t("dock.profile");
         this.press(info, () => this.actions.profile(person.member));
         const chat = document.createElement("button");
         chat.type = "button";
@@ -302,7 +344,7 @@ export class PlayDock {
         if (chat) {
             const on = whisper === person.member;
             if (chat.classList.contains("on") !== on) chat.classList.toggle("on", on);
-            const title = on ? "取消私聊" : "私聊";
+            const title = on ? t("dock.whisperOff") : t("dock.whisper");
             if (chat instanceof HTMLElement && chat.title !== title) chat.title = title;
         }
     }
@@ -316,6 +358,15 @@ export class PlayDock {
             if (row.classList.contains("lse-hot") !== hot) row.classList.toggle("lse-hot", hot);
         }
         this.actions.focus(member);
+    }
+
+    private markDot(host: HTMLElement, on: boolean): void {
+        const current = host.querySelector(".lse-dot");
+        if (on && !current) {
+            const dot = document.createElement("span");
+            dot.className = "lse-dot";
+            host.append(dot);
+        } else if (!on && current) current.remove();
     }
 
     private press(button: HTMLButtonElement, action: () => void): void {

@@ -1,5 +1,9 @@
 import { drawingSuppressed, footNameHidden, markPortraitStale, SceneApp } from "./app";
-import { readWalk } from "./sync/sceneData";
+import { readWalk } from "./sync/pose";
+
+declare global {
+    function ChatRoomCharacterViewRightClick(event: PointerEvent): void;
+}
 
 export function install(app: SceneApp, mod: ModSDKModAPI): void {
     mod.hookFunction("DrawProcess", 10, (args, next) => {
@@ -23,6 +27,15 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
         if (!app.active()) return next(args);
         app.click();
     });
+    if (typeof ChatRoomCharacterViewRightClick === "function") {
+        mod.hookFunction("ChatRoomCharacterViewRightClick", 10, (args, next) => {
+            if (!app.moveSelf()) return next(args);
+            const event = args[0] as { preventDefault?: () => void; stopPropagation?: () => void } | undefined;
+            event?.preventDefault?.();
+            event?.stopPropagation?.();
+            return;
+        });
+    }
     mod.hookFunction("DrawCharacter", -100, (args, next) => {
         if (drawingSuppressed()) return;
         return next(args);

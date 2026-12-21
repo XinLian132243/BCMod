@@ -1,21 +1,24 @@
-import guide from "../../docs/shader-guide.md";
+import guideEn from "../../docs/shader-guide.en.md";
+import guideZh from "../../docs/shader-guide.md";
+import { t, useEnglish } from "../locale";
 
 const WINDOW_NAME = "LianSceneShaderGuide";
 
 /** 弹出着色器编写指南。文档在 docs/shader-guide.md，这里只负责打开和复制。 */
 export function openShaderGuide(): boolean {
+    const guide = useEnglish() ? guideEn : guideZh;
     const popup = window.open("", WINDOW_NAME, "popup,width=760,height=900");
     if (!popup) return false;
     const doc = popup.document;
     doc.open();
-    doc.write("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>着色器编写指南</title></head><body></body></html>");
+    doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${t("guide.title")}</title></head><body></body></html>`);
     doc.close();
     const style = doc.createElement("style");
     style.textContent = `
         body{margin:0;background:#f6f3ec;color:#241c10;font:16px/1.6 "Segoe UI",sans-serif}
         header{position:sticky;top:0;display:flex;align-items:center;gap:12px;padding:12px 20px;background:#f6f3ec;border-bottom:1px solid #e4ddd0}
         header b{font-size:15px}
-        button{border:0;border-radius:8px;padding:6px 14px;background:#241c10;color:#f6f3ec;font:inherit;cursor:pointer}
+        button{border:1px solid #241c10;border-radius:8px;padding:6px 14px;background:#241c10;color:#f6f3ec;font:inherit;cursor:pointer}
         main{max-width:68ch;padding:8px 20px 40px}
         h1{font-size:22px;margin:20px 0 8px}
         h2{font-size:17px;margin:22px 0 8px}
@@ -24,13 +27,13 @@ export function openShaderGuide(): boolean {
     `;
     const header = doc.createElement("header");
     const title = doc.createElement("b");
-    title.textContent = "着色器编写指南";
+    title.textContent = t("guide.title");
     const copy = doc.createElement("button");
     copy.type = "button";
-    copy.textContent = "复制";
+    copy.textContent = t("guide.copy");
     copy.onclick = () => {
         const done = (): void => {
-            copy.textContent = "已复制";
+            copy.textContent = t("guide.copied");
         };
         const fallback = (): void => {
             const box = doc.createElement("textarea");

@@ -1,21 +1,41 @@
-import { descendantOf, sceneText } from "../sync/sceneData";
+import { sceneText } from "../document/codec";
+import { descendantOf } from "../document/nodes";
+import { roomUpdateBytes } from "../sync/packet";
 import { BACKDROP_FRAGMENT } from "../scene/roomBox";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isRoomKind, MAX_ENV_SHADER, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
-import { onlineAsset, sameAsset } from "../assetUrl";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isRoomKind, MAX_ENV_SHADER, MAX_ROOM_PACKET_BYTES, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type SceneSlot, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
+import { nextNodeName } from "../document/nodes";
+import { onlineAsset } from "../assetUrl";
+import { addTrustedHost, previewUrl, trustDomain } from "../sync/hostTrust";
+import { askTrust } from "./trustDialog";
 import { dismissPicker, imageCaption, pickImage, type ImageRef } from "./picker";
+import { assetCaption, assetSlot, dismissAssetPicker, findAsset, libraryShaders, nextAssetName, pickModel, pickShader, shaderCaption, type ShaderPickOptions } from "./assetPicker";
+import type { ShaderProfile } from "./shaderCheck";
 import { canAdd, MODE_ORDER, modeOf, MODES } from "../scene/modes";
-import { POST_FRAGMENT } from "../scene/postPass";
 import { ENV_RESERVED, reservedFor, shaderDecls, type ShaderDecl } from "../scene/shaderPlate";
 import { cleanText, defaultTextLook, MAX_TEXT, normalizeTextLook, TEXT_FONT_LABEL } from "../scene/textPlate";
 import { openShaderGuide } from "./shaderGuide";
 import { dismissSceneTransfer, openSceneTransfer } from "./transfer";
+import { kindLabel, lightLabels, roleLabels, shapeLabels, t, type MessageKey } from "../locale";
+import { postFragment } from "../scene/postPass";
 
 export const SPAWN_ID = "__spawn";
-const SCENE_ROOT = "__scene";
+const LIST_ROOT = "__list";
 
 type Axis = "x" | "y" | "z";
 type TransformPart = "position" | "rotation" | "scale";
-type AddKind = typeof ADD_KINDS[number][0];
+const ADD_KIND_IDS = ["image", "text", "post", "model", "roomBox", "fixedRoom", "skybox", "mesh", "light"] as const;
+type AddKind = (typeof ADD_KIND_IDS)[number];
+const ADD_NOTE: Record<AddKind, MessageKey> = {
+    image: "add.image",
+    text: "add.text",
+    post: "add.post",
+    model: "add.model",
+    roomBox: "add.roomBox",
+    fixedRoom: "add.fixedRoom",
+    skybox: "add.skybox",
+    mesh: "add.mesh",
+    light: "add.light",
+};
 
 export interface EditorActions {
     toggleEdit(): void;
@@ -34,7 +54,7 @@ export interface EditorActions {
     setShape(id: string, shape: MeshShape): void;
     setMaterial(id: string, material: MeshMaterial): void;
     setLight(id: string, light: LightType, color: string, intensity: number, distance: number, angle: number): void;
-    setUrl(id: string, url: string): void;
+    setUrl(id: string, url: string, name?: string): void;
     setTransform(id: string, part: TransformPart, axis: Axis, value: number): void;
     setName(id: string, name: string): void;
     closeFront(id: string, closed: boolean): void;
@@ -44,7 +64,7 @@ export interface EditorActions {
     setFixedPitch(pitch: number): void;
     setFov(fov: number): void;
     setRoomScale(id: string, roomScale: number): void;
-    setFar(id: string, url: string): void;
+    setFar(id: string, url: string, name?: string): void;
     setFarDistance(id: string, distance: number): void;
     finishSetup(): void;
     remove(id: string): void;
@@ -55,67 +75,45 @@ export interface EditorActions {
     setFacing(id: string, facing: ImageFacing): void;
     replaceScene(scene: SceneData): void;
     deleteScene(): void;
+    selectScene(id: string): void;
+    addScene(name: string, url: string): void;
+    setMainScene(id: string): void;
+    setSceneName(id: string, name: string): void;
+    setSceneUrl(id: string, url: string): void;
+    removeSceneSlot(id: string): void;
     setEnv(source: string): void;
+    setEnvUrl(url: string): void;
     setTexture(url: string, wrap: WrapMode): void;
+    setAssetUrl(id: string, url: string): void;
+    setAssetWrap(id: string, wrap: WrapMode): void;
+    setAssetShader(id: string, source: string): void;
+    setAssetShaderUrl(id: string, url: string): void;
+    setAssetName(id: string, name: string): void;
+    namePickedAsset(kind: AssetKind, url: string, source: string, name: string): void;
+    addLibraryAsset(kind: AssetKind, url: string, source: string, wrap: WrapMode, name: string): string;
     setEnvMaps(maps: ShaderParam[]): void;
     setMaterialType(id: string, type: MaterialType): void;
     addSheet(url: string): void;
     setShader(id: string, source: string): void;
+    setShaderUrl(id: string, url: string): void;
+    bindNodeShader(id: string, url: string, source: string, name?: string): void;
+    bindEnvShader(url: string, source: string, name?: string): void;
     setShaderMaps(id: string, maps: ShaderParam[]): void;
     addText(text: string): void;
     addPost(): void;
     setTextLook(id: string, look: TextLook): void;
+    undo(): void;
+    redo(): void;
+    retryAsset(url: string): void;
+    deleteAsset(url: string): void;
+    assetRefs(url: string): string[];
 }
 
-const KIND_LABEL: Record<NodeKind, string> = {
-    image: "图片",
-    model: "模型",
-    roomBox: "房间盒",
-    fixedRoom: "房间背景",
-    sheet: "背景图",
-    skybox: "天空盒",
-    mesh: "基本体",
-    light: "灯光",
-    text: "文字",
-    post: "后处理",
-};
-
-const SHAPE_LABEL: Record<MeshShape, string> = {
-    box: "方块",
-    plane: "平面",
-    sphere: "球",
-};
-
-const LIGHT_LABEL: Record<LightType, string> = {
-    point: "点光",
-    directional: "平行光",
-    spot: "聚光",
-};
-
-const WRAP_LABEL: Record<WrapMode, string> = {
-    repeat: "重复",
-    clamp: "夹边",
-    mirror: "镜像",
-};
-
-const ROLE_LABEL: Record<NodeRole, string> = {
-    ground: "地面",
-    wall: "墙",
-    prop: "摆件",
-    byNormal: "按朝向",
-};
-
-const ADD_KINDS = [
-    ["image", "图片", "立式贴图"],
-    ["text", "文字", "横排文字，可选字体和样式"],
-    ["post", "后处理", "用片段着色器染整幅画面"],
-    ["model", "模型", "glTF / GLB"],
-    ["roomBox", "房间盒", "背景图折成房间，近边开口"],
-    ["fixedRoom", "房间背景", "背景铺满，用身高对照大小"],
-    ["skybox", "天空盒", "等距柱状全景"],
-    ["mesh", "基本体", "方块、平面、球"],
-    ["light", "灯光", "点光、平行光、聚光"],
-] as const;
+export interface EditorAsset {
+    url: string;
+    label: string;
+    state: "loading" | "ready" | "failed" | "blocked";
+}
 
 const ENV_DECLARATIONS = `uniform float uTime;
 uniform vec2 uResolution;
@@ -156,29 +154,45 @@ const STYLE = `
 .lse-head{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:6px 8px;background:#1d1d22;border-bottom:1px solid rgba(255,255,255,.06);cursor:grab;user-select:none;touch-action:none}
 .lse-head:active{cursor:grabbing}
 .lse-title{font-size:12px;font-weight:650;letter-spacing:.08em;color:#a8a39a;justify-self:start}
+.lse-head-left{display:flex;align-items:center;gap:6px;justify-self:start;min-width:0}
+.lse-head-left .lse-btn{padding:4px 8px}
+.lse-usage{margin-left:8px;letter-spacing:0;font-weight:550;color:#c8c2b8}
+.lse-usage.over{color:#ff7a7a}
 .lse-head-center{display:flex;justify-content:center;align-items:center}
 .lse-head-actions{display:flex;gap:6px;justify-self:end}
 .lse-confirm-back{position:fixed;inset:0;z-index:110000;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.55)}
-.lse-confirm{width:min(360px,100%);display:flex;flex-direction:column;gap:12px;padding:16px;background:#16161a;border:1px solid rgba(255,255,255,.08);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.45);color:#ece8e1}
+.lse-confirm{width:min(420px,100%);display:flex;flex-direction:column;gap:12px;padding:16px;background:#16161a;border:1px solid rgba(255,255,255,.08);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.45);color:#ece8e1}
+.lse-confirm-list{margin:0;padding:0 0 0 18px;max-height:220px;overflow:auto;color:#c8c2b8}
 .lse-confirm h2{margin:0;font-size:14px;font-weight:650}
 .lse-confirm p{margin:0;color:#c8c2b8}
 .lse-confirm-row{display:flex;justify-content:flex-end;gap:8px}
 .lse-confirm-danger{color:#ff7a7a;font-weight:650}
-.lse-btn{border:1px solid transparent;border-radius:7px;padding:5px 10px;background:transparent;color:inherit;font:inherit;cursor:pointer}
-.lse-btn:hover{background:rgba(255,255,255,.06)}
-.lse-btn-primary{background:#e7b15a;color:#241c10;font-weight:650}
-.lse-btn-primary:hover{background:#f0c27a}
-.lse-btn-danger{color:#f0b4ae;padding:2px 7px}
-.lse-btn-danger:hover{background:rgba(220,80,70,.18)}
+.lse-btn{border:1px solid rgba(255,255,255,.18);border-radius:7px;padding:5px 10px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.lse-btn:hover{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.28)}
+.lse-btn-primary{background:#e7b15a;color:#241c10;font-weight:650;border-color:transparent}
+.lse-btn-primary:hover{background:#f0c27a;border-color:transparent}
+.lse-btn.on{background:#7ee0d6;color:#102422;border-color:transparent}
+.lse-btn-danger{color:#f0b4ae;padding:2px 7px;border-color:rgba(240,180,174,.35)}
+.lse-btn-danger:hover{background:rgba(220,80,70,.18);border-color:rgba(240,180,174,.55)}
 .lse-body{display:none;min-height:0;flex:1}
 .lse-on .lse-body{display:flex}
 .lse-list-col{width:232px;min-width:232px;display:flex;flex-direction:column;gap:8px;padding:10px;border-right:1px solid rgba(255,255,255,.06);background:#131316}
 .lse-list{overflow:auto;flex:1;min-height:120px;max-height:calc(100vh - 180px);display:flex;flex-direction:column}
+.lse-assets{display:none;flex-direction:column;gap:2px;max-height:148px;overflow:auto;padding-top:6px;border-top:1px solid rgba(255,255,255,.06)}
+.lse-assets.on{display:flex}
+.lse-assets-title{color:#a8a39a;font-size:12px}
+.lse-asset{display:flex;align-items:center;gap:6px;padding:3px 0}
+.lse-asset-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lse-asset-state{flex:0 0 auto;color:#9a958c;font-size:12px}
+.lse-asset.bad .lse-asset-state{color:#ff7a7a}
+.lse-retry,.lse-drop{flex:0 0 auto;padding:2px 6px;border:1px solid rgba(255,255,255,.16);border-radius:5px;font:12px/1.4 inherit;cursor:pointer}
+.lse-retry{background:#c43838;color:#fff;border-color:transparent}
+.lse-drop{background:#3a3a44;color:#ece8e1}
 .lse-inspector{flex:1;min-width:0;overflow:auto;max-height:calc(100vh - 148px);display:flex;flex-direction:column;gap:12px;padding:12px}
 .lse-status{min-height:18px;padding:6px 12px 8px;color:#a8a39a;font-size:12px}
 .lse-status:empty{display:none}
-.lse-add{position:relative}
-.lse-add>.lse-btn{width:100%}
+.lse-add{position:relative;display:flex;gap:6px}
+.lse-add>.lse-btn{flex:1;min-width:0}
 .lse-menu{display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:2;flex-direction:column;padding:4px;background:#24242b;border:1px solid rgba(255,255,255,.08);border-radius:8px;box-shadow:0 12px 28px rgba(0,0,0,.4)}
 .lse-menu-item{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;text-align:left;padding:7px 8px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .lse-menu-item:hover{background:rgba(255,255,255,.06)}
@@ -208,7 +222,7 @@ const STYLE = `
 .lse-stage-body{position:relative;flex:1;min-height:0;background:#0c0c10}
 .lse-tools{display:flex;gap:4px}
 .lse-tools .lse-btn{padding:4px 10px;border-radius:7px;background:rgba(255,255,255,.04)}
-.lse-tools .lse-btn.on{background:#e7b15a;color:#241c10}
+.lse-tools .lse-btn.on{background:#7ee0d6;color:#102422;border-color:transparent}
 .lse-row-text{min-width:0;display:flex;flex-direction:row;align-items:baseline;gap:6px}
 .lse-row-text b{font-size:12px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lse-row-text span{color:#a8a39a;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -245,14 +259,58 @@ const STYLE = `
 .lse-slot-meta b{font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lse-slot-meta small{color:#a8a39a;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lse-slot-clear{align-self:center;flex:0 0 auto;width:28px;height:28px;padding:0}
+.lse-slot-trust{align-self:center;flex:0 0 auto;padding:4px 8px}
 .lse-facing{display:flex;flex-direction:column;gap:8px}
 .lse-map{display:flex;flex-direction:column;gap:8px;padding:8px;border:1px solid rgba(255,255,255,.08);border-radius:8px}
+.lse-param{display:grid;grid-template-columns:minmax(52px,.7fr) minmax(64px,.8fr) minmax(0,1.6fr);gap:8px;align-items:center}
+.lse-param-alias,.lse-param-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lse-param-alias{font-weight:650}
+.lse-param-name{color:#a8a39a;font:12px/1.3 ui-monospace,Consolas,monospace}
+.lse-param-ctrl{min-width:0;display:flex;align-items:center;gap:8px}
+.lse-param-ctrl>*{min-width:0;flex:1}
+.lse-param .lse-slot-frame{width:36px;height:36px;font-size:18px}
+.lse-param .lse-slot-main{padding:4px}
+.lse-param .lse-facing{gap:6px}
 .lse-num{display:grid;grid-template-columns:88px minmax(0,1fr);gap:8px;align-items:center}
 .lse-num input[type=range]{padding:0}
 .lse-map-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
 .lse-code{width:100%;min-height:220px;resize:vertical;border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:8px;background:#070709;color:#f7f4ee;caret-color:#f7f4ee;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre;overflow:auto}
 .lse-code:focus{outline:2px solid rgba(231,177,90,.45);border-color:transparent}
 .lse-code-sample{margin:0;padding:8px;border-radius:7px;background:#070709;color:#d9d3c7;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow:auto}
+.lse-locked .lse-inspector input,.lse-locked .lse-inspector select,.lse-locked .lse-inspector textarea,.lse-locked .lse-inspector .lse-btn,.lse-locked .lse-inspector .lse-slot-main,.lse-locked .lse-inspector .lse-choice,.lse-locked .lse-inspector .lse-check{opacity:.48;color:#9a958c;-webkit-text-fill-color:#9a958c;cursor:not-allowed}
+.lse-locked .lse-inspector .lse-keep,.lse-locked .lse-inspector .lse-keep *{opacity:1;color:inherit;-webkit-text-fill-color:inherit;cursor:pointer}
+.lse-locked .lse-add>.lse-btn-primary{opacity:.48;cursor:not-allowed}
+.lse-locked .lse-row .lse-btn-danger{opacity:.48}
+.lse-lib{position:fixed;z-index:100001;display:none;flex-direction:column;width:min(460px,calc(100vw - 24px));height:min(640px,calc(100vh - 24px));box-sizing:border-box;background:#16161a;color:#ece8e1;border:1px solid rgba(255,255,255,.08);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.35);font:13px/1.4 "Segoe UI",sans-serif;overflow:hidden}
+.lse-lib *{box-sizing:border-box}
+.lse-lib input,.lse-lib select,.lse-lib textarea{width:100%;border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:6px 8px;background-color:#070709;color:#f7f4ee;color-scheme:dark;-webkit-text-fill-color:#f7f4ee;caret-color:#f7f4ee;font:inherit}
+.lse-lib input:not([type="checkbox"]):not([type="color"]):not([type="range"]),.lse-lib input:not([type="checkbox"]):not([type="color"]):not([type="range"]):hover,.lse-lib input:not([type="checkbox"]):not([type="color"]):not([type="range"]):focus,.lse-lib select,.lse-lib select:hover,.lse-lib select:focus,.lse-lib textarea,.lse-lib textarea:hover,.lse-lib textarea:focus{background-color:#070709 !important;color:#f7f4ee !important;-webkit-text-fill-color:#f7f4ee !important;caret-color:#f7f4ee;box-shadow:0 0 0 1000px #070709 inset !important;-webkit-box-shadow:0 0 0 1000px #070709 inset !important}
+.lse-lib input:focus,.lse-lib select:focus,.lse-lib textarea:focus{outline:2px solid rgba(231,177,90,.45);border-color:transparent}
+.lse-lib.on{display:flex}
+.lse-lib-bar{height:40px;flex:0 0 40px;display:flex;align-items:center;gap:6px;padding:0 8px;background:#1d1d22;border-bottom:1px solid rgba(255,255,255,.06);cursor:grab;user-select:none;touch-action:none}
+.lse-lib-bar:active{cursor:grabbing}
+.lse-lib-tabs{display:flex;gap:4px}
+.lse-lib-tabs .lse-btn{padding:4px 8px}
+.lse-lib-tabs .lse-btn.on{background:#7ee0d6;color:#102422;border-color:transparent}
+.lse-lib-title{margin-left:auto;font-size:12px;letter-spacing:.06em;color:#a8a39a}
+.lse-lib-body{flex:1;min-height:0;overflow:auto;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px;align-content:start}
+.lse-lib-card{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid rgba(255,255,255,.08);border-radius:8px;background:#101013;min-width:0;cursor:pointer}
+.lse-lib-card.on{border-color:#e7b15a;box-shadow:0 0 0 1px rgba(231,177,90,.45)}
+.lse-lib-add{border-style:dashed;border-color:rgba(255,255,255,.28);background:transparent}
+.lse-lib-add:hover{border-color:rgba(126,224,214,.7)}
+.lse-lib-add .lse-lib-frame{background:transparent;color:#c8c2b8;font-size:32px;line-height:1}
+.lse-lib-kinds{display:flex;flex-direction:column;gap:6px}
+.lse-lib-detail{flex:0 0 auto;max-height:46%;overflow:auto;padding:10px;border-top:1px solid rgba(255,255,255,.06);display:flex;flex-direction:column;gap:8px}
+.lse-lib-actions{display:flex;gap:6px}
+.lse-lib-frame{height:84px;border-radius:6px;display:grid;place-items:center;background:#0c0c10;overflow:hidden;color:#a8a39a;font-size:12px}
+.lse-lib-frame img{width:100%;height:100%;object-fit:contain}
+.lse-lib-frame pre{margin:0;padding:6px;width:100%;height:100%;overflow:hidden;color:#d9d3c7;font:10px/1.35 ui-monospace,Consolas,monospace;white-space:pre-wrap}
+.lse-lib-card b{font-size:12px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lse-lib-card small{color:#a8a39a;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lse-lib-empty{grid-column:1/-1;color:#a8a39a;padding:12px 4px}
+.lse-source{display:flex;gap:6px}
+.lse-source .lse-btn{flex:1}
+.lse-source .lse-btn.on{background:#7ee0d6;color:#102422;border-color:transparent}
 `;
 
 export class EditorPanel {
@@ -262,8 +320,32 @@ export class EditorPanel {
     private readonly save = document.createElement("button");
     private readonly more = document.createElement("button");
     private readonly moreMenu = document.createElement("div");
+    private readonly usage = document.createElement("span");
+    private readonly undoBtn = document.createElement("button");
+    private readonly redoBtn = document.createElement("button");
+    private readonly title = document.createElement("span");
+    private readonly titleLabel = document.createTextNode("");
+    private addBtn: HTMLButtonElement | null = null;
+    private readonly libraryBtn = document.createElement("button");
+    private readonly library = document.createElement("div");
+    private readonly libraryBar = document.createElement("div");
+    private readonly libraryTabs = document.createElement("div");
+    private readonly libraryTitle = document.createElement("span");
+    private readonly libraryBody = document.createElement("div");
+    private readonly libraryDetail = document.createElement("div");
+    private libraryOpen = false;
+    private libraryKind: AssetKind | "all" = "all";
+    private librarySelected: string | null = null;
+    private libraryKey = "";
+    private libraryDetailKey = "";
+    private readonly libraryTabButtons = new Map<AssetKind | "all", HTMLButtonElement>();
+    private readonly transfer = document.createElement("button");
+    private readonly removeScene = document.createElement("button");
+    private readonly stageTitle = document.createElement("span");
     private readonly editorBody = document.createElement("div");
     private readonly list = document.createElement("div");
+    private readonly assets = document.createElement("div");
+    private assetKey = "";
     private readonly inspector = document.createElement("div");
     private readonly status = document.createElement("div");
     private readonly addMenu = document.createElement("div");
@@ -285,6 +367,11 @@ export class EditorPanel {
     private dragId: string | null = null;
     private setupStep: "mode" | "background" | "sheet" | null = null;
     private scene: SceneData | null = null;
+    private book: RoomBook | null = null;
+    private currentId: string | null = null;
+    private locked = false;
+    private usageDirty = true;
+    private usageDue = 0;
 
     constructor(private readonly actions: EditorActions) {
         ensureStyle();
@@ -295,10 +382,16 @@ export class EditorPanel {
         this.more.className = "lse-btn";
         this.more.type = "button";
         this.more.textContent = "…";
-        this.more.title = "更多";
-        this.edit.textContent = "编辑场景";
-        this.classic.textContent = "原版横排";
-        this.save.textContent = "保存";
+        this.undoBtn.type = "button";
+        this.undoBtn.className = "lse-btn";
+        this.undoBtn.title = "Ctrl+Z";
+        this.undoBtn.disabled = true;
+        this.undoBtn.onclick = () => this.actions.undo();
+        this.redoBtn.type = "button";
+        this.redoBtn.className = "lse-btn";
+        this.redoBtn.title = "Ctrl+Shift+Z";
+        this.redoBtn.disabled = true;
+        this.redoBtn.onclick = () => this.actions.redo();
         this.edit.onclick = () => this.actions.toggleEdit();
         this.classic.onclick = () => this.actions.toggleClassic();
         this.save.onclick = () => this.actions.save();
@@ -308,43 +401,48 @@ export class EditorPanel {
             this.moreMenu.style.display = open ? "none" : "flex";
         };
         this.moreMenu.className = "lse-menu lse-more-menu";
-        const transfer = document.createElement("button");
-        transfer.type = "button";
-        transfer.className = "lse-menu-item";
-        transfer.textContent = "导入 / 导出";
-        transfer.onclick = (event) => {
+        this.transfer.type = "button";
+        this.transfer.className = "lse-menu-item";
+        this.transfer.onclick = (event) => {
             event.stopPropagation();
             this.moreMenu.style.display = "none";
             if (!this.scene) return;
             openSceneTransfer(() => sceneText(this.scene as SceneData), (scene) => this.actions.replaceScene(scene));
         };
-        const removeScene = document.createElement("button");
-        removeScene.type = "button";
-        removeScene.className = "lse-menu-item lse-menu-danger";
-        removeScene.textContent = "删除场景";
-        removeScene.onclick = (event) => {
+        this.removeScene.type = "button";
+        this.removeScene.className = "lse-menu-item lse-menu-danger";
+        this.removeScene.onclick = (event) => {
             event.stopPropagation();
             this.moreMenu.style.display = "none";
             askDeleteScene(() => this.actions.deleteScene());
         };
-        this.moreMenu.append(transfer, removeScene);
+        this.moreMenu.append(this.transfer, this.removeScene);
         const moreWrap = document.createElement("div");
         moreWrap.className = "lse-more";
         moreWrap.append(this.more, this.moreMenu);
         const head = document.createElement("div");
         head.className = "lse-head";
-        const title = document.createElement("span");
-        title.className = "lse-title";
-        title.textContent = "场景";
+        this.title.className = "lse-title";
+        this.usage.className = "lse-usage";
+        this.title.append(this.titleLabel);
+        this.libraryBtn.type = "button";
+        this.libraryBtn.className = "lse-btn";
+        this.libraryBtn.style.display = "none";
+        this.libraryBtn.onclick = () => this.toggleLibrary();
+        const headLeft = document.createElement("div");
+        headLeft.className = "lse-head-left";
+        headLeft.append(this.title, this.libraryBtn, this.usage);
         const center = document.createElement("div");
         center.className = "lse-head-center";
+        center.append(this.undoBtn, this.redoBtn);
         const actionsBar = document.createElement("div");
         actionsBar.className = "lse-head-actions";
         actionsBar.append(moreWrap, this.edit, this.classic, this.save);
-        head.append(title, center, actionsBar);
+        head.append(headLeft, center, actionsBar);
         const listColumn = document.createElement("div");
         listColumn.className = "lse-list-col";
-        listColumn.append(this.addBar(), this.list);
+        this.assets.className = "lse-assets";
+        listColumn.append(this.addBar(), this.list, this.assets);
         this.editorBody.className = "lse-body";
         this.editorBody.append(listColumn, this.inspector);
         this.list.className = "lse-list";
@@ -352,24 +450,37 @@ export class EditorPanel {
         this.status.className = "lse-status";
         this.root.append(head, this.editorBody, this.status);
         this.tools.className = "lse-tools";
-        for (const [mode, label] of [["translate", "移动"], ["rotate", "旋转"], ["scale", "缩放"]] as const) {
-            const item = button(label, () => this.chooseTool(mode));
+        for (const mode of ["translate", "rotate", "scale"] as const) {
+            const item = button("", () => this.chooseTool(mode));
             this.toolButtons.set(mode, item);
             this.tools.append(item);
         }
         this.chooseTool("translate");
         const bar = document.createElement("div");
         bar.className = "lse-stage-bar";
-        const stageTitle = document.createElement("span");
-        stageTitle.className = "lse-title";
-        stageTitle.textContent = "预览";
-        bar.append(this.tools, stageTitle);
+        this.stageTitle.className = "lse-title";
+        bar.append(this.tools, this.stageTitle);
         this.previewBody.className = "lse-stage-body";
         this.stage.className = "lse-stage";
         this.stage.append(bar, this.previewBody);
+        this.library.className = "lse-lib";
+        this.libraryBar.className = "lse-lib-bar";
+        this.libraryTabs.className = "lse-lib-tabs";
+        this.libraryTitle.className = "lse-lib-title";
+        this.libraryBody.className = "lse-lib-body";
+        this.libraryDetail.className = "lse-lib-detail";
+        for (const kind of ["all", "image", "model", "shader"] as const) {
+            const tab = button("", () => this.chooseLibraryKind(kind));
+            this.libraryTabButtons.set(kind, tab);
+            this.libraryTabs.append(tab);
+        }
+        this.libraryBar.append(this.libraryTabs, this.libraryTitle);
+        this.library.append(this.libraryBar, this.libraryBody, this.libraryDetail);
+        this.paintChrome();
         this.bindWindowDrag(head, this.root);
         this.bindWindowDrag(bar, this.stage);
-        document.body.append(this.root, this.stage);
+        this.bindWindowDrag(this.libraryBar, this.library);
+        document.body.append(this.root, this.stage, this.library);
         this.root.style.display = "none";
         document.addEventListener("pointerdown", (event) => {
             const target = event.target as Node;
@@ -380,34 +491,82 @@ export class EditorPanel {
                 this.moreMenu.style.display = "none";
             }
         });
+        this.inspector.addEventListener("pointerdown", (event) => this.blockLockedEdit(event), true);
+        this.inspector.addEventListener("focusin", (event) => this.blockLockedEdit(event), true);
         document.addEventListener("pointermove", (event) => this.onDragMove(event));
         document.addEventListener("pointerup", (event) => this.onDragEnd(event));
+    }
+
+    /** 标题栏这些字只建一次。打开编辑时按当前语言再写一遍。 */
+    private paintChrome(): void {
+        this.more.title = t("ui.more");
+        this.save.textContent = t("ui.save");
+        this.undoBtn.textContent = t("ui.undo");
+        this.redoBtn.textContent = t("ui.redo");
+        this.transfer.textContent = t("ui.transfer");
+        this.removeScene.textContent = t("ui.deleteScene");
+        this.titleLabel.textContent = t("ui.scene");
+        if (this.addBtn) this.addBtn.textContent = t("ui.addNode");
+        this.libraryBtn.textContent = t("ui.assetLibrary");
+        this.libraryTitle.textContent = t("ui.assetLibrary");
+        this.libraryTabButtons.get("all")!.textContent = t("ui.assetAll");
+        this.libraryTabButtons.get("image")!.textContent = t("ui.assetImage");
+        this.libraryTabButtons.get("model")!.textContent = t("ui.assetModel");
+        this.libraryTabButtons.get("shader")!.textContent = t("ui.assetShader");
+        this.stageTitle.textContent = t("ui.preview");
+        this.toolButtons.get("translate")!.textContent = t("ui.move");
+        this.toolButtons.get("rotate")!.textContent = t("ui.rotate");
+        this.toolButtons.get("scale")!.textContent = t("ui.scale");
     }
 
     setEditing(editing: boolean, admin: boolean): void {
         this.editing = editing;
         this.root.style.display = editing ? "" : "none";
-        this.edit.textContent = editing ? "退出编辑" : "编辑场景";
+        if (editing) {
+            this.paintChrome();
+            this.usageDirty = true;
+            this.usageDue = performance.now() + 1000;
+        }
+        this.edit.textContent = editing ? t("ui.leaveEdit") : t("ui.edit");
         this.edit.style.display = admin ? "" : "none";
         this.save.style.display = editing ? "" : "none";
         this.more.style.display = editing ? "" : "none";
+        this.libraryBtn.style.display = editing ? "" : "none";
         this.root.classList.toggle("lse-on", editing);
         if (!editing) {
+            this.usage.textContent = "";
+            this.usage.classList.remove("over");
+            this.usageDirty = true;
+            this.usageDue = 0;
             this.moreMenu.style.display = "none";
             dismissConfirm();
             this.listKey = "";
             this.inspectorKey = "";
+            this.assetKey = "";
+            this.assets.replaceChildren();
+            this.assets.classList.remove("on");
+            this.libraryOpen = false;
+            this.library.classList.remove("on");
+            this.libraryBtn.classList.remove("on");
+            this.libraryKey = "";
+            this.libraryDetailKey = "";
+            this.librarySelected = null;
+            this.libraryBody.replaceChildren();
+            this.libraryDetail.replaceChildren();
             this.holdInspector = false;
             this.anchorReady = false;
             this.liveInputs.clear();
             this.setupStep = null;
+            this.locked = false;
+            this.root.classList.remove("lse-locked");
             dismissPicker();
+            dismissAssetPicker();
             dismissSceneTransfer();
         }
     }
 
     setClassic(classic: boolean): void {
-        this.classic.textContent = classic ? "显示场景" : "原版横排";
+        this.classic.textContent = classic ? t("ui.showScene") : t("ui.classic");
         this.classic.style.display = this.editing ? "none" : "";
     }
 
@@ -415,6 +574,10 @@ export class EditorPanel {
         this.setupStep = "mode";
         this.inspectorKey = "";
         this.holdInspector = false;
+    }
+
+    showModeStep(): void {
+        this.beginSetup();
     }
 
     showBackgroundStep(): void {
@@ -463,19 +626,365 @@ export class EditorPanel {
         handle.addEventListener("pointercancel", end);
     }
 
+    private toggleLibrary(): void {
+        this.libraryOpen = !this.libraryOpen;
+        this.library.classList.toggle("on", this.libraryOpen);
+        this.libraryBtn.classList.toggle("on", this.libraryOpen);
+        if (!this.libraryOpen) return;
+        if (!this.library.style.left) {
+            const rect = this.root.getBoundingClientRect();
+            this.library.style.left = `${Math.min(window.innerWidth - 440, rect.right + 12)}px`;
+            this.library.style.top = `${rect.top}px`;
+        }
+        this.libraryKey = "";
+        this.libraryDetailKey = "";
+        this.paintLibrary();
+    }
+
+    private chooseLibraryKind(kind: AssetKind | "all"): void {
+        this.libraryKind = kind;
+        this.libraryKey = "";
+        this.paintLibrary();
+    }
+
+    private paintLibrary(): void {
+        if (!this.libraryOpen) return;
+        for (const [kind, tab] of this.libraryTabButtons) tab.classList.toggle("on", kind === this.libraryKind);
+        const assets = (this.scene?.assets ?? []).filter((item) => this.libraryKind === "all" || item.kind === this.libraryKind);
+        if (this.librarySelected && !assets.some((item) => item.id === this.librarySelected) && !(this.scene?.assets ?? []).some((item) => item.id === this.librarySelected)) {
+            this.librarySelected = null;
+        }
+        const key = `${this.libraryKind}|${this.librarySelected ?? ""}|${this.locked ? 1 : 0}|${assets.map((item) => `${item.id}:${item.kind}:${item.name ?? ""}:${item.url ?? ""}:${item.wrap ?? ""}:${item.source?.length ?? 0}`).join(";")}`;
+        if (key !== this.libraryKey) {
+            this.libraryKey = key;
+            this.libraryBody.replaceChildren();
+            if (assets.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "lse-lib-empty";
+                empty.textContent = t("ui.assetEmpty");
+                this.libraryBody.append(empty);
+            } else {
+                for (const asset of assets) this.libraryBody.append(this.libraryCard(asset));
+            }
+            if (!this.locked) this.libraryBody.append(this.libraryAddCard());
+        }
+        this.paintLibraryDetail();
+    }
+
+    private libraryCard(asset: SceneAsset): HTMLElement {
+        const card = document.createElement("div");
+        card.className = asset.id === this.librarySelected ? "lse-lib-card on" : "lse-lib-card";
+        const frame = document.createElement("div");
+        frame.className = "lse-lib-frame";
+        const title = document.createElement("b");
+        const note = document.createElement("small");
+        if (asset.kind === "image" && asset.url) {
+            const preview = previewUrl(asset.url);
+            if (preview) {
+                const img = document.createElement("img");
+                img.alt = "";
+                img.src = preview;
+                frame.append(img);
+            } else frame.textContent = t("dock.untrusted");
+            title.textContent = assetCaption(asset, imageCaption(asset.url, []));
+            note.textContent = t("ui.assetImage");
+            card.title = asset.name || asset.url;
+        } else if (asset.kind === "model") {
+            frame.textContent = t("kind.model");
+            title.textContent = assetCaption(asset, asset.url ? imageCaption(asset.url, []) : t("kind.model"));
+            note.textContent = t("ui.assetModel");
+            card.title = asset.name || asset.url || "";
+        } else {
+            const source = this.shaderAssetSource(asset);
+            if (source) {
+                const pre = document.createElement("pre");
+                pre.textContent = source.slice(0, 180);
+                frame.append(pre);
+            } else frame.textContent = t("kind.post");
+            title.textContent = assetCaption(asset, shaderCaption(asset.url, source));
+            note.textContent = t("ui.assetShader");
+            card.title = asset.name || asset.url || source.slice(0, 240);
+        }
+        card.append(frame, title, note);
+        card.onclick = () => {
+            this.librarySelected = asset.id;
+            this.libraryKey = "";
+            this.libraryDetailKey = "";
+            this.paintLibrary();
+        };
+        return card;
+    }
+
+    private libraryAddCard(): HTMLElement {
+        const card = document.createElement("div");
+        card.className = "lse-lib-card lse-lib-add";
+        card.title = t("ui.assetAdd");
+        const frame = document.createElement("div");
+        frame.className = "lse-lib-frame";
+        frame.textContent = "+";
+        const title = document.createElement("b");
+        title.textContent = t("picker.create");
+        const note = document.createElement("small");
+        note.textContent = this.libraryKind === "all" ? t("ui.assetAdd") : t(this.libraryKind === "image" ? "ui.assetImage" : this.libraryKind === "model" ? "ui.assetModel" : "ui.assetShader");
+        card.append(frame, title, note);
+        card.onclick = () => this.openLibraryCreate();
+        return card;
+    }
+
+    private openLibraryCreate(): void {
+        if (this.locked) {
+            this.message(t("msg.urlSceneReadonly"));
+            return;
+        }
+        if (this.libraryKind === "all") {
+            this.librarySelected = null;
+            this.libraryDetailKey = "";
+            this.paintLibraryKindPick();
+            return;
+        }
+        this.createLibraryAsset(this.libraryKind);
+    }
+
+    private paintLibraryKindPick(): void {
+        this.libraryDetailKey = "create-kind";
+        this.libraryDetail.replaceChildren();
+        const wrap = document.createElement("div");
+        wrap.className = "lse-lib-kinds";
+        wrap.append(hint(t("ui.assetAddKind")));
+        for (const kind of ["image", "model", "shader"] as const) {
+            wrap.append(button(t("ui.newKind", { kind: t(kind === "image" ? "ui.assetImage" : kind === "model" ? "ui.assetModel" : "ui.assetShader") }), () => this.createLibraryAsset(kind)));
+        }
+        this.libraryDetail.append(wrap);
+    }
+
+    private createLibraryAsset(kind: AssetKind): void {
+        if (this.locked) {
+            this.message(t("msg.urlSceneReadonly"));
+            return;
+        }
+        if (kind === "image") {
+            void pickImage("", this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image"), true).then((picked) => {
+                if (!picked?.url) return;
+                const id = this.actions.addLibraryAsset("image", picked.url, "", picked.wrap, picked.created ? (picked.name ?? "") : "");
+                this.selectLibraryAsset(id);
+            });
+            return;
+        }
+        if (kind === "model") {
+            const models = (this.scene?.assets ?? []).filter((item) => item.kind === "model");
+            void pickModel("", models, true).then((picked) => {
+                if (!picked?.url) return;
+                const id = this.actions.addLibraryAsset("model", picked.url, "", "repeat", picked.created ? (picked.name ?? "") : "");
+                this.selectLibraryAsset(id);
+            });
+            return;
+        }
+        const look = this.shaderProfile("mesh");
+        void pickShader({
+            library: this.shaderLibrary(),
+            reserved: look.reserved,
+            profile: look.profile,
+            startCreate: true,
+        }).then((picked) => {
+            if (!picked) return;
+            const id = this.actions.addLibraryAsset("shader", picked.url ?? "", picked.source ?? "", "repeat", picked.created ? (picked.name ?? "") : "");
+            this.selectLibraryAsset(id);
+        });
+    }
+
+    private selectLibraryAsset(id: string): void {
+        if (!id) return;
+        this.librarySelected = id;
+        this.libraryKey = "";
+        this.libraryDetailKey = "";
+        this.paintLibrary();
+    }
+
+    private paintLibraryDetail(): void {
+        if (this.libraryDetail.contains(document.activeElement)) return;
+        if (this.libraryDetailKey === "create-kind" && !this.librarySelected) return;
+        const asset = this.scene?.assets?.find((item) => item.id === this.librarySelected) ?? null;
+        const source = asset?.kind === "shader" ? this.shaderAssetSource(asset) : "";
+        const key = asset ? `${asset.id}:${asset.kind}:${asset.name ?? ""}:${asset.url ?? ""}:${asset.wrap ?? ""}:${source.length}:${this.locked ? 1 : 0}` : "none";
+        if (key === this.libraryDetailKey) return;
+        this.libraryDetailKey = key;
+        this.libraryDetail.replaceChildren();
+        if (!asset) {
+            this.libraryDetail.append(hint(t("ui.pickAsset")));
+            return;
+        }
+        const fields: HTMLElement[] = [];
+        const assetName = input(t("ui.assetName"));
+        assetName.value = asset.name ?? "";
+        assetName.maxLength = 24;
+        assetName.readOnly = this.locked;
+        assetName.onchange = () => this.actions.setAssetName(asset.id, assetName.value);
+        fields.push(labeled(t("ui.assetName"), assetName));
+        if (asset.kind !== "shader") {
+            const url = input(t("ui.url"));
+            url.type = "url";
+            url.value = asset.url ?? "";
+            url.readOnly = this.locked;
+            url.onchange = () => this.actions.setAssetUrl(asset.id, url.value);
+            fields.push(labeled(t("ui.url"), url));
+        }
+        if (asset.kind === "image") {
+            const wrap = choice({ repeat: t("wrap.repeat"), clamp: t("wrap.clamp"), mirror: t("wrap.mirror") }, asset.wrap ?? "repeat");
+            wrap.disabled = this.locked;
+            wrap.onchange = () => this.actions.setAssetWrap(asset.id, wrap.value as WrapMode);
+            fields.push(labeled(t("ui.wrapMode"), wrap));
+        }
+        if (asset.kind === "shader") {
+            fields.push(this.shaderCode(
+                source,
+                (text) => this.actions.setAssetShader(asset.id, text),
+                undefined,
+                asset.url ?? "",
+                (url) => this.actions.setAssetShaderUrl(asset.id, url),
+            ));
+        }
+        const actions = document.createElement("div");
+        actions.className = "lse-lib-actions";
+        if (asset.url) {
+            actions.append(button(t("ui.openUrl"), () => this.openAssetUrl(asset.url ?? ""), "primary"));
+        }
+        if (asset.url && !previewUrl(asset.url)) {
+            const domain = trustDomain(asset.url);
+            if (domain) {
+                actions.append(button(t("dock.trust"), () => {
+                    askTrust(domain, () => {
+                        addTrustedHost(domain);
+                        this.libraryKey = "";
+                        this.libraryDetailKey = "";
+                        this.paintLibrary();
+                    });
+                }));
+            }
+        }
+        this.libraryDetail.append(section(t("ui.assetProps"), ...fields, ...(actions.childNodes.length ? [actions] : [])));
+        if (!this.locked) return;
+        for (const field of Array.from(this.libraryDetail.querySelectorAll("input, select, textarea"))) {
+            if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.readOnly = true;
+            if (field instanceof HTMLSelectElement) field.disabled = true;
+        }
+    }
+
+    private shaderAssetSource(asset: SceneAsset): string {
+        if (asset.source?.trim()) return asset.source;
+        if (this.scene?.envRef === asset.id) return this.scene.env ?? "";
+        return this.scene?.nodes.find((node) => node.shaderRef === asset.id)?.shader ?? "";
+    }
+
+    private openAssetUrl(url: string): void {
+        const href = onlineAsset(url.trim());
+        if (!href) return;
+        const opened = window.open(href, "_blank");
+        if (!opened) {
+            this.message(t("ui.popupBlocked"));
+            return;
+        }
+        opened.opener = null;
+    }
+
     private chooseTool(mode: "translate" | "rotate" | "scale"): void {
         this.toolMode = mode;
         this.actions.setMode(mode);
         for (const [key, item] of this.toolButtons) item.classList.toggle("on", key === mode);
     }
 
-    sync(scene: SceneData | null, selected: string | null): void {
+    setHistory(canUndo: boolean, canRedo: boolean): void {
+        this.undoBtn.disabled = !canUndo;
+        this.redoBtn.disabled = !canRedo;
+    }
+
+    /** 撤销换过整份草稿后，让列表和检查器按新数据重画。 */
+    forgetInspector(): void {
+        this.listKey = "";
+        this.inspectorKey = "";
+        this.libraryKey = "";
+        this.libraryDetailKey = "";
+    }
+
+    markUsageDirty(): void {
+        this.usageDirty = true;
+        this.usageDue = performance.now() + 1000;
+    }
+
+    /** 标题上的占用是压缩后的整段房间更新。连续 1 秒没有新修改才重算。 */
+    private showUsage(book: RoomBook): void {
+        if (!this.usageDirty) return;
+        const now = performance.now();
+        if (!this.usageDue) this.usageDue = now + 1000;
+        if (now < this.usageDue) return;
+        const used = roomUpdateBytes(book);
+        const kb = used / 1000;
+        const shown = kb >= 10 ? kb.toFixed(0) : kb.toFixed(1);
+        const text = `${shown} / ${MAX_ROOM_PACKET_BYTES / 1000} KB`;
+        if (this.usage.textContent !== text) this.usage.textContent = text;
+        this.usage.classList.toggle("over", used > MAX_ROOM_PACKET_BYTES);
+        this.usage.title = t("ui.packet", { used, max: MAX_ROOM_PACKET_BYTES });
+        this.usageDirty = false;
+        this.usageDue = 0;
+    }
+
+    syncAssets(items: EditorAsset[]): void {
+        if (!this.editing) return;
+        const pending = items.filter((item) => item.state !== "ready");
+        const key = pending.map((item) => `${item.state}|${item.label}|${item.url}`).join(";");
+        this.assets.classList.toggle("on", pending.length > 0);
+        if (key === this.assetKey) return;
+        this.assetKey = key;
+        this.assets.replaceChildren();
+        if (pending.length === 0) return;
+        const title = document.createElement("div");
+        title.className = "lse-assets-title";
+        title.textContent = t("ui.pendingAssets");
+        this.assets.append(title);
+        for (const item of pending) {
+            const row = document.createElement("div");
+            row.className = "lse-asset bad";
+            const name = document.createElement("span");
+            name.className = "lse-asset-name";
+            name.textContent = item.label;
+            name.title = item.url;
+            const state = document.createElement("span");
+            state.className = "lse-asset-state";
+            state.textContent = item.state === "failed" ? t("dock.failed")
+                : item.state === "blocked" ? t("dock.untrusted")
+                : t("dock.loading");
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "lse-retry";
+            retry.textContent = t("dock.retry");
+            retry.onclick = () => this.actions.retryAsset(item.url);
+            const drop = document.createElement("button");
+            drop.type = "button";
+            drop.className = "lse-drop";
+            drop.textContent = t("dock.delete");
+            drop.onclick = () => askDropAsset(this.actions.assetRefs(item.url), () => this.actions.deleteAsset(item.url));
+            row.append(name, state, retry, drop);
+            this.assets.append(row);
+        }
+    }
+
+    sync(book: RoomBook | null, scene: SceneData | null, currentId: string | null, selected: string | null): void {
+        this.book = book;
+        this.currentId = currentId;
         this.scene = scene;
-        if (!this.editing || !scene) return;
+        if (!this.editing || !book || !scene) return;
+        const currentSlot = book.scenes.find((item) => item.id === currentId);
+        this.locked = Boolean(currentSlot?.url);
+        this.root.classList.toggle("lse-locked", this.locked);
+        this.showUsage(book);
         this.tree = scene.nodes;
+        this.paintLibrary();
         const listKey = [
+            book.main,
+            currentId ?? "",
+            this.locked ? "lock" : "",
+            book.scenes.map((item) => `${item.id}:${item.name ?? ""}:${item.url ?? ""}:${item.scene ? 1 : 0}`).join(","),
             scene.spawn ? `${scene.spawn.x.toFixed(1)},${scene.spawn.z.toFixed(1)}` : "",
-            scene.env ? "env" : "",
+            scene.env || scene.envUrl ? "env" : "",
             (scene.envMaps ?? []).map((item) => `${item.name}:${item.url}`).join(","),
             (scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(","),
             ...scene.nodes.map((node) => `${node.id}:${node.parent ?? ""}:${node.kind}:${node.role}:${node.url}:${node.shape ?? ""}:${node.light ?? ""}:${node.name ?? ""}:${node.materialType ?? ""}:${node.textStyle?.text ?? ""}`),
@@ -487,10 +996,12 @@ export class EditorPanel {
         }
         const node = scene.nodes.find((item) => item.id === selected);
         const hasRoom = scene.nodes.some((item) => isRoomKind(item.kind));
+        const slot = book.scenes.find((item) => item.id === selected);
         const inspectorKey = this.setupStep ? `setup:${this.setupStep}`
-            : !selected ? `settings:${scene.mode ?? "free"}:${hasRoom ? 1 : 0}:${scene.pitch ?? ""}:${scene.fov ?? ""}:${declSig(scene.env ?? "", ENV_RESERVED)}:${urlSig(scene.envMaps)}:${(scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}`
+            : !selected ? `book:${book.main}:${book.scenes.length}`
+            : slot ? `slot:${slot.id}:${slot.name ?? ""}:${slot.url ?? ""}:${book.main}:${scene.mode ?? "free"}:${hasRoom ? 1 : 0}:${scene.pitch ?? ""}:${scene.fov ?? ""}:${scene.envUrl ?? ""}:${declSig(scene.env ?? "", ENV_RESERVED)}:${urlSig(scene.envMaps)}:${(scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}:${(scene.assets ?? []).map((item) => `${item.id}:${item.name ?? ""}`).join(",")}`
             : selected === SPAWN_ID ? `spawn:${scene.spawn ? 1 : 0}`
-            : node ? `${node.id}:${node.role}:${node.frontClosed ? 1 : 0}:${node.frontColor ?? ""}:${node.shape ?? ""}:${node.light ?? ""}:${node.url}:${node.farUrl ?? ""}:${node.farDistance ?? ""}:${node.facing}:${node.name ?? ""}:${node.materialType ?? ""}:${declSig(node.shader ?? "", reservedFor(node.kind))}:${urlSig(node.maps)}:${(scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}:${node.blocks?.length ?? 0}:${node.corners?.map((point) => `${point.u.toFixed(3)},${point.v.toFixed(3)}`).join(";") ?? ""}` : "missing";
+            : node ? `${node.id}:${node.role}:${node.frontClosed ? 1 : 0}:${node.frontColor ?? ""}:${node.shape ?? ""}:${node.light ?? ""}:${node.url}:${node.farUrl ?? ""}:${node.farDistance ?? ""}:${node.facing}:${node.name ?? ""}:${node.materialType ?? ""}:${node.shaderUrl ?? ""}:${declSig(node.shader ?? "", reservedFor(node.kind))}:${urlSig(node.maps)}:${(scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}:${(scene.assets ?? []).map((item) => `${item.id}:${item.name ?? ""}`).join(",")}:${node.blocks?.length ?? 0}:${node.corners?.map((point) => `${point.u.toFixed(3)},${point.v.toFixed(3)}`).join(";") ?? ""}` : "missing";
         if (this.holdInspector) {
             if (!this.anchorReady) {
                 this.anchorReady = true;
@@ -503,6 +1014,7 @@ export class EditorPanel {
         if (inspectorKey !== this.inspectorKey) {
             this.inspectorKey = inspectorKey;
             this.renderInspector(scene, selected);
+            this.paintLockedInspector();
         }
         if (selected === SPAWN_ID && scene.spawn) {
             const spawn = scene.spawn;
@@ -515,30 +1027,43 @@ export class EditorPanel {
     private addBar(): HTMLElement {
         const wrap = document.createElement("div");
         wrap.className = "lse-add";
-        const add = button("添加节点", () => {
+        const add = button(t("ui.addNode"), () => {
+            if (this.locked) {
+                this.message(t("msg.urlSceneReadonly"));
+                return;
+            }
             this.fillAddMenu();
             this.addMenu.style.display = this.addMenu.style.display === "none" ? "flex" : "none";
         }, "primary");
+        this.addBtn = add;
+        const addScene = button(t("ui.newScene"), () => {
+            this.holdInspector = false;
+            this.actions.select(null);
+            this.setupStep = null;
+            this.inspectorKey = "";
+            if (this.book && this.scene) this.renderInspector(this.scene, null);
+        });
+        addScene.classList.add("lse-keep");
         this.addMenu.className = "lse-menu";
         this.fillAddMenu();
-        wrap.append(add, this.addMenu);
+        wrap.append(add, addScene, this.addMenu);
         return wrap;
     }
 
     private fillAddMenu(): void {
         const profile = modeOf(this.scene?.mode);
         this.addMenu.replaceChildren();
-        for (const [kind, label, note] of ADD_KINDS) {
+        for (const kind of ADD_KIND_IDS) {
             if (!canAdd(profile.id, kind)) continue;
             const item = document.createElement("button");
             item.type = "button";
             item.className = "lse-menu-item";
             const name = document.createElement("span");
-            name.textContent = label;
+            name.textContent = kindLabel(kind);
             const meta = document.createElement("small");
-            meta.textContent = profile.flatEdit && kind === "image" ? "叠在背景图上"
-                : profile.flatEdit && kind === "text" ? "叠在背景上，字排进框里"
-                : note;
+            meta.textContent = profile.flatEdit && kind === "image" ? t("add.imageFlat")
+                : profile.flatEdit && kind === "text" ? t("add.textFlat")
+                : t(ADD_NOTE[kind]);
             item.append(name, meta);
             item.onclick = (event) => {
                 event.stopPropagation();
@@ -557,88 +1082,124 @@ export class EditorPanel {
         this.inspectorKey = `add:${kind}`;
         const fields: HTMLElement[] = [];
         if (kind === "mesh") {
-            const shape = choice(SHAPE_LABEL, "box");
+            const shape = choice(shapeLabels(), "box");
             const role = roleSelect("prop");
-            fields.push(labeled("形状", shape), labeled("用途", role));
-            fields.push(hint("边长为 1 米。平面默认竖着，要铺在地上就把旋转的 X 设为 -90。"));
-            fields.push(button("添加", () => this.actions.addMesh(shape.value as MeshShape, role.value as NodeRole), "primary"));
+            fields.push(labeled(t("ui.shape"), shape), labeled(t("ui.role"), role));
+            fields.push(hint(t("ui.meshHint")));
+            fields.push(button(t("ui.add"), () => this.actions.addMesh(shape.value as MeshShape, role.value as NodeRole), "primary"));
         } else if (kind === "light") {
-            const light = choice(LIGHT_LABEL, "point");
-            fields.push(labeled("类型", light));
-            fields.push(hint("平行光和聚光默认朝下，用旋转来对准。没有阴影。"));
-            fields.push(button("添加", () => this.actions.addLight(light.value as LightType), "primary"));
+            const light = choice(lightLabels(), "point");
+            fields.push(labeled(t("ui.type"), light));
+            fields.push(hint(t("ui.lightHint")));
+            fields.push(button(t("ui.add"), () => this.actions.addLight(light.value as LightType), "primary"));
         } else if (kind === "post") {
-            fields.push(hint("添加后自带粉色染色示例。它染整幅左侧画面，播放时连角色一起。多个后处理按列表从上往下叠。"));
-            fields.push(button("添加", () => this.actions.addPost(), "primary"));
+            fields.push(hint(t("ui.postAddHint")));
+            fields.push(button(t("ui.add"), () => this.actions.addPost(), "primary"));
         } else if (kind === "text") {
             const area = document.createElement("textarea");
             area.className = "lse-text";
-            area.placeholder = "输入文字";
-            area.value = "文字";
+            area.placeholder = t("ui.textPlaceholder");
+            area.value = t("kind.text");
             area.oninput = () => {
                 const next = cleanText(area.value);
                 if (area.value !== next) area.value = next;
             };
             fields.push(area);
-            fields.push(hint("字体和原作图形设置是同一套。添加后可以改粗体、斜体、对齐、颜色和描边。字会在文字框里自动换行。"));
-            fields.push(button("添加", () => this.actions.addText(area.value), "primary"));
+            fields.push(hint(t("ui.textAddHint")));
+            fields.push(button(t("ui.add"), () => this.actions.addText(area.value), "primary"));
         } else if (kind === "model") {
-            const url = input("模型网址");
-            const role = roleSelect("prop");
-            fields.push(labeled("网址", url), labeled("用途", role));
-            fields.push(button("添加", () => this.actions.addModel(url.value.trim(), role.value as NodeRole), "primary"));
-        } else {
-            const chosen = { url: "" };
-            const slot = this.imageSlot("", (url) => {
+            const chosen = { url: "", name: "" };
+            fields.push(this.modelSlot("", (url, name) => {
                 chosen.url = url;
-                if ((kind === "roomBox" || kind === "fixedRoom") && url) this.actions.addRoom(url, kind);
-            }, kind === "skybox" ? "添加全景图" : isRoomKind(kind) ? "添加背景图" : "添加图片", "从房间、背景、衣服、地图或图标里选，或填一个新地址");
+                chosen.name = name ?? "";
+            }));
+            const role = roleSelect("prop");
+            fields.push(labeled(t("ui.role"), role));
+            fields.push(button(t("ui.add"), () => {
+                this.actions.addModel(chosen.url, role.value as NodeRole);
+                if (chosen.name) this.actions.namePickedAsset("model", chosen.url, "", chosen.name);
+            }, "primary"));
+        } else {
+            const chosen = { url: "", name: "" };
+            const slot = this.imageSlot("", (url, name) => {
+                chosen.url = url;
+                chosen.name = name ?? "";
+                if ((kind === "roomBox" || kind === "fixedRoom") && url) {
+                    this.actions.addRoom(url, kind);
+                    if (chosen.name) this.actions.namePickedAsset("image", url, "", chosen.name);
+                }
+            }, kind === "skybox" ? t("ui.addPanorama") : isRoomKind(kind) ? t("ui.addBackdrop") : t("ui.addImage"), t("ui.pickImage"));
             fields.push(slot);
             if (kind === "image") {
                 if (modeOf(this.scene?.mode).flatEdit) {
-                    fields.push(hint("画在背景图上，压在角色下面。位置和大小按背景图计算。"));
-                    fields.push(button("添加", () => this.actions.addImage(chosen.url, "prop"), "primary"));
+                    fields.push(hint(t("ui.flatImageHint")));
+                    fields.push(button(t("ui.add"), () => {
+                        this.actions.addImage(chosen.url, "prop");
+                        if (chosen.name) this.actions.namePickedAsset("image", chosen.url, "", chosen.name);
+                    }, "primary"));
                 } else {
                     const role = roleSelect("prop");
-                    fields.push(labeled("用途", role));
-                    fields.push(button("添加", () => this.actions.addImage(chosen.url, role.value as NodeRole), "primary"));
+                    fields.push(labeled(t("ui.role"), role));
+                    fields.push(button(t("ui.add"), () => {
+                        this.actions.addImage(chosen.url, role.value as NodeRole);
+                        if (chosen.name) this.actions.namePickedAsset("image", chosen.url, "", chosen.name);
+                    }, "primary"));
                 }
             } else if (kind === "roomBox") {
-                fields.push(hint("接下来标远处墙面的左上、左下、右上、右下。图会折成房间，近边开口。"));
-                fields.push(button("配置房间盒", () => this.actions.addRoom(chosen.url, "roomBox"), "primary"));
+                fields.push(hint(t("ui.roomBoxNext")));
+                fields.push(button(t("ui.configRoomBox"), () => {
+                    this.actions.addRoom(chosen.url, "roomBox");
+                    if (chosen.name) this.actions.namePickedAsset("image", chosen.url, "", chosen.name);
+                }, "primary"));
             } else if (kind === "fixedRoom") {
-                fields.push(hint("接下来标地面的左上、右上、右下、左下。背景图会原样铺满画面。"));
-                fields.push(button("配置房间背景", () => this.actions.addRoom(chosen.url, "fixedRoom"), "primary"));
+                fields.push(hint(t("ui.fixedNext")));
+                fields.push(button(t("ui.configFixed"), () => {
+                    this.actions.addRoom(chosen.url, "fixedRoom");
+                    if (chosen.name) this.actions.namePickedAsset("image", chosen.url, "", chosen.name);
+                }, "primary"));
             } else {
-                fields.push(hint("贴图包住整个场景，绕竖直轴旋转。"));
-                fields.push(button("添加天空盒", () => this.actions.addSky(chosen.url), "primary"));
+                fields.push(hint(t("ui.skyHint")));
+                fields.push(button(t("ui.addSky"), () => {
+                    this.actions.addSky(chosen.url);
+                    if (chosen.name) this.actions.namePickedAsset("image", chosen.url, "", chosen.name);
+                }, "primary"));
             }
         }
-        this.inspector.append(section(`新建${KIND_LABEL[kind]}`, ...fields));
+        this.inspector.append(section(t("ui.newKind", { kind: kindLabel(kind) }), ...fields));
     }
 
     private renderList(scene: SceneData, selected: string | null): void {
         this.list.replaceChildren();
-        const sceneOpen = !this.collapsed.has(SCENE_ROOT);
-        this.list.append(this.row({
-            id: SCENE_ROOT,
-            kind: "scene",
-            title: "场景",
-            detail: scene.env ? "环境着色器" : "",
-            depth: 0,
-            parentId: null,
-            index: 0,
-            hasChildren: true,
-            selected: false,
-        }));
-        if (!sceneOpen) return;
+        const book = this.book;
+        if (!book) return;
+        book.scenes.forEach((slot, index) => {
+            const current = slot.id === this.currentId;
+            const open = current && !this.collapsed.has(slot.id);
+            const main = slot.id === book.main;
+            this.list.append(this.row({
+                id: slot.id,
+                kind: "slot",
+                title: slot.name?.trim() || t("ui.scene"),
+                detail: [main ? t("ui.mainScene") : "", current ? t("ui.editingNow") : "", slot.url ? t("ui.sceneUrl") : ""].filter(Boolean).join(" · "),
+                depth: 0,
+                parentId: null,
+                index,
+                hasChildren: current,
+                selected: selected === slot.id,
+            }));
+            if (!open) return;
+            this.renderSceneNodes(scene, selected);
+        });
+    }
+
+    private renderSceneNodes(scene: SceneData, selected: string | null): void {
         if (!modeOf(scene.mode).flatEdit) this.list.append(this.row({
             id: SPAWN_ID,
             kind: "spawn",
-            title: "入口",
-            detail: scene.spawn ? "已放置" : "整块地面",
+            title: t("ui.entrance"),
+            detail: scene.spawn ? t("ui.placed") : t("ui.wholeFloor"),
             depth: 1,
-            parentId: null,
+            parentId: this.currentId,
             index: 0,
             hasChildren: false,
             selected: selected === SPAWN_ID,
@@ -646,24 +1207,24 @@ export class EditorPanel {
         if (scene.nodes.length === 0) {
             const empty = document.createElement("div");
             empty.className = "lse-empty";
-            empty.textContent = "还没有节点";
+            empty.textContent = t("ui.noNodes");
             this.list.appendChild(empty);
         }
         for (const item of flatten(scene.nodes, null, 1, this.collapsed)) {
-            const kindTitle = item.node.kind === "mesh" ? SHAPE_LABEL[item.node.shape ?? "box"]
-                : item.node.kind === "light" ? LIGHT_LABEL[item.node.light ?? "point"]
-                : KIND_LABEL[item.node.kind];
+            const kindTitle = item.node.kind === "mesh" ? shapeLabels()[item.node.shape ?? "box"]
+                : item.node.kind === "light" ? lightLabels()[item.node.light ?? "point"]
+                : kindLabel(item.node.kind);
             const custom = item.node.name?.trim() ?? "";
             const base = custom ? kindTitle
-                : item.node.kind === "roomBox" ? "开口"
-                : item.node.kind === "fixedRoom" ? "地面"
-                : item.node.kind === "sheet" ? "铺满背景"
-                : item.node.kind === "skybox" ? "全景"
-                : item.node.kind === "light" ? "朝下"
-                : ROLE_LABEL[item.node.role];
+                : item.node.kind === "roomBox" ? t("ui.opening")
+                : item.node.kind === "fixedRoom" ? t("ui.floor")
+                : item.node.kind === "sheet" ? t("ui.fillsBackdrop")
+                : item.node.kind === "skybox" ? t("ui.panorama")
+                : item.node.kind === "light" ? t("ui.aimDown")
+                : roleLabels()[item.node.role];
             const detail = item.node.kind === "text" ? textDetail(item.node)
-                : item.node.kind === "post" ? "整幅画面"
-                : item.node.materialType === "shader" ? `${base} · 自定义Shader`
+                : item.node.kind === "post" ? t("ui.wholePicture")
+                : item.node.materialType === "shader" ? t("ui.customShader", { base })
                 : item.node.materialType === "pbr" ? `${base} · PBR`
                 : base;
             const title = custom || kindTitle;
@@ -720,9 +1281,10 @@ export class EditorPanel {
             if (this.dragId) return;
             this.holdInspector = false;
             this.anchorReady = false;
-            this.actions.select(item.id === SCENE_ROOT ? null : item.id);
+            if (item.kind === "slot") this.actions.selectScene(item.id);
+            else this.actions.select(item.id);
         };
-        if (item.id !== SCENE_ROOT && item.id !== SPAWN_ID) {
+        if (item.id !== SPAWN_ID && item.kind !== "slot" && !this.locked) {
             main.addEventListener("pointerdown", (event) => {
                 if (event.button !== 0) return;
                 this.press = { id: item.id, x: event.clientX, y: event.clientY };
@@ -730,16 +1292,23 @@ export class EditorPanel {
             });
         }
         row.append(twist, main);
-        if (item.id !== SCENE_ROOT) {
-            const del = button("×", () => {
-                this.holdInspector = false;
-                this.anchorReady = false;
-                this.actions.remove(item.id);
-            }, "danger");
-            del.title = "删除";
-            del.setAttribute("aria-label", "删除");
-            row.append(del);
-        }
+        const del = button("×", () => {
+            this.holdInspector = false;
+            this.anchorReady = false;
+            if (item.kind === "slot") {
+                if ((this.book?.scenes.length ?? 0) <= 1) askDeleteScene(() => this.actions.deleteScene());
+                else this.actions.removeSceneSlot(item.id);
+                return;
+            }
+            if (this.locked) {
+                this.message(t("msg.urlSceneReadonly"));
+                return;
+            }
+            this.actions.remove(item.id);
+        }, "danger");
+        del.title = t("ui.delete");
+        del.setAttribute("aria-label", t("ui.delete"));
+        row.append(del);
         return row;
     }
 
@@ -777,7 +1346,7 @@ export class EditorPanel {
             const id = row.dataset.id ?? "";
             if (id === this.dragId) return null;
             if (id === SPAWN_ID) return { parentId: null, index: 0, mode: "before", marker: id };
-            if (id === SCENE_ROOT) {
+            if (this.book?.scenes.some((slot) => slot.id === id)) {
                 const roots = this.tree.filter((node) => !node.parent);
                 return { parentId: null, index: roots.length, mode: "in", marker: id };
             }
@@ -790,7 +1359,7 @@ export class EditorPanel {
         }
         const bounds = this.list.getBoundingClientRect();
         if (y >= bounds.top && y <= bounds.bottom) {
-            return { parentId: null, index: this.tree.filter((node) => !node.parent).length, mode: "after", marker: SCENE_ROOT };
+            return { parentId: null, index: this.tree.filter((node) => !node.parent).length, mode: "after", marker: LIST_ROOT };
         }
         return null;
     }
@@ -807,34 +1376,60 @@ export class EditorPanel {
         }
     }
 
+    private blockLockedEdit(event: Event): void {
+        if (!this.locked) return;
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        if (target.closest(".lse-keep")) return;
+        if (!target.closest("input, select, textarea, button, .lse-slot-main, .lse-choice, .lse-check")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (target instanceof HTMLElement) target.blur();
+        this.message(t("msg.urlSceneReadonly"));
+    }
+
+    private paintLockedInspector(): void {
+        if (!this.locked) return;
+        for (const field of Array.from(this.inspector.querySelectorAll("input, select, textarea"))) {
+            if (field.closest(".lse-keep")) continue;
+            if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.readOnly = true;
+            if (field instanceof HTMLSelectElement) field.disabled = true;
+        }
+    }
+
     private renderInspector(scene: SceneData, selected: string | null): void {
         this.liveInputs.clear();
         this.inspector.replaceChildren();
         if (!selected) {
             if (this.setupStep) this.inspector.append(this.setupForm());
-            else this.inspector.append(this.sceneSettings(scene));
+            else this.inspector.append(this.bookSettings());
+            return;
+        }
+        const slot = this.book?.scenes.find((item) => item.id === selected);
+        if (slot) {
+            this.inspector.append(this.slotSettings(slot), this.sceneSettings(scene));
             return;
         }
         if (selected === SPAWN_ID) {
             const spawn = scene.spawn;
             const body = [
                 hint(spawn
-                    ? "绿框是入口，包住一块地面。没进过地图的人在框里横排，排不下再换下一排。缩放 X、Z 是宽和深，旋转决定横排朝向。按当前地面重放会重新包住整块地面。"
-                    : "还没单独保存入口。绿框包着当前整块地面，没位置的人就在这块地面上排。要缩小范围，先按当前地面放置，再改大小。"),
-                button(spawn ? "按当前地面重放" : "按当前地面放置", () => this.actions.placeSpawn(), "primary"),
+                    ? t("ui.spawnPlaced")
+                    : t("ui.spawnUnset")),
+                button(spawn ? t("ui.refitSpawn") : t("ui.placeSpawn"), () => this.actions.placeSpawn(), "primary"),
             ];
-            body.push(button("按入口重排没位置的人", () => this.actions.resetLineup(), "primary"));
-            body.push(hint("没有地图位置的人，包括没用插件的，按现在的入口从左到右排，排不下再换下一排。已经有位置的人不动。"));
-            if (spawn) body.push(button("清除入口", () => this.actions.clearSpawn()));
+            body.push(button(t("ui.reline"), () => this.actions.resetLineup(), "primary"));
+            body.push(hint(t("ui.relineHint")));
+            if (spawn) body.push(button(t("ui.clearSpawn"), () => this.actions.clearSpawn()));
             const fields = spawn
-                ? [this.transformVectors(SPAWN_ID, { x: spawn.x, y: spawn.y, z: spawn.z }, spawn.rotation, spawn.scale), section("入口", ...body)]
-                : [section("入口", ...body)];
+                ? [this.transformVectors(SPAWN_ID, { x: spawn.x, y: spawn.y, z: spawn.z }, spawn.rotation, spawn.scale), section(t("ui.entrance"), ...body)]
+                : [section(t("ui.entrance"), ...body)];
             this.inspector.append(...fields);
             return;
         }
         const node = scene.nodes.find((item) => item.id === selected);
         if (!node) {
-            this.inspector.append(hint("这个节点已经不在了。"));
+            this.inspector.append(hint(t("ui.nodeGone")));
             return;
         }
         this.inspector.append(this.transformSection(node), this.detailSection(node));
@@ -844,7 +1439,105 @@ export class EditorPanel {
         if (this.setupStep === "background") return this.backgroundForm(true);
         if (this.setupStep === "sheet") return this.sheetForm(true);
         const cards = MODE_ORDER.map((id) => this.choiceCard(MODES[id].label, MODES[id].summary, () => this.actions.setSceneMode(id)));
-        return section("选择场景模式", hint("创建之后，点左侧「场景」还能改。"), ...cards);
+        return section(t("ui.chooseMode"), hint(t("ui.chooseModeHint")), this.newSceneForm(), ...cards);
+    }
+
+    private bookSettings(): HTMLElement {
+        const wrap = document.createElement("div");
+        wrap.style.display = "contents";
+        const fields: HTMLElement[] = [hint(t("ui.bookHint"))];
+        if (this.book) {
+            for (const slot of this.book.scenes) {
+                const name = slot.name?.trim() || t("ui.scene");
+                const mark = slot.id === this.book.main ? t("ui.mainScene") : t("ui.switchScene");
+                fields.push(button(`${name} · ${mark}`, () => this.actions.selectScene(slot.id), slot.id === this.currentId ? "primary" : "ghost"));
+            }
+        }
+        wrap.append(section(t("ui.roomScenes"), ...fields), this.newSceneForm());
+        return wrap;
+    }
+
+    private newSceneForm(): HTMLElement {
+        const name = input(t("ui.sceneName"));
+        const url = input(t("ui.sceneUrlHint"));
+        url.type = "url";
+        const source = document.createElement("div");
+        source.className = "lse-source";
+        let fromUrl = false;
+        const emptyBtn = button(t("ui.emptyScene"), () => {
+            fromUrl = false;
+            paint();
+        });
+        emptyBtn.classList.add("lse-keep");
+        const urlBtn = button(t("ui.urlScene"), () => {
+            fromUrl = true;
+            paint();
+        });
+        urlBtn.classList.add("lse-keep");
+        source.append(emptyBtn, urlBtn);
+        const urlField = labeled(t("ui.sceneJsonUrl"), url);
+        const urlNote = hint(t("ui.sceneUrlNote"));
+        const paint = (): void => {
+            emptyBtn.classList.toggle("on", !fromUrl);
+            urlBtn.classList.toggle("on", fromUrl);
+            urlField.hidden = !fromUrl;
+            urlNote.hidden = !fromUrl;
+        };
+        paint();
+        return section(
+            t("ui.newScene"),
+            labeled(t("ui.name"), name),
+            source,
+            urlField,
+            urlNote,
+            hint(t("ui.newSceneHint")),
+            (() => {
+                const create = button(t("ui.newScene"), () => {
+                    if (fromUrl && !url.value.trim()) {
+                        this.message(t("ui.needSceneUrl"));
+                        return;
+                    }
+                    this.actions.addScene(name.value, fromUrl ? url.value : "");
+                }, "primary");
+                create.classList.add("lse-keep");
+                name.classList.add("lse-keep");
+                url.classList.add("lse-keep");
+                return create;
+            })(),
+        );
+    }
+
+    private slotSettings(slot: SceneSlot): HTMLElement {
+        const name = input(t("ui.sceneName"));
+        name.value = slot.name ?? "";
+        name.readOnly = Boolean(slot.url);
+        name.onchange = () => this.actions.setSceneName(slot.id, name.value);
+        const fields: HTMLElement[] = [labeled(t("ui.name"), name)];
+        if (slot.url) {
+            const url = input(t("ui.sceneUrlHint"));
+            url.type = "url";
+            url.value = slot.url;
+            url.readOnly = true;
+            fields.push(labeled(t("ui.sceneJsonUrl"), url), hint(t("ui.urlSceneReadonly")));
+        }
+        if (this.book?.main === slot.id) fields.push(hint(t("ui.mainSceneNow")));
+        else {
+            const mainBtn = button(t("ui.setMainScene"), () => this.actions.setMainScene(slot.id), "primary");
+            mainBtn.classList.add("lse-keep");
+            fields.push(mainBtn);
+        }
+        const transferBtn = button(t("ui.transfer"), () => {
+            if (!this.scene) return;
+            openSceneTransfer(() => sceneText(this.scene as SceneData), (scene) => this.actions.replaceScene(scene));
+        });
+        transferBtn.classList.add("lse-keep");
+        fields.push(transferBtn);
+        if ((this.book?.scenes.length ?? 0) > 1) {
+            const del = button(t("ui.deleteThisScene"), () => this.actions.removeSceneSlot(slot.id), "danger");
+            del.classList.add("lse-keep");
+            fields.push(del);
+        }
+        return section(t("ui.sceneSlot"), ...fields);
     }
 
     private sceneSettings(scene: SceneData): HTMLElement {
@@ -853,52 +1546,62 @@ export class EditorPanel {
         const select = choice(labels, profile.id);
         select.onchange = () => this.actions.setSceneMode(select.value as SceneMode);
         const fields: HTMLElement[] = [
-            labeled("场景模式", select),
+            labeled(t("ui.sceneMode"), select),
             hint(profile.hint),
         ];
         if (profile.background === "fixedRoom" && !scene.nodes.some((node) => node.kind === "fixedRoom")) {
-            fields.push(hint("固定视角要加一个房间背景。"), this.backgroundForm(false));
+            fields.push(hint(t("ui.needFixed")), this.backgroundForm(false));
         }
         if (profile.background === "sheet" && !scene.nodes.some((node) => node.kind === "sheet")) {
-            fields.push(hint("先放一张背景图。"), this.sheetForm(false));
+            fields.push(hint(t("ui.needSheet")), this.sheetForm(false));
         }
         const env = this.envShader(scene);
-        const enabled = Boolean(scene.env?.trim());
+        const enabled = Boolean(scene.env?.trim() || scene.envUrl);
         env.hidden = !enabled;
         const toggle = document.createElement("input");
         toggle.type = "checkbox";
         toggle.checked = enabled;
         toggle.onchange = () => {
             env.hidden = !toggle.checked;
-            if (!toggle.checked) this.actions.setEnv("");
+            if (!toggle.checked) {
+                this.actions.setEnvUrl("");
+                this.actions.setEnv("");
+            }
         };
         const useEnv = document.createElement("label");
         useEnv.className = "lse-check";
-        useEnv.append(toggle, document.createTextNode("使用环境着色器"));
+        useEnv.append(toggle, document.createTextNode(t("ui.useEnv")));
         if (profile.ownsView) fields.push(useEnv);
         const wrap = document.createElement("div");
         wrap.style.display = "contents";
-        wrap.append(section("场景设置", ...fields), ...(profile.ownsView ? [env] : []));
+        wrap.append(section(t("ui.sceneSettings"), ...fields), ...(profile.ownsView ? [env] : []));
         return wrap;
     }
 
     private envShader(scene: SceneData): HTMLElement {
+        const look = this.shaderProfile("env");
         return section(
-            "环境着色器",
-            this.shaderCode(scene.env ?? "", (text) => this.actions.setEnv(text), { label: "填入示例", text: ENV_SAMPLE }),
+            t("ui.envShader"),
+            this.shaderSlot(scene.envUrl ?? "", scene.env ?? "", { ...look, sample: ENV_SAMPLE }, (url, source, name) => this.actions.bindEnvShader(url, source, name)),
             this.shaderParams(scene.env ?? "", ENV_RESERVED, () => this.scene?.envMaps ?? [], (maps) => this.actions.setEnvMaps(maps)),
         );
     }
 
-    private shaderCode(value: string, onCommit: (text: string) => void, fill?: { label: string; text: string }): HTMLElement {
+    private shaderCode(value: string, onCommit: (text: string) => void, fill?: { label: string; text: string }, url = "", onUrl?: (url: string) => void): HTMLElement {
+        const remote = Boolean(url.trim());
         const area = document.createElement("textarea");
         area.className = "lse-code";
         area.spellcheck = false;
         area.wrap = "off";
-        area.placeholder = "片段着色器";
+        area.placeholder = t("ui.shaderPlaceholder");
         area.value = value;
+        area.readOnly = remote;
         const count = hint(`${area.value.length} / ${MAX_ENV_SHADER}`);
         const commit = (): void => {
+            if (remote) {
+                this.message(t("msg.shaderUrlReadonly"));
+                return;
+            }
             if (area.value.length > MAX_ENV_SHADER) area.value = area.value.slice(0, MAX_ENV_SHADER);
             count.textContent = `${area.value.length} / ${MAX_ENV_SHADER}`;
             onCommit(area.value);
@@ -916,20 +1619,43 @@ export class EditorPanel {
             })
             : null;
         actions.append(
-            button("应用", commit, "primary"),
+            button(t("ui.apply"), commit, "primary"),
             ...(fillIn ? [fillIn] : []),
-            button("清空", () => {
+            button(t("ui.clear"), () => {
                 area.value = "";
                 commit();
             }),
         );
-        const guide = button("编写指南", () => {
-            if (!openShaderGuide()) this.message("浏览器拦住了指南窗口，允许本页弹出窗口后再试");
+        const guide = button(t("ui.guide"), () => {
+            if (!openShaderGuide()) this.message(t("ui.popupBlocked"));
         });
         const wrap = document.createElement("div");
         wrap.className = "lse-facing";
+        if (onUrl) wrap.append(this.shaderUrlField(url, onUrl));
         wrap.append(guide, area, count, actions);
+        if (remote) wrap.append(hint(t("ui.shaderUrlReadonly")));
         return wrap;
+    }
+
+    private shaderUrlField(url: string, onUrl: (url: string) => void): HTMLElement {
+        const field = input(t("ui.shaderUrlHint"));
+        field.type = "url";
+        field.value = url;
+        field.onchange = () => onUrl(field.value);
+        const box = document.createElement("div");
+        box.append(labeled(t("ui.shaderUrl"), field));
+        if (url && !previewUrl(url)) {
+            const domain = trustDomain(url);
+            if (domain) {
+                const trust = button(t("dock.trust"), () => {
+                    askTrust(domain, () => {
+                        addTrustedHost(domain);
+                    });
+                }, "primary");
+                box.append(trust);
+            }
+        }
+        return box;
     }
 
     private shaderParams(source: string, reserved: ReadonlySet<string>, read: () => ShaderParam[], onChange: (params: ShaderParam[]) => void): HTMLElement {
@@ -946,29 +1672,34 @@ export class EditorPanel {
         const current = read();
         const rows = decls.map((decl) => {
             const saved = current.find((item) => item.name === decl.name);
-            const card = document.createElement("div");
-            card.className = "lse-map";
-            const title = document.createElement("b");
-            title.textContent = decl.label || decl.name;
-            card.append(title);
-            if (decl.label) card.append(hint(decl.name));
-            card.append(this.paramControl(decl, saved, (patch) => save(decl.name, patch)));
-            return card;
+            const row = document.createElement("div");
+            row.className = "lse-param";
+            const alias = document.createElement("span");
+            alias.className = "lse-param-alias";
+            alias.textContent = decl.label;
+            alias.title = decl.label;
+            const name = document.createElement("span");
+            name.className = "lse-param-name";
+            name.textContent = decl.name;
+            name.title = decl.name;
+            const control = document.createElement("div");
+            control.className = "lse-param-ctrl";
+            control.append(this.paramControl(decl, saved, (patch) => save(decl.name, patch)));
+            row.append(alias, name, control);
+            return row;
         });
         const box = document.createElement("div");
         box.className = "lse-facing";
-        box.append(
-            hint(decls.length
-                ? "参数来自着色器里的 uniform。同一行 // 后面是别名，数值还可以再写 [最小, 最大]，配上后旁边出现滑动条。float、int、vec2 是数值，vec3 是颜色，vec4 带透明度，sampler2D 是贴图。"
-                : "在着色器里声明 uniform，点应用后会出现在这里。同一行 // 后面写别名，数值范围写成 [0, 1]。"),
-            ...rows,
-        );
+        box.append(...rows);
         return box;
     }
 
     private paramControl(decl: ShaderDecl, saved: ShaderParam | undefined, onChange: (patch: ShaderParam) => void): HTMLElement {
         if (decl.kind === "sampler2D") {
-            return this.imageSlot(saved?.url ?? "", (url) => onChange({ name: decl.name, url }), "添加贴图", "从房间、背景、衣服、地图或图标里选，或填一个新地址", true);
+            return this.imageSlot(saved?.url ?? "", (url, name) => {
+                onChange({ name: decl.name, url });
+                if (name && url) this.actions.namePickedAsset("image", url, "", name);
+            }, t("ui.addTexture"), t("ui.pickImage"), true);
         }
         if (decl.kind === "vec3" || decl.kind === "vec4") {
             const rgb = (saved?.color ?? "#ffffff").slice(0, 7);
@@ -982,8 +1713,10 @@ export class EditorPanel {
             if (!bar) return color;
             bar.oninput = () => commit(color.value, Number(bar.value));
             const wrap = document.createElement("div");
-            wrap.className = "lse-facing";
-            wrap.append(color, labeled("透明度", bar));
+            wrap.className = "lse-param-ctrl";
+            wrap.append(color, bar);
+            bar.title = t("ui.opacity");
+            bar.setAttribute("aria-label", t("ui.opacity"));
             return wrap;
         }
         const count = decl.kind === "vec2" ? 2 : 1;
@@ -1004,58 +1737,72 @@ export class EditorPanel {
         });
         if (count === 1) return fields[0] ?? document.createElement("div");
         const wrap = document.createElement("div");
-        wrap.className = "lse-facing";
+        wrap.className = "lse-param-ctrl";
         wrap.append(...fields);
         return wrap;
     }
 
     private sheetForm(setup: boolean): HTMLElement {
-        const chosen = { url: "" };
-        const open = (url: string): void => {
+        const chosen = { url: "", name: "" };
+        const open = (url: string, name?: string): void => {
             chosen.url = url;
-            if (url) this.actions.addSheet(url);
+            chosen.name = name ?? "";
+            if (url) {
+                this.actions.addSheet(url);
+                if (chosen.name) this.actions.namePickedAsset("image", url, "", chosen.name);
+            }
         };
         const fields = [
-            this.imageSlot("", open, "添加背景图", "从房间、背景、衣服、地图或图标里选，或填一个新地址"),
-            hint("按原版背景的铺法画在左侧。角色仍是横排。"),
-            button("放上背景图", () => this.actions.addSheet(chosen.url), "primary"),
+            this.imageSlot("", open, t("ui.addBackdrop"), t("ui.pickImage")),
+            hint(t("ui.sheetPlayHint")),
+            button(t("ui.placeSheet"), () => {
+                this.actions.addSheet(chosen.url);
+                if (chosen.name) this.actions.namePickedAsset("image", chosen.url, "", chosen.name);
+            }, "primary"),
         ];
         if (setup) {
             requestAnimationFrame(() => {
                 if (this.setupStep !== "sheet") return;
-                void pickImage("", this.roomImages(), this.scene?.textures ?? []).then((picked) => {
+                void pickImage("", this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image")).then((picked) => {
                     if (!picked) return;
                     this.actions.setTexture(picked.url, picked.wrap);
-                    open(picked.url);
+                    open(picked.url, picked.created ? picked.name : undefined);
                 });
             });
         }
-        return section(setup ? "背景图" : "添加背景图", ...fields);
+        return section(setup ? t("kind.sheet") : t("ui.addBackdrop"), ...fields);
     }
 
     private backgroundForm(setup: boolean): HTMLElement {
-        const chosen = { url: "" };
-        const openRoom = (url: string): void => {
+        const chosen = { url: "", name: "" };
+        const openRoom = (url: string, name?: string): void => {
             chosen.url = url;
-            if (url) this.actions.addRoom(url, "fixedRoom");
+            chosen.name = name ?? "";
+            if (url) {
+                this.actions.addRoom(url, "fixedRoom");
+                if (chosen.name) this.actions.namePickedAsset("image", url, "", chosen.name);
+            }
         };
         const fields = [
-            this.imageSlot("", openRoom, "添加背景图", "从房间、背景、衣服、地图或图标里选，或填一个新地址"),
-            hint("选好背景图会直接进入地面和身高配置。"),
-            button("配置房间背景", () => this.actions.addRoom(chosen.url, "fixedRoom"), "primary"),
+            this.imageSlot("", openRoom, t("ui.addBackdrop"), t("ui.pickImage")),
+            hint(t("ui.fixedEnter")),
+            button(t("ui.configFixed"), () => {
+                this.actions.addRoom(chosen.url, "fixedRoom");
+                if (chosen.name) this.actions.namePickedAsset("image", chosen.url, "", chosen.name);
+            }, "primary"),
         ];
         if (setup) {
             requestAnimationFrame(() => {
                 if (this.setupStep !== "background") return;
-                void pickImage("", this.roomImages(), this.scene?.textures ?? []).then((picked) => {
+                void pickImage("", this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image")).then((picked) => {
                     if (!picked) return;
                     this.actions.setTexture(picked.url, picked.wrap);
-                    openRoom(picked.url);
+                    openRoom(picked.url, picked.created ? picked.name : undefined);
                 });
             });
         }
-        if (setup) fields.push(button("稍后再放背景", () => this.actions.finishSetup()));
-        return section("房间背景", ...fields);
+        if (setup) fields.push(button(t("ui.skipBackdrop"), () => this.actions.finishSetup()));
+        return section(t("kind.fixedRoom"), ...fields);
     }
 
     private choiceCard(title: string, note: string, onClick: () => void): HTMLButtonElement {
@@ -1075,76 +1822,151 @@ export class EditorPanel {
     }
 
     private roomImages(): ImageRef[] {
-        const scene = this.scene;
-        if (!scene) return [];
+        return this.libraryImages();
+    }
+
+    private libraryImages(): ImageRef[] {
         const items: ImageRef[] = [];
-        const seen = new Set<string>();
-        for (const node of scene.nodes) {
-            if (!node.url || node.kind === "model" || node.kind === "light") continue;
-            if (seen.has(node.url)) continue;
-            seen.add(node.url);
-            items.push({ url: node.url, label: `${KIND_LABEL[node.kind]} · ${imageCaption(node.url, [])}` });
+        for (const asset of this.scene?.assets ?? []) {
+            if (asset.kind !== "image" || !asset.url) continue;
+            items.push({ url: asset.url, label: assetCaption(asset, imageCaption(asset.url, [])) });
         }
         return items;
     }
 
-    private imageSlot(url: string, onChange: (url: string) => void, emptyTitle: string, emptyNote: string, allowClear = true): HTMLElement {
-        let current = url;
-        const wrap = document.createElement("div");
-        wrap.className = "lse-slot";
-        const main = document.createElement("button");
-        main.type = "button";
-        main.className = "lse-slot-main";
-        const frame = document.createElement("span");
-        frame.className = "lse-slot-frame";
-        const meta = document.createElement("span");
-        meta.className = "lse-slot-meta";
-        const name = document.createElement("b");
-        const note = document.createElement("small");
-        meta.append(name, note);
-        main.append(frame, meta);
-        const clear = button("×", () => {
-            current = "";
-            onChange("");
-            paint();
+    private shaderLibrary(): SceneAsset[] {
+        return libraryShaders(this.scene?.assets, (asset) => {
+            if (this.scene?.envRef === asset.id) return this.scene.env ?? "";
+            return this.scene?.nodes.find((node) => node.shaderRef === asset.id)?.shader ?? "";
         });
-        clear.classList.add("lse-slot-clear");
-        clear.title = "清空";
-        clear.setAttribute("aria-label", "清空");
-        wrap.append(main, clear);
+    }
+
+    private shaderProfile(kind: SceneNode["kind"] | "env"): { profile: ShaderProfile; reserved: ReadonlySet<string> } {
+        if (kind === "env") return { profile: "env", reserved: ENV_RESERVED };
+        if (kind === "post") return { profile: "post", reserved: reservedFor("post") };
+        if (kind === "fixedRoom" || kind === "sheet") return { profile: "plate", reserved: reservedFor(kind) };
+        return { profile: "object", reserved: reservedFor(kind) };
+    }
+
+    private imageSlot(url: string, onChange: (url: string, name?: string) => void, emptyTitle: string, emptyNote: string, allowClear = true): HTMLElement {
+        let current = url;
+        const host = document.createElement("div");
         const paint = (): void => {
-            frame.replaceChildren();
             const filled = current.length > 0;
-            main.classList.toggle("has", filled);
-            main.title = current || emptyTitle;
-            clear.hidden = !allowClear || !filled;
-            if (!filled) {
-                frame.textContent = "+";
-                name.textContent = emptyTitle;
-                note.textContent = emptyNote;
-                return;
+            const src = filled ? previewUrl(current) : null;
+            let frameNode: HTMLElement | undefined;
+            let frameText = filled ? t("ui.noPreview") : undefined;
+            let note = filled ? t("ui.clickChange") : emptyNote;
+            let trust = false;
+            if (filled && !src) {
+                frameText = t("dock.untrusted");
+                note = t("corner.untrusted");
+                trust = true;
+            } else if (filled && src) {
+                const img = document.createElement("img");
+                img.alt = "";
+                img.src = src;
+                img.onerror = () => {
+                    img.replaceWith(document.createTextNode(t("ui.noPreview")));
+                };
+                frameNode = img;
             }
-            const img = document.createElement("img");
-            img.alt = "";
-            img.src = onlineAsset(current);
-            img.onerror = () => {
-                frame.textContent = "无预览";
-            };
-            frame.append(img);
-            name.textContent = imageCaption(current, this.roomImages());
-            note.textContent = `${WRAP_LABEL[textureWrap(this.scene?.textures, current)]} · 点击更换`;
-        };
-        main.onclick = () => {
-            void pickImage(current, this.roomImages(), this.scene?.textures ?? []).then((next) => {
-                if (!next) return;
-                this.actions.setTexture(next.url, next.wrap);
-                current = next.url;
-                onChange(next.url);
-                paint();
-            });
+            host.replaceChildren(assetSlot({
+                filled,
+                title: filled ? imageCaption(current, this.libraryImages()) : emptyTitle,
+                note,
+                hint: current || emptyTitle,
+                frameText,
+                frameNode,
+                allowClear,
+                trust,
+                onOpen: () => {
+                    void pickImage(current, this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image")).then((next) => {
+                        if (!next) return;
+                        this.actions.setTexture(next.url, next.wrap);
+                        current = next.url;
+                        onChange(next.url, next.created ? next.name : undefined);
+                        paint();
+                    });
+                },
+                onClear: () => {
+                    current = "";
+                    onChange("");
+                    paint();
+                },
+                onTrust: () => {
+                    const domain = trustDomain(current);
+                    if (!domain) return;
+                    askTrust(domain, () => {
+                        addTrustedHost(domain);
+                        paint();
+                    });
+                },
+            }));
         };
         paint();
-        return wrap;
+        return host;
+    }
+
+    private modelSlot(url: string, onChange: (url: string, name?: string) => void): HTMLElement {
+        let current = url;
+        const host = document.createElement("div");
+        const paint = (): void => {
+            const filled = current.length > 0;
+            const asset = findAsset(this.scene?.assets, "model", current);
+            host.replaceChildren(assetSlot({
+                filled,
+                title: filled ? assetCaption(asset, imageCaption(current, [])) : t("ui.addModel"),
+                note: filled ? t("ui.clickChange") : t("ui.pickModel"),
+                hint: current || t("ui.addModel"),
+                frameText: filled ? t("kind.model") : undefined,
+                onOpen: () => {
+                    const models = (this.scene?.assets ?? []).filter((item) => item.kind === "model");
+                    void pickModel(current, models).then((next) => {
+                        if (!next) return;
+                        current = next.url;
+                        onChange(next.url, next.created ? next.name : undefined);
+                        paint();
+                    });
+                },
+                onClear: () => {
+                    current = "";
+                    onChange("");
+                    paint();
+                },
+            }));
+        };
+        paint();
+        return host;
+    }
+
+    private shaderSlot(
+        url: string,
+        source: string,
+        options: Omit<ShaderPickOptions, "currentUrl" | "currentSource" | "library">,
+        onPick: (url: string, source: string, name?: string) => void,
+    ): HTMLElement {
+        const filled = Boolean(url.trim() || source.trim());
+        const asset = findAsset(this.scene?.assets, "shader", url, source);
+        return assetSlot({
+            filled,
+            title: filled ? assetCaption(asset, shaderCaption(url, source)) : t("ui.addShader"),
+            note: filled ? t("ui.clickChange") : t("ui.pickShader"),
+            hint: filled ? assetCaption(asset, shaderCaption(url, source)) : t("ui.addShader"),
+            frameText: filled ? t("ui.assetShader") : undefined,
+            onOpen: () => {
+                void pickShader({
+                    ...options,
+                    currentUrl: url,
+                    currentSource: source,
+                    library: this.shaderLibrary(),
+                }).then((next) => {
+                    if (!next) return;
+                    onPick(next.url ?? "", next.source ?? "", next.created ? next.name : undefined);
+                });
+            },
+            onClear: () => onPick("", ""),
+        });
     }
 
     private transformSection(node: SceneNode): HTMLElement {
@@ -1164,13 +1986,13 @@ export class EditorPanel {
 
     private flatPlacement(node: SceneNode): HTMLElement {
         return section(
-            "在背景上",
+            t("ui.onBackdrop"),
             hint(node.kind === "text"
-                ? "0 到 1，按整张背景计算。拖文字移动，八个方块改文字框，字会在框里重排。上方圆点旋转。"
-                : "0 到 1，按整张背景计算。拖图片移动，八个方块改大小，上方圆点旋转。"),
-            this.pairFields(node.id, "中心", "position", "左右", "x", node.position.x, "上下", "y", node.position.y),
-            this.pairFields(node.id, "大小", "scale", "宽", "x", node.scale.x, "高", "y", node.scale.y),
-            labeled("旋转", this.numberInput(node.id, "rotation", "z", node.rotation.z, true, "1")),
+                ? t("ui.flatTextMove")
+                : t("ui.flatImageMove")),
+            this.pairFields(node.id, t("ui.center"), "position", t("ui.x"), "x", node.position.x, t("ui.y"), "y", node.position.y),
+            this.pairFields(node.id, t("ui.size"), "scale", t("ui.width"), "x", node.scale.x, t("ui.height"), "y", node.scale.y),
+            labeled(t("ui.rotate"), this.numberInput(node.id, "rotation", "z", node.rotation.z, true, "1")),
         );
     }
 
@@ -1194,73 +2016,71 @@ export class EditorPanel {
     }
 
     private nameSection(node: SceneNode): HTMLElement {
-        const field = input("留空则用类型名");
+        const fallback = nextNodeName(this.scene?.nodes ?? [], kindLabel(node.kind), node.id);
+        const field = input(fallback);
         field.maxLength = 24;
         field.value = node.name ?? "";
         field.autocomplete = "off";
         field.onchange = () => this.actions.setName(node.id, field.value.trim());
-        return section("名称", labeled("名称", field));
+        return section(t("ui.name"), labeled(t("ui.name"), field));
     }
 
     private transformVectors(id: string, position: Vec3, rotation: Vec3, scale: Vec3): HTMLElement {
         return section(
-            "变换",
-            this.vecFields(id, "位置", "position", position, false),
-            this.vecFields(id, "旋转", "rotation", rotation, true),
-            this.vecFields(id, "缩放", "scale", scale, false),
+            t("ui.transform"),
+            this.vecFields(id, t("ui.position"), "position", position, false),
+            this.vecFields(id, t("ui.rotate"), "rotation", rotation, true),
+            this.vecFields(id, t("ui.scale"), "scale", scale, false),
         );
     }
 
     private detailSection(node: SceneNode): HTMLElement {
         if (node.kind === "post") {
+            const look = this.shaderProfile("post");
             return section(
-                "后处理",
-                hint("uScene 是当前画面。播放时连角色和名字一起染。背景模式编辑时染的是整张背景，角色还没画上。最后一行写 linearToOutputTexel。"),
-                this.shaderCode(node.shader ?? "", (text) => this.actions.setShader(node.id, text), { label: "填入示例", text: POST_FRAGMENT }),
+                t("kind.post"),
+                this.shaderSlot(node.shaderUrl ?? "", node.shader ?? "", { ...look, sample: postFragment() }, (url, source, name) => this.actions.bindNodeShader(node.id, url, source, name)),
                 this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => node.maps ?? [], (maps) => this.actions.setShaderMaps(node.id, maps)),
             );
         }
-        if (node.kind === "mesh") return section("基本体", ...this.meshFields(node));
-        if (node.kind === "light") return section("灯光", ...this.lightFields(node));
+        if (node.kind === "mesh") return section(t("kind.mesh"), ...this.meshFields(node));
+        if (node.kind === "light") return section(t("kind.light"), ...this.lightFields(node));
         if (node.kind === "text") {
             const fields = [...this.textFields(node)];
             if (!modeOf(this.scene?.mode).flatEdit) fields.push(this.facingField(node));
-            return section("文字", ...fields);
+            return section(t("kind.text"), ...fields);
         }
         const fields: HTMLElement[] = [];
         if (node.kind === "model") {
-            const url = input("模型网址");
-            url.value = node.url;
-            url.onchange = () => this.actions.setUrl(node.id, url.value.trim());
-            fields.push(labeled("网址", url));
+            fields.push(this.modelSlot(node.url, (url, name) => this.actions.setUrl(node.id, url, name)));
         } else {
-            fields.push(this.imageSlot(node.url, (url) => this.actions.setUrl(node.id, url), node.kind === "skybox" ? "添加全景图" : node.kind === "sheet" || isRoomKind(node.kind) ? "添加背景图" : "添加图片", "点击更换"));
+            fields.push(this.imageSlot(node.url, (url, name) => this.actions.setUrl(node.id, url, name), node.kind === "skybox" ? t("ui.addPanorama") : node.kind === "sheet" || isRoomKind(node.kind) ? t("ui.addBackdrop") : t("ui.addImage"), t("ui.clickChange")));
         }
         if (isRoomKind(node.kind)) fields.push(...this.roomFields(node), ...this.surfaceFields(node));
-        else if (node.kind === "skybox") fields.push(hint("全景图绕旋转的 Y 轴转动。"));
+        else if (node.kind === "skybox") fields.push(hint(t("ui.skyTurn")));
         else if (node.kind === "sheet") {
-            fields.push(hint("按原版背景的铺法画在左侧。角色仍是横排。自定义 Shader 和房间背景同一套，直接采 vUv。"));
+            fields.push(hint(t("ui.sheetShader")));
             fields.push(...this.surfaceFields(node));
-        } else if (node.kind === "image" && modeOf(this.scene?.mode).flatEdit) fields.push(hint("画在整张背景上，播放时压在角色下面。"), ...this.surfaceFields(node));
+        } else if (node.kind === "image" && modeOf(this.scene?.mode).flatEdit) fields.push(hint(t("ui.imageUnder")), ...this.surfaceFields(node));
         else if (node.kind === "image") fields.push(this.facingField(node), ...this.objectFields(node), ...this.surfaceFields(node));
         else fields.push(...this.objectFields(node), ...this.surfaceFields(node));
-        return section(KIND_LABEL[node.kind], ...fields);
+        return section(kindLabel(node.kind), ...fields);
     }
 
     private facingField(node: SceneNode): HTMLElement {
         const fixed = modeOf(this.scene?.mode).imageFacing === "billboard";
         const shown = fixed && node.facing !== "plane" ? "camera" : node.facing;
         const select = fixed
-            ? choice({ plane: "面片", camera: "面向相机" } as Record<"plane" | "camera", string>, shown === "upright" ? "camera" : shown)
-            : choice({ plane: "面片", camera: "始终面向相机", upright: "始终水平面向相机" }, node.facing);
+            ? choice({ plane: t("ui.facePlane"), camera: t("ui.faceCamera") } as Record<"plane" | "camera", string>, shown === "upright" ? "camera" : shown)
+            : choice({ plane: t("ui.facePlane"), camera: t("ui.faceAlways"), upright: t("ui.faceUpright") }, node.facing);
         select.onchange = () => this.actions.setFacing(node.id, select.value as ImageFacing);
         const box = document.createElement("div");
         box.className = "lse-facing";
         box.append(
-            labeled("朝向", select),
+            labeled(t("ui.facing"), select),
             hint(fixed
-                ? "面片用上面的旋转。面向相机和房间里的人一样，正对画面，不跟着自己的位置转。铺在地上的图不转向。"
-                : "面片用上面的旋转。始终面向相机会连同上下一起转。水平面向只左右转，图片仍然立着。铺在地上的图不转向。"),
+                ? t("ui.facingFixed")
+                : t("ui.facingFree")),
         );
         return box;
     }
@@ -1269,12 +2089,12 @@ export class EditorPanel {
         const look = normalizeTextLook(node.textStyle ?? defaultTextLook());
         const area = document.createElement("textarea");
         area.className = "lse-text";
-        area.placeholder = "输入文字";
+        area.placeholder = t("ui.textPlaceholder");
         area.value = look.text;
         const count = hint(`${Array.from(area.value).length} / ${MAX_TEXT}`);
         const font = choice(TEXT_FONT_LABEL, look.font);
         const color = colorInput(look.color);
-        const align = choice({ left: "居左", center: "居中", right: "居右" }, look.align);
+        const align = choice({ left: t("ui.alignLeft"), center: t("ui.alignCenter"), right: t("ui.alignRight") }, look.align);
         const bold = document.createElement("input");
         bold.type = "checkbox";
         bold.checked = look.bold;
@@ -1315,29 +2135,29 @@ export class EditorPanel {
         stroke.onchange = publish;
         const styleRow = document.createElement("div");
         styleRow.className = "lse-seg";
-        styleRow.append(checkLabel("粗体", bold), checkLabel("斜体", italic));
+        styleRow.append(checkLabel(t("ui.bold"), bold), checkLabel(t("ui.italic"), italic));
         return [
             area,
             count,
-            labeled("字体", font),
-            labeled("颜色", color),
-            labeled("对齐", align),
+            labeled(t("ui.font"), font),
+            labeled(t("ui.color"), color),
+            labeled(t("ui.align"), align),
             styleRow,
-            checkLabel("描边", strokeOn),
-            labeled("描边颜色", stroke),
+            checkLabel(t("ui.outline"), strokeOn),
+            labeled(t("ui.outlineColor"), stroke),
             hint(modeOf(this.scene?.mode).flatEdit
-                ? "字体和原作图形设置是同一套。对齐、颜色和描边按衣服上的动态文字来画，先填字色再描边。粗体和斜体加在这个字体上。字在框里自动换行，放不下就缩小。"
-                : "字体和原作图形设置是同一套。对齐、颜色和描边按衣服上的动态文字来画，先填字色再描边。缩放的宽和高会改文字框，字跟着重排。"),
+                ? t("ui.textStyle3d")
+                : t("ui.textStyleFlat")),
         ];
     }
 
     private meshFields(node: SceneNode): HTMLElement[] {
-        const shape = choice(SHAPE_LABEL, node.shape ?? "box");
+        const shape = choice(shapeLabels(), node.shape ?? "box");
         shape.onchange = () => this.actions.setShape(node.id, shape.value as MeshShape);
         return [
-            labeled("形状", shape),
+            labeled(t("ui.shape"), shape),
             ...this.objectFields(node),
-            this.imageSlot(node.url, (url) => this.actions.setUrl(node.id, url), "添加贴图", "可以留空。没有贴图时用颜色。", true),
+            this.imageSlot(node.url, (url, name) => this.actions.setUrl(node.id, url, name), t("ui.addTexture"), t("ui.textureOptional"), true),
             ...this.surfaceFields(node),
         ];
     }
@@ -1348,24 +2168,24 @@ export class EditorPanel {
 
     private surfaceFields(node: SceneNode): HTMLElement[] {
         const type = this.materialMode(node);
-        const select = choice({ image: "图片", pbr: "PBR", shader: "自定义Shader" }, type);
+        const select = choice({ image: t("kind.image"), pbr: t("ui.matPbr"), shader: t("ui.matShader") }, type);
         select.onchange = () => this.actions.setMaterialType(node.id, select.value as MaterialType);
-        const fields: HTMLElement[] = [labeled("材质", select)];
+        const fields: HTMLElement[] = [labeled(t("ui.material"), select)];
         if (type === "shader") {
             const room = node.kind === "fixedRoom" || node.kind === "sheet";
-            fields.push(
-                this.shaderCode(
-                    node.shader ?? "",
-                    (text) => this.actions.setShader(node.id, text),
-                    room ? { label: "恢复默认", text: BACKDROP_FRAGMENT } : { label: "填入示例", text: OBJECT_SAMPLE },
-                ),
-                this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => node.maps ?? [], (maps) => this.actions.setShaderMaps(node.id, maps)),
-            );
+            const look = this.shaderProfile(node.kind);
+            fields.push(this.shaderSlot(
+                node.shaderUrl ?? "",
+                node.shader ?? "",
+                { ...look, sample: room ? BACKDROP_FRAGMENT : OBJECT_SAMPLE },
+                (url, source, name) => this.actions.bindNodeShader(node.id, url, source, name),
+            ));
+            fields.push(this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => node.maps ?? [], (maps) => this.actions.setShaderMaps(node.id, maps)));
             return fields;
         }
         if (node.kind === "mesh" || node.kind === "image") fields.push(...this.materialFields(node, type === "pbr"));
-        else if (node.kind === "model") fields.push(hint(type === "pbr" ? "使用模型文件里的材质，并参与灯光。" : "只保留模型的贴图和颜色，不受灯光影响。"));
-        else fields.push(hint(type === "pbr" ? "这张背景图按 PBR 受光。场景里没有灯时会发暗。" : "只显示这张背景图，不受灯光影响。"));
+        else if (node.kind === "model") fields.push(hint(type === "pbr" ? t("ui.modelPbr") : t("ui.modelUnlit")));
+        else fields.push(hint(type === "pbr" ? t("ui.bgPbr") : t("ui.bgUnlit")));
         return fields;
     }
 
@@ -1382,26 +2202,26 @@ export class EditorPanel {
             emissive: pbr ? emissive.value : material.emissive,
         });
         color.onchange = publish;
-        const fields = [labeled(node.kind === "image" || node.url ? "染色" : "颜色", color)];
+        const fields = [labeled(node.kind === "image" || node.url ? t("alias.tint") : t("ui.color"), color)];
         if (!pbr) {
-            fields.push(hint("只显示颜色和贴图，不受灯光影响。"));
+            fields.push(hint(t("ui.unlit")));
             return fields;
         }
         emissive.onchange = publish;
         roughness.oninput = publish;
         metalness.oninput = publish;
         fields.push(
-            labeled("粗糙度", roughness),
-            labeled("金属度", metalness),
-            labeled("自发光", emissive),
-            hint("按粗糙度、金属度和灯光计算。场景里没有灯时会发暗。"),
+            labeled(t("ui.roughness"), roughness),
+            labeled(t("ui.metalness"), metalness),
+            labeled(t("ui.emissive"), emissive),
+            hint(t("ui.pbrHint")),
         );
         return fields;
     }
 
     private lightFields(node: SceneNode): HTMLElement[] {
         const type = node.light ?? "point";
-        const light = choice(LIGHT_LABEL, type);
+        const light = choice(lightLabels(), type);
         const color = colorInput(node.color ?? "#ffffff");
         const intensity = document.createElement("input");
         intensity.type = "number";
@@ -1435,13 +2255,13 @@ export class EditorPanel {
         distance.onchange = publish;
         angle.onchange = publish;
         const fields = [
-            labeled("类型", light),
-            labeled("颜色", color),
-            labeled("强度", intensity),
-            hint("平行光和聚光从节点朝下照射，旋转节点来对准。没有阴影。"),
+            labeled(t("ui.type"), light),
+            labeled(t("ui.color"), color),
+            labeled(t("ui.intensity"), intensity),
+            hint(t("ui.lightAim")),
         ];
-        if (type === "point" || type === "spot") fields.push(labeled("距离", distance), hint("距离为 0 时不限制照射远近。"));
-        if (type === "spot") fields.push(labeled("张角", angle));
+        if (type === "point" || type === "spot") fields.push(labeled(t("ui.distance"), distance), hint(t("ui.distanceZero")));
+        if (type === "spot") fields.push(labeled(t("ui.angle"), angle));
         return fields;
     }
 
@@ -1449,20 +2269,20 @@ export class EditorPanel {
         const role = roleSelect(node.role);
         role.onchange = () => this.actions.setRole(node.id, role.value as NodeRole);
         return [
-            labeled("用途", role),
-            hint("地面可以走，墙不能走，摆件两者都不是，按朝向则看表面朝上还是朝墙。"),
+            labeled(t("ui.role"), role),
+            hint(t("ui.roleHint")),
         ];
     }
 
     private roomFields(node: SceneNode): HTMLElement[] {
         const count = node.blocks?.length ?? 0;
         const fields = [
-            button(node.kind === "fixedRoom" ? "重新配置房间背景" : "重新配置房间盒", () => this.actions.reconfigureRoom(node.id)),
+            button(node.kind === "fixedRoom" ? t("ui.reconfigFixed") : t("ui.reconfigBox"), () => this.actions.reconfigureRoom(node.id)),
             hint(node.kind === "fixedRoom"
                 ? (count
-                    ? `地面、房间大小和禁行都在重新配置里。当前 ${count} 块禁行。`
-                    : "地面四角、房间大小和禁行都在重新配置里。背景图按原比例显示。")
-                : "四个点标的是远处墙面。近边是开口。"),
+                    ? t("ui.blockCount", { count })
+                    : t("ui.fixedReconfig"))
+                : t("ui.farWall")),
         ];
         if (node.kind === "fixedRoom") fields.push(...this.farFields(node));
         return fields;
@@ -1477,9 +2297,9 @@ export class EditorPanel {
         distance.value = String(clampFarDistance(node.farDistance ?? DEFAULT_FAR_DISTANCE));
         distance.onchange = () => this.actions.setFarDistance(node.id, Number(distance.value));
         return [
-            this.imageSlot(node.farUrl ?? "", (url) => this.actions.setFar(node.id, url), "添加远景", "窗户透明的地方露出这一层"),
-            labeled("距离", distance),
-            hint("距离是这层景物离相机有多远，单位米。相机停在原地，着色器用机位到房间焦点的距离去除这个数。人走路只挪画面，不改变这个比。地面那张图仍然整段跟着人。图要比窗口宽出一圈。"),
+            this.imageSlot(node.farUrl ?? "", (url, name) => this.actions.setFar(node.id, url, name), t("ui.addFar"), t("ui.farSlot")),
+            labeled(t("ui.distance"), distance),
+            hint(t("ui.farHint")),
         ];
     }
 
@@ -1535,7 +2355,7 @@ export class EditorPanel {
 
 interface TreeRow {
     id: string;
-    kind: NodeKind | "spawn" | "scene";
+    kind: NodeKind | "spawn" | "scene" | "slot";
     title: string;
     detail: string;
     depth: number;
@@ -1568,14 +2388,10 @@ function ensureStyle(): void {
     document.head.appendChild(style);
 }
 
-function textureWrap(list: { url: string; wrap: WrapMode }[] | undefined, url: string): WrapMode {
-    return list?.find((item) => sameAsset(item.url, url))?.wrap ?? "repeat";
-}
-
 function textDetail(node: SceneNode): string {
     const line = (node.textStyle?.text ?? "").split("\n").map((item) => item.trim()).find(Boolean) ?? "";
     const chars = Array.from(line);
-    return chars.length ? chars.slice(0, 16).join("") : "空";
+    return chars.length ? chars.slice(0, 16).join("") : t("ui.emptyText");
 }
 
 function checkLabel(text: string, box: HTMLInputElement): HTMLElement {
@@ -1618,7 +2434,7 @@ function rangeInput(value: number): HTMLInputElement {
 
 function roleSelect(current: NodeRole): HTMLSelectElement {
     const select = document.createElement("select");
-    for (const [value, label] of Object.entries(ROLE_LABEL) as [NodeRole, string][]) {
+    for (const [value, label] of Object.entries(roleLabels()) as [NodeRole, string][]) {
         const option = document.createElement("option");
         option.value = value;
         option.textContent = label;
@@ -1666,7 +2482,15 @@ function dismissConfirm(): void {
     confirmOpen?.close();
 }
 
+function askDropAsset(refs: string[], onConfirm: () => void): void {
+    askConfirm(t("ui.dropAsset"), t("ui.dropAssetBody"), t("ui.delete"), onConfirm, refs);
+}
+
 function askDeleteScene(onConfirm: () => void): void {
+    askConfirm(t("ui.deleteScene"), t("ui.deleteBody"), t("ui.delete"), onConfirm);
+}
+
+function askConfirm(titleText: string, body: string, okText: string, onConfirm: () => void, refs: string[] = []): void {
     dismissConfirm();
     const back = document.createElement("div");
     back.className = "lse-confirm-back";
@@ -1675,9 +2499,16 @@ function askDeleteScene(onConfirm: () => void): void {
     box.setAttribute("role", "dialog");
     box.setAttribute("aria-modal", "true");
     const title = document.createElement("h2");
-    title.textContent = "删除场景";
+    title.textContent = titleText;
     const note = document.createElement("p");
-    note.textContent = "会清掉插件写在这个房间里的场景数据，然后回到横排。";
+    note.textContent = body;
+    const list = document.createElement("ul");
+    list.className = "lse-confirm-list";
+    for (const line of refs) {
+        const item = document.createElement("li");
+        item.textContent = line;
+        list.append(item);
+    }
     const row = document.createElement("div");
     row.className = "lse-confirm-row";
     const close = (): void => {
@@ -1688,14 +2519,16 @@ function askDeleteScene(onConfirm: () => void): void {
     const onKey = (event: KeyboardEvent): void => {
         if (event.key === "Escape") close();
     };
-    const cancel = button("取消", close);
-    const ok = button("删除", () => {
+    const cancel = button(t("ui.cancel"), close);
+    const ok = button(okText, () => {
         close();
         onConfirm();
     }, "danger");
     ok.classList.add("lse-confirm-danger");
     row.append(cancel, ok);
-    box.append(title, note, row);
+    box.append(title, note);
+    if (refs.length > 0) box.append(list);
+    box.append(row);
     back.append(box);
     back.addEventListener("pointerdown", (event) => {
         if (event.target === back) close();

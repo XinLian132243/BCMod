@@ -1,8 +1,13 @@
 import { onlineAsset } from "../assetUrl";
-import { farWallCorners, floorOutline, roomGrids, standingBox, type RoomMark } from "../scene/roomBox";
-import { clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, DEFAULT_ROOM_SCALE, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, ROOM_SCALE_MAX, ROOM_SCALE_MIN, defaultCorners, type ImagePoint, type ImageRect } from "../types";
+import { t } from "../locale";
+import { addTrustedHost, mayDownload, trustDomain } from "../sync/hostTrust";
+import { askTrust } from "./trustDialog";
+import { farWallCorners, floorOutline, heightEnds, resolvedHeights, roomGrids, type RoomMark } from "../scene/roomBox";
+import { clampBodyHeight, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, DEFAULT_ROOM_SCALE, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, orderBodyHeights, defaultCorners, type ImagePoint, type ImageRect } from "../types";
 
-const NAMES = ["左上", "右上", "右下", "左下"];
+function floorNames(): string[] {
+    return [t("corner.tl"), t("corner.tr"), t("corner.br"), t("corner.bl")];
+}
 
 function clamp(value: number, min: number, max: number): number {
     return Math.min(max, Math.max(min, value));
@@ -21,7 +26,7 @@ function squareImage(url: string, pad = 0): { frame: HTMLDivElement; img: HTMLIm
     const edge = pad > 0 ? "outline:1px dashed rgba(243,239,230,.45);" : "";
     img.style.cssText = `display:block;width:auto;height:auto;max-width:min(78vw,1100px);max-height:68vh;object-fit:contain;user-select:none;background:#111;${edge}`;
     const miss = document.createElement("div");
-    miss.textContent = "图片加载失败";
+    miss.textContent = t("corner.miss");
     miss.style.cssText = "display:none;width:min(78vw,720px);height:42vh;place-items:center;color:#a8a39a;font:14px sans-serif;";
     frame.append(img, miss);
     return {
@@ -29,6 +34,30 @@ function squareImage(url: string, pad = 0): { frame: HTMLDivElement; img: HTMLIm
         img,
         miss,
         load: () => {
+            if (!mayDownload(url)) {
+                img.style.display = "none";
+                miss.textContent = t("corner.untrusted");
+                miss.style.display = "grid";
+                const domain = trustDomain(url);
+                if (!domain || miss.querySelector("button")) return;
+                const trust = document.createElement("button");
+                trust.type = "button";
+                trust.textContent = t("dock.trust");
+                trust.style.cssText = "margin-top:8px;padding:4px 10px;cursor:pointer;";
+                trust.onclick = () => {
+                    askTrust(domain, () => {
+                        addTrustedHost(domain);
+                        miss.style.display = "none";
+                        miss.replaceChildren();
+                        miss.textContent = t("corner.miss");
+                        img.style.display = "block";
+                        img.src = onlineAsset(url);
+                    });
+                };
+                miss.replaceChildren(document.createTextNode(t("corner.untrusted")), trust);
+                miss.style.display = "grid";
+                return;
+            }
             img.src = onlineAsset(url);
         },
     };
@@ -64,31 +93,6 @@ function drawPath(svg: SVGSVGElement, d: string, color: string, width: number): 
     svg.appendChild(path);
 }
 
-function slider(label: string, min: number, max: number, step: number, value: number, onInput: (value: number) => void, digits = 1): HTMLElement {
-    const row = document.createElement("label");
-    row.style.cssText = "display:flex;align-items:center;gap:8px;margin:6px 0;font:13px sans-serif;";
-    const name = document.createElement("span");
-    name.textContent = label;
-    name.style.width = "72px";
-    const input = document.createElement("input");
-    input.type = "range";
-    input.min = String(min);
-    input.max = String(max);
-    input.step = String(step);
-    input.value = String(value);
-    input.style.flex = "1";
-    const readout = document.createElement("span");
-    readout.style.width = "48px";
-    readout.textContent = value.toFixed(digits);
-    input.oninput = () => {
-        const next = Number(input.value);
-        readout.textContent = next.toFixed(digits);
-        onInput(next);
-    };
-    row.append(name, input, readout);
-    return row;
-}
-
 function shell(title: string): { root: HTMLDivElement; box: HTMLDivElement } {
     const root = document.createElement("div");
     root.style.cssText = "position:fixed;inset:0;z-index:200000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;";
@@ -106,7 +110,27 @@ function markFrom(initial: Partial<RoomMark> | undefined): RoomMark {
     const corners = initial?.corners?.length === 4 ? copyPoints(initial.corners) : defaultCorners();
     const pitch = Number.isFinite(initial?.pitch) ? clamp(initial!.pitch as number, FIXED_PITCH_MIN, FIXED_PITCH_MAX) : DEFAULT_FIXED_PITCH;
     const fov = Number.isFinite(initial?.fov) ? clamp(initial!.fov as number, FOV_MIN, FOV_MAX) : DEFAULT_FOV;
-    return { corners, pitch, fov, roomScale: clampRoomScale(initial?.roomScale ?? DEFAULT_ROOM_SCALE) };
+    const roomScale = clampRoomScale(initial?.roomScale ?? DEFAULT_ROOM_SCALE);
+    const mark: RoomMark = { corners, pitch, fov, roomScale };
+    if (typeof initial?.nearHeight === "number" && typeof initial?.farHeight === "number") {
+        const ordered = orderBodyHeights(initial.nearHeight, initial.farHeight);
+        mark.nearHeight = ordered.near;
+        mark.farHeight = ordered.far;
+    }
+    return mark;
+}
+
+function heightButton(title: string): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.title = title;
+    button.style.cssText = "position:absolute;z-index:4;width:26px;height:40px;margin:-20px 0 0 -13px;padding:0;border-radius:13px;border:2px solid #1c1a17;background:#f3efe6;color:#1c1a17;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:ns-resize;touch-action:none;font:bold 11px/1 sans-serif;";
+    const up = document.createElement("span");
+    up.textContent = "▲";
+    const down = document.createElement("span");
+    down.textContent = "▼";
+    button.append(up, down);
+    return button;
 }
 
 const CANVAS_UPPER = 700;
@@ -133,39 +157,112 @@ export function playerPortrait(): HTMLCanvasElement | null {
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, source.width);
     canvas.height = Math.max(1, Math.round(srcH));
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return null;
     ctx.drawImage(source, 0, srcY, source.width, srcH, 0, 0, canvas.width, canvas.height);
-    canvas.style.cssText = "position:absolute;z-index:1;pointer-events:none;visibility:hidden;width:0;height:0;";
+    cropToBody(canvas);
     return canvas;
 }
 
-/** 脚踩在地面四点的交叉中心，身高按这个落点量。 */
-export function layoutStanding(portrait: HTMLElement, img: HTMLImageElement, frame: HTMLElement, mark: RoomMark): void {
+/** 立绘放在普通盒子里。游戏会把所有 canvas 拉满，不能直接拿画布来定位。 */
+function portraitStand(canvas: HTMLCanvasElement): HTMLDivElement {
+    const stand = document.createElement("div");
+    stand.style.cssText = "position:absolute;z-index:1;pointer-events:none;visibility:hidden;overflow:hidden;";
+    canvas.style.cssText = "position:absolute;left:0;top:0;right:auto;bottom:auto;width:100%;height:100%;margin:0;max-width:none;max-height:none;display:block;";
+    stand.append(canvas);
+    stand.dataset.aspect = canvas.height > 0 ? String(canvas.width / canvas.height) : "0.45";
+    return stand;
+}
+
+/** 去掉立绘四周空白，让画布底边就是脚。 */
+function cropToBody(canvas: HTMLCanvasElement): void {
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    const width = canvas.width;
+    const height = canvas.height;
+    let pixels: Uint8ClampedArray;
+    try {
+        pixels = ctx.getImageData(0, 0, width, height).data;
+    } catch {
+        return;
+    }
+    let minX = width;
+    let minY = height;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < height; y++) {
+        const row = y * width * 4;
+        for (let x = 0; x < width; x++) {
+            if (pixels[row + x * 4 + 3] < 16) continue;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
+    }
+    if (maxX < minX || maxY < minY) return;
+    const bodyW = maxX - minX + 1;
+    const bodyH = maxY - minY + 1;
+    const copy = document.createElement("canvas");
+    copy.width = bodyW;
+    copy.height = bodyH;
+    copy.getContext("2d")?.drawImage(canvas, minX, minY, bodyW, bodyH, 0, 0, bodyW, bodyH);
+    canvas.width = bodyW;
+    canvas.height = bodyH;
+    canvas.getContext("2d")?.drawImage(copy, 0, 0);
+}
+
+function imageAspect(img: HTMLImageElement): number {
+    return img.naturalWidth > 0 && img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 1;
+}
+
+/** 半透明立绘，脚踩在角上，头顶放上下箭头。 */
+function placePortrait(
+    stand: HTMLElement,
+    handle: HTMLElement,
+    img: HTMLImageElement,
+    frame: HTMLElement,
+    foot: ImagePoint,
+    imageH: number,
+): void {
     const rect = img.getBoundingClientRect();
     const parent = frame.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return;
-    const aspect = img.naturalWidth > 0 && img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 1;
-    const ratio = typeof Player !== "undefined" && Player.HeightRatio ? Player.HeightRatio : 1;
-    const box = standingBox(mark, aspect, ratio);
-    portrait.style.visibility = "visible";
-    portrait.style.left = `${rect.left - parent.left + box.u * rect.width}px`;
-    portrait.style.top = `${rect.top - parent.top + box.v * rect.height}px`;
-    portrait.style.width = `${Math.max(1, box.w * rect.width)}px`;
-    portrait.style.height = `${Math.max(1, box.h * rect.height)}px`;
+    const stored = Number(stand.dataset.aspect);
+    const aspect = Number.isFinite(stored) && stored > 0 ? stored : 0.45;
+    const cssH = Math.max(1, imageH * rect.height);
+    const cssW = Math.max(1, cssH * aspect);
+    const ox = rect.left - parent.left;
+    const oy = rect.top - parent.top;
+    const footX = ox + foot.u * rect.width;
+    const footY = oy + foot.v * rect.height;
+    stand.style.visibility = "visible";
+    stand.style.opacity = "0.45";
+    stand.style.left = `${footX - cssW / 2}px`;
+    stand.style.top = `${footY - cssH}px`;
+    stand.style.width = `${cssW}px`;
+    stand.style.height = `${cssH}px`;
+    handle.style.left = `${footX}px`;
+    handle.style.top = `${footY - cssH}px`;
 }
 
 /** 拖地面的四个角，并对照主角身高。背景图按原比例显示。 */
 export function editCorners(url: string, initial: Partial<RoomMark> | undefined, blocksIn: ImageRect[] | undefined, done: (mark: RoomMark, blocks: ImageRect[]) => void): void {
     const mark = markFrom(initial);
     const blocks = (blocksIn ?? []).map((rect) => ({ ...rect }));
-    const { root, box } = shell("四个点是地面的左上、右上、右下、左下。绿网格用来对地板。地面中央是你自己的立绘，拖房间大小让身高和背景对齐。背景图会原样铺满画面。");
+    const { root, box } = shell(t("corner.floorHelp"));
     const { frame, img, miss, load } = squareImage(url, 160);
     const svg = svgOverlay();
-    const portrait = playerPortrait();
-    if (portrait) frame.appendChild(portrait);
-    frame.appendChild(svg);
-    const handles = NAMES.map((name, index) => {
+    const nearCanvas = playerPortrait();
+    const farCanvas = playerPortrait();
+    const nearPortrait = nearCanvas ? portraitStand(nearCanvas) : null;
+    const farPortrait = farCanvas ? portraitStand(farCanvas) : null;
+    const nearHandle = heightButton(t("corner.dragNear"));
+    const farHandle = heightButton(t("corner.dragFar"));
+    if (nearPortrait) frame.append(nearPortrait);
+    if (farPortrait) frame.append(farPortrait);
+    frame.append(svg, nearHandle, farHandle);
+    const handles = floorNames().map((name, index) => {
         const handle = document.createElement("div");
         handle.textContent = `${index + 1} ${name}`;
         handle.style.cssText = "position:absolute;z-index:2;min-width:22px;height:26px;padding:0 7px;margin:-13px 0 0 -13px;border-radius:13px;border:2px solid #1c1a17;background:#e7b15a;color:#1c1a17;font:bold 12px sans-serif;display:flex;align-items:center;justify-content:center;cursor:grab;white-space:nowrap;touch-action:none;";
@@ -187,7 +284,17 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
         } catch {
             // 网格画不出来时仍可拖点。
         }
-        if (portrait) layoutStanding(portrait, img, frame, mark);
+        const aspect = imageAspect(img);
+        if (mark.nearHeight == null || mark.farHeight == null) {
+            const seeded = resolvedHeights(mark, aspect);
+            mark.nearHeight = seeded.near;
+            mark.farHeight = seeded.far;
+        }
+        const ends = heightEnds(mark, aspect);
+        if (ends && nearPortrait && farPortrait) {
+            placePortrait(nearPortrait, nearHandle, img, frame, ends.near.uv, mark.nearHeight);
+            placePortrait(farPortrait, farHandle, img, frame, ends.far.uv, mark.farHeight);
+        }
         handles.forEach((handle, index) => {
             const point = mark.corners[index];
             handle.style.left = `${rect.left - parent.left + point.u * rect.width}px`;
@@ -195,7 +302,10 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
         });
     };
     const fail = (): void => {
-        portrait?.remove();
+        nearPortrait?.remove();
+        farPortrait?.remove();
+        nearHandle.remove();
+        farHandle.remove();
         svg.remove();
         for (const handle of handles) handle.remove();
         img.style.display = "none";
@@ -225,6 +335,34 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
     const onUp = () => {
         drag = -1;
     };
+    let heightDrag: { which: "near" | "far"; y: number; h: number } | null = null;
+    const onHeightMove = (event: PointerEvent) => {
+        if (!heightDrag) return;
+        const rect = img.getBoundingClientRect();
+        if (rect.height < 2 || mark.nearHeight == null || mark.farHeight == null) return;
+        const next = heightDrag.h + (heightDrag.y - event.clientY) / rect.height;
+        if (heightDrag.which === "near") mark.nearHeight = Math.max(clampBodyHeight(next), mark.farHeight);
+        else mark.farHeight = Math.min(clampBodyHeight(next), mark.nearHeight);
+        place();
+    };
+    const onHeightUp = () => {
+        heightDrag = null;
+    };
+    const bindHeight = (handle: HTMLButtonElement, which: "near" | "far") => {
+        handle.addEventListener("pointerdown", (event) => {
+            const current = which === "near" ? mark.nearHeight : mark.farHeight;
+            if (current == null) return;
+            heightDrag = { which, y: event.clientY, h: current };
+            handle.setPointerCapture(event.pointerId);
+            event.preventDefault();
+            event.stopPropagation();
+        });
+        handle.addEventListener("pointermove", onHeightMove);
+        handle.addEventListener("pointerup", onHeightUp);
+        handle.addEventListener("pointercancel", onHeightUp);
+    };
+    bindHeight(nearHandle, "near");
+    bindHeight(farHandle, "far");
     handles.forEach((handle, index) => {
         handle.addEventListener("pointerdown", (event) => {
             drag = index;
@@ -238,39 +376,38 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
     const row = document.createElement("div");
     row.style.cssText = "margin-top:8px;line-height:normal;";
     const ok = document.createElement("button");
-    ok.textContent = "生成";
+    ok.textContent = t("corner.make");
     const cancel = document.createElement("button");
-    cancel.textContent = "取消";
+    cancel.textContent = t("ui.cancel");
     ok.style.marginRight = "8px";
     ok.onclick = () => {
         root.remove();
+        const aspect = imageAspect(img);
+        const heights = mark.nearHeight != null && mark.farHeight != null
+            ? orderBodyHeights(mark.nearHeight, mark.farHeight)
+            : resolvedHeights(mark, aspect);
         done({
             corners: copyPoints(mark.corners),
             pitch: mark.pitch,
             fov: mark.fov,
             roomScale: mark.roomScale,
+            nearHeight: heights.near,
+            farHeight: heights.far,
         }, blocks.map((rect) => ({ ...rect })));
     };
     cancel.onclick = () => root.remove();
     const blocksButton = document.createElement("button");
-    blocksButton.textContent = "标禁止通行";
+    blocksButton.textContent = t("corner.blocks");
     blocksButton.style.marginRight = "8px";
     blocksButton.onclick = () => {
         editBlocks(url, mark, blocks, (next) => {
             blocks.splice(0, blocks.length, ...next.map((rect) => ({ ...rect })));
-            blocksButton.textContent = blocks.length ? `标禁止通行（${blocks.length}）` : "标禁止通行";
+            blocksButton.textContent = blocks.length ? t("corner.blocksCount", { count: blocks.length }) : t("corner.blocks");
         });
     };
-    if (blocks.length) blocksButton.textContent = `标禁止通行（${blocks.length}）`;
+    if (blocks.length) blocksButton.textContent = t("corner.blocksCount", { count: blocks.length });
     row.append(blocksButton, ok, cancel);
-    box.append(
-        slider("房间大小", ROOM_SCALE_MIN, ROOM_SCALE_MAX, 0.01, mark.roomScale, (roomScale) => {
-            mark.roomScale = roomScale;
-            place();
-        }, 2),
-        frame,
-        row,
-    );
+    box.append(frame, row);
     document.body.appendChild(root);
     load();
     if (img.complete && img.naturalWidth > 0) place();
@@ -279,7 +416,7 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
 /** 在背景图上拖出地面不能走的矩形。只挡走路，不遮画面。 */
 export function editBlocks(url: string, mark: RoomMark, initial: ImageRect[] | undefined, done: (blocks: ImageRect[]) => void): void {
     const blocks = (initial ?? []).map((rect) => ({ ...rect }));
-    const { root, box } = shell("在地面上拖出不能走的区域。可画多块，点一块上的叉删掉。画面上的原图不变。");
+    const { root, box } = shell(t("corner.blockHelp"));
     const { frame, img, miss, load } = squareImage(url);
     const svg = svgOverlay();
     frame.appendChild(svg);
@@ -376,9 +513,9 @@ export function editBlocks(url: string, mark: RoomMark, initial: ImageRect[] | u
     const row = document.createElement("div");
     row.style.cssText = "margin-top:8px;line-height:normal;";
     const ok = document.createElement("button");
-    ok.textContent = "完成";
+    ok.textContent = t("corner.done");
     const cancel = document.createElement("button");
-    cancel.textContent = "取消";
+    cancel.textContent = t("ui.cancel");
     ok.style.marginRight = "8px";
     ok.onclick = () => {
         root.remove();
@@ -392,7 +529,9 @@ export function editBlocks(url: string, mark: RoomMark, initial: ImageRect[] | u
     if (img.complete && img.naturalWidth > 0) paint();
 }
 
-const FAR_NAMES = ["左上", "左下", "右上", "右下"];
+function farNames(): string[] {
+    return [t("corner.tl"), t("corner.bl"), t("corner.tr"), t("corner.br")];
+}
 /** 虚线按墙面轮廓走：左上、右上、右下、左下。 */
 const FAR_OUTLINE = [0, 2, 3, 1];
 
@@ -404,7 +543,7 @@ export function editFarWall(url: string, initial: ImagePoint[] | undefined, done
     const box = document.createElement("div");
     box.style.cssText = "background:#1c1a17;color:#f3efe6;padding:12px;border-radius:8px;max-width:92vw;";
     const title = document.createElement("div");
-    title.textContent = "把四个点拖到远处那面墙的左上、左下、右上、右下，不是地板。";
+    title.textContent = t("corner.farHelp");
     title.style.marginBottom = "8px";
     const frame = document.createElement("div");
     frame.style.cssText = "position:relative;display:inline-block;max-width:80vw;line-height:0;";
@@ -422,7 +561,7 @@ export function editFarWall(url: string, initial: ImagePoint[] | undefined, done
     polygon.setAttribute("stroke-linejoin", "round");
     svg.appendChild(polygon);
     frame.append(img, svg);
-    const handles = FAR_NAMES.map((name, index) => {
+    const handles = farNames().map((name, index) => {
         const handle = document.createElement("div");
         handle.textContent = `${index + 1} ${name}`;
         handle.style.cssText = "position:absolute;z-index:2;min-width:22px;height:26px;padding:0 7px;margin:-13px 0 0 -13px;border-radius:13px;border:2px solid #1c1a17;background:#e7b15a;color:#1c1a17;font:bold 12px sans-serif;display:flex;align-items:center;justify-content:center;cursor:grab;white-space:nowrap;touch-action:none;";
@@ -448,7 +587,7 @@ export function editFarWall(url: string, initial: ImagePoint[] | undefined, done
         for (const handle of handles) handle.remove();
         img.style.display = "none";
         const miss = document.createElement("div");
-        miss.textContent = "图片加载失败";
+        miss.textContent = t("corner.miss");
         miss.style.cssText = "display:grid;width:min(80vw,720px);height:42vh;place-items:center;color:#a8a39a;font:14px sans-serif;";
         frame.appendChild(miss);
     };
@@ -485,9 +624,9 @@ export function editFarWall(url: string, initial: ImagePoint[] | undefined, done
     const row = document.createElement("div");
     row.style.cssText = "margin-top:8px;line-height:normal;";
     const ok = document.createElement("button");
-    ok.textContent = "生成";
+    ok.textContent = t("corner.make");
     const cancel = document.createElement("button");
-    cancel.textContent = "取消";
+    cancel.textContent = t("ui.cancel");
     ok.style.marginRight = "8px";
     ok.onclick = () => {
         root.remove();
@@ -498,6 +637,30 @@ export function editFarWall(url: string, initial: ImagePoint[] | undefined, done
     box.append(title, frame, row);
     root.appendChild(box);
     document.body.appendChild(root);
+    if (!mayDownload(url)) {
+        img.style.display = "none";
+        const miss = document.createElement("div");
+        miss.textContent = t("corner.untrusted");
+        miss.style.cssText = "display:grid;width:min(80vw,720px);height:42vh;place-items:center;color:#a8a39a;font:14px sans-serif;";
+        const domain = trustDomain(url);
+        if (domain) {
+            const trust = document.createElement("button");
+            trust.type = "button";
+            trust.textContent = t("dock.trust");
+            trust.onclick = () => {
+                askTrust(domain, () => {
+                    addTrustedHost(domain);
+                    miss.remove();
+                    img.style.display = "block";
+                    img.src = onlineAsset(url);
+                    if (img.complete && img.naturalWidth > 0) place();
+                });
+            };
+            miss.append(trust);
+        }
+        frame.appendChild(miss);
+        return;
+    }
     img.src = onlineAsset(url);
     if (img.complete && img.naturalWidth > 0) place();
 }

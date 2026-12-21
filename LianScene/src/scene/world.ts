@@ -44,45 +44,18 @@ import {
 } from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { onlineAsset } from "../assetUrl";
+import { onlineAsset, sameAsset } from "../assetUrl";
+import { addTrustedHost, mayDownload, trustDomain } from "../sync/hostTrust";
 import { ImageLibrary, sceneImages, type ImageAssetItem } from "./imageAssets";
 import { FlatLayer } from "./flatLayer";
 import { PostPass } from "./postPass";
+import { kindLabel, t } from "../locale";
 import { modeOf } from "./modes";
 import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlate";
 import { sceneModeOf } from "./modes";
-import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ensureUv, OBJECT_RESERVED, writeTime } from "./shaderPlate";
-import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFocus, filmFrame, filmWindow, gridCompensate, gridEntrance, gridFootprint, gridShift, syncBackdrop, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
+import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, writeTime } from "./shaderPlate";
+import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFocus, filmFrame, filmWindow, gridEntrance, gridFootprint, gridShift, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
 import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam } from "../types";
-const ENV_VERTEX = `varying vec2 vUv;
-varying vec3 vDirection;
-void main() {
-    vUv = uv;
-    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-    vDirection = worldPosition.xyz - cameraPosition;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}`;
-
-/** 对象着色器的顶点着色器。片段着色器由节点原文编译，这里不追加包装。 */
-const SHADE_NAME: Partial<Record<SceneNode["kind"], string>> = {
-    image: "图片",
-    model: "模型",
-    roomBox: "房间盒",
-    fixedRoom: "房间背景",
-    mesh: "基本体",
-};
-
-const OBJECT_VERTEX = `varying vec2 vUv;
-varying vec3 vNormal;
-varying vec3 vWorldPosition;
-void main() {
-    vUv = uv;
-    vNormal = normalize(mat3(modelMatrix) * normal);
-    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-    vWorldPosition = worldPosition.xyz;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}`;
-
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
 /** 画布是 1:2，按原样贴会又高又瘦。再放大宽度，接近聊天室里看到的身形。 */
@@ -210,6 +183,26 @@ export interface WalkHit {
 
 type TransformHandler = (id: string, position: Vector3, rotation: { x: number; y: number; z: number }, scale: Vector3) => void;
 
+interface ModelLoad {
+    url: string;
+    label: string;
+    state: ImageAssetItem["state"];
+    generation: number;
+    group: Group;
+    role: NodeRole;
+    nodeId: string;
+    unlit: boolean;
+    token: number;
+}
+
+interface ModelState {
+    url: string;
+    label: string;
+    state: ImageAssetItem["state"] | "idle";
+    token: number;
+    needed: boolean;
+}
+
 export class SceneWorld {
     readonly renderer: WebGLRenderer;
     private readonly flat = new FlatLayer();
@@ -224,7 +217,13 @@ export class SceneWorld {
     private readonly people = new Group();
     private readonly shadows = new Group();
     private readonly images = new ImageLibrary();
+    private imageWatchKey = "";
+    get assetRevision(): number {
+        return this.images.revision;
+    }
     private readonly gltf = new GLTFLoader();
+    private readonly modelLoads: ModelLoad[] = [];
+    private readonly modelStates: ModelState[] = [];
     private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: number }>();
     private readonly nodes = new Map<string, Object3D>();
     private readonly surfaces: Object3D[] = [];
@@ -262,6 +261,7 @@ export class SceneWorld {
     private readonly shadowMaterial: MeshBasicMaterial;
     private readonly shadowGeometry: CircleGeometry;
     private onTransform: TransformHandler | null = null;
+    private onDrag: ((dragging: boolean) => void) | null = null;
     private status: (text: string) => void = () => {};
 
     yaw = 0;
@@ -276,6 +276,7 @@ export class SceneWorld {
     private focusMember: number | null = null;
     private listFocus: { member: number; x: number; z: number; height: number } | null = null;
     private editing = false;
+    private locked = false;
     /** 编辑时中键拖动的取景中心，不跟着角色。 */
     private editX = 0;
     private editY = 0;
@@ -375,12 +376,12 @@ export class SceneWorld {
                 .filter((item) => item && item.trim())
                 .join("\n")
                 .trim();
-            const line = log.split("\n").map((item) => item.trim()).find(Boolean) ?? "编译失败";
+            const line = log.split("\n").map((item) => item.trim()).find(Boolean) ?? t("msg.compileFail");
             if (this.envSource && source.includes(this.envSource)) {
                 this.envMesh.visible = false;
                 this.envFailed = true;
                 this.showBackground();
-                this.status(`环境着色器没有编译：${line.slice(0, 180)}`);
+                this.status(t("msg.envCompile", { line: line.slice(0, 180) }));
                 return;
             }
             let label = "";
@@ -392,7 +393,7 @@ export class SceneWorld {
                 }
             }
             if (label) {
-                this.status(`${label}的着色器没有编译：${line.slice(0, 180)}`);
+                this.status(t("msg.nodeCompile", { label, line: line.slice(0, 180) }));
                 return;
             }
             console.error(log);
@@ -405,6 +406,7 @@ export class SceneWorld {
             const dragging = Boolean((event as { value?: boolean }).value);
             this.transformDragging = dragging;
             if (dragging) this.gizmoDragged = true;
+            this.onDrag?.(dragging);
         });
         this.transform.addEventListener("objectChange", () => {
             const obj = this.transform.object;
@@ -421,6 +423,15 @@ export class SceneWorld {
 
     setTransformHandler(fn: TransformHandler): void {
         this.onTransform = fn;
+    }
+
+    setDragHandler(fn: (dragging: boolean) => void): void {
+        this.onDrag = fn;
+    }
+
+    setLocked(locked: boolean): void {
+        this.locked = locked;
+        if (locked) this.transform.detach();
     }
 
     setMode(mode: "translate" | "rotate" | "scale"): void {
@@ -444,8 +455,44 @@ export class SceneWorld {
 
     /** 2D 横排不建三维场景，只让图片管线继续下载。 */
     watchScene(data: SceneData): void {
+        this.watchSceneImages(data);
+        this.modelLoads.length = 0;
+    }
+
+    private watchSceneImages(data: SceneData): void {
+        const images = sceneImages(data);
+        const key = `${(data.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}|${images.map((item) => item.url).join(",")}`;
+        if (key === this.imageWatchKey) return;
+        this.imageWatchKey = key;
         this.images.setWraps(data.textures);
-        this.images.watch(sceneImages(data));
+        this.images.watch(images);
+    }
+
+    /** 保存前把整本房间引用到的图和模型都纳入下载。失败的不自动重下。 */
+    watchAssets(scenes: SceneData[] | null): void {
+        for (const job of this.modelStates) job.needed = false;
+        if (!scenes) return;
+        const images: { url: string; label: string }[] = [];
+        for (const scene of scenes) {
+            for (const item of sceneImages(scene)) {
+                if (images.some((found) => sameAsset(found.url, item.url))) continue;
+                images.push(item);
+            }
+            for (const node of scene.nodes) {
+                if (node.kind !== "model") continue;
+                const url = node.url.trim();
+                if (!url) continue;
+                this.ensureModel(url, node.name?.trim() || t("kind.model"));
+            }
+        }
+        this.images.remember(images);
+    }
+
+    /** 下载管线里还有没成功的图或模型。 */
+    assetsPending(): boolean {
+        if (this.images.pending()) return true;
+        if (this.modelLoads.some((job) => job.generation === this.loadGeneration && job.state !== "ready")) return true;
+        return this.modelStates.some((job) => job.needed && job.state !== "ready");
     }
 
     /** 按原图比例画出 2D 背景。背景图还没下到时返回 null。 */
@@ -558,6 +605,14 @@ export class SceneWorld {
         else this.applyPortraitZoom();
     }
 
+    /** 这个落点上的立绘身高。两端身高和按纵深缩放只用于固定视角。 */
+    private bodyHeight(x: number, z: number): number {
+        if (this.mode === "fixed" && this.frame?.mode === "fixed" && this.groundMark) {
+            return worldHeightAt(this.groundMark, this.groundAspect, x, z);
+        }
+        return PORTRAIT_H / this.roomScale;
+    }
+
     /** 立体机位停在配置时的位置。跟随和放大都只是从这张画面上另取一块。 */
     private frameFixedCamera(): void {
         const board = this.findBackdrop();
@@ -565,8 +620,7 @@ export class SceneWorld {
         const pitch = lock?.pitch ?? this.pitch;
         const fov = lock?.fov ?? this.roomFov;
         if (Math.abs(this.camera.fov - fov) > 0.01) this.camera.fov = fov;
-        const depth = this.groundMark ? gridCompensate(this.groundMark, this.groundAspect, this.local.x, this.local.z) : 1;
-        const height = PORTRAIT_H / this.roomScale * depth;
+        const height = this.bodyHeight(this.local.x, this.local.z);
         if (this.editing && lock) {
             this.film = filmWindow(lock, this.editX, this.editY, this.viewZoom);
             this.editX = this.film.x;
@@ -672,7 +726,7 @@ export class SceneWorld {
         );
     }
 
-    sync(data: SceneData, editing: boolean): void {
+    sync(data: SceneData, editing: boolean, reuse = false): void {
         if (editing && !this.editing) {
             this.editX = 0;
             this.editY = 0;
@@ -680,10 +734,11 @@ export class SceneWorld {
         }
         this.editing = editing;
         this.frame = data;
-        this.images.setWraps(data.textures);
-        this.images.watch(sceneImages(data));
+        this.watchSceneImages(data);
         if (!modeOf(data.mode).ownsView) {
             this.mode = sceneModeOf(data.mode);
+            this.groundMark = null;
+            this.modelLoads.length = 0;
             return;
         }
         const fixed = data.mode === "fixed";
@@ -691,6 +746,12 @@ export class SceneWorld {
         this.roomFov = Math.min(FOV_MAX, Math.max(FOV_MIN, data.fov ?? DEFAULT_FOV));
         const room = data.nodes.find((node) => isRoomKind(node.kind));
         this.roomScale = room ? clampRoomScale(room.roomScale) : 1;
+        if (!fixed) this.groundMark = null;
+        else if (this.groundMark && room?.kind === "fixedRoom") {
+            this.groundMark.roomScale = this.roomScale;
+            this.groundMark.nearHeight = room.nearHeight;
+            this.groundMark.farHeight = room.farHeight;
+        }
         this.setSceneMode(fixed ? "fixed" : "free");
         if (fixed) this.setPitch(this.roomPitch);
         const key = JSON.stringify({
@@ -711,7 +772,7 @@ export class SceneWorld {
                 farUrl: node.farUrl ?? "",
             })),
         });
-        if (key !== this.builtKey) {
+        if (!(reuse && this.builtKey) && key !== this.builtKey) {
             this.builtKey = key;
             this.images.resetWaiters();
             const generation = ++this.loadGeneration;
@@ -725,6 +786,7 @@ export class SceneWorld {
             this.spawnStamp = "";
             this.roomLimit = 0.4;
             this.hierarchyKey = "";
+            this.modelLoads.length = 0;
             for (const node of data.nodes) this.addNode(node, generation);
         }
         this.applyEnv(data.env, data.envMaps);
@@ -817,6 +879,11 @@ export class SceneWorld {
     }
 
     select(id: string | null): void {
+        if (this.locked) {
+            this.marker.visible = id === "__spawn";
+            this.transform.detach();
+            return;
+        }
         if (id === "__spawn") {
             this.marker.visible = true;
             this.transform.attach(this.marker);
@@ -954,6 +1021,7 @@ export class SceneWorld {
 
     invalidate(): void {
         this.builtKey = "";
+        this.imageWatchKey = "";
     }
 
     /** 把节点上的位置、旋转、缩放写到场景里。旋转用弧度。 */
@@ -1019,14 +1087,11 @@ export class SceneWorld {
             const entry = entries.find((item) => item.member === this.focusMember);
             if (entry) {
                 const pose = entry.mine ? this.local : this.remote.get(entry.member) ?? entry.pose;
-                const depth = this.mode === "fixed" && this.groundMark
-                    ? gridCompensate(this.groundMark, this.groundAspect, pose.x, pose.z)
-                    : 1;
                 this.listFocus = {
                     member: entry.member,
                     x: pose.x,
                     z: pose.z,
-                    height: PORTRAIT_H / this.roomScale * depth,
+                    height: this.bodyHeight(pose.x, pose.z),
                 };
             }
         }
@@ -1035,10 +1100,7 @@ export class SceneWorld {
             seen.add(entry.member);
             const pose = entry.mine ? this.local : this.approach(entry.member, entry.pose, dt);
             const ratio = Number.isFinite(entry.heightRatio) && entry.heightRatio > 0 ? entry.heightRatio : 1;
-            const depth = this.mode === "fixed" && this.groundMark
-                ? gridCompensate(this.groundMark, this.groundAspect, pose.x, pose.z)
-                : 1;
-            const worldH = PORTRAIT_H / this.roomScale * depth;
+            const worldH = this.bodyHeight(pose.x, pose.z);
             const worldW = worldH * (500 * ratio) / 1000 * PORTRAIT_WIDEN;
             let slot = this.portraits.get(entry.member);
             if (!slot) {
@@ -1607,7 +1669,7 @@ export class SceneWorld {
                 const limit = mesh.userData.roomLimit;
                 if (typeof limit === "number" && Number.isFinite(limit)) this.roomLimit = limit;
                 const mark = mesh.userData.groundMark as RoomMark | undefined;
-                if (mark) {
+                if (mark && node.kind === "fixedRoom") {
                     this.groundMark = mark;
                     const aspect = mesh.userData.imageAspect;
                     this.groundAspect = typeof aspect === "number" && aspect > 0 ? aspect : 1;
@@ -1628,11 +1690,47 @@ export class SceneWorld {
     }
 
     assetReport(): ImageAssetItem[] {
-        return this.images.report();
+        const items = this.images.report();
+        for (const job of this.modelLoads) {
+            if (job.generation !== this.loadGeneration) continue;
+            if (items.some((item) => sameAsset(item.url, job.url))) continue;
+            items.push({ url: job.url, label: job.label, state: job.state });
+        }
+        for (const job of this.modelStates) {
+            if (!job.needed || job.state === "idle") continue;
+            if (items.some((item) => sameAsset(item.url, job.url))) continue;
+            items.push({ url: job.url, label: job.label, state: job.state });
+        }
+        return items;
     }
 
     retryAsset(url: string): void {
         this.images.retry(url);
+        for (const job of this.modelLoads) {
+            if (!sameAsset(job.url, url) || job.state === "ready") continue;
+            this.startModel(job);
+        }
+        for (const job of this.modelStates) {
+            if (!sameAsset(job.url, url) || job.state === "ready") continue;
+            this.startModelState(job);
+        }
+    }
+
+    trustAsset(url: string): void {
+        const domain = trustDomain(url);
+        if (domain) addTrustedHost(domain);
+        this.releaseTrusted();
+    }
+
+    /** 白名单更新后，已经允许的图片和模型开始下载。 */
+    releaseTrusted(): void {
+        this.images.releaseTrusted();
+        for (const job of this.modelLoads) {
+            if (job.state === "blocked") this.startModel(job);
+        }
+        for (const job of this.modelStates) {
+            if (job.needed && job.state === "blocked") this.startModelState(job);
+        }
     }
 
     private addNode(node: SceneNode, generation: number): void {
@@ -1644,7 +1742,7 @@ export class SceneWorld {
             group.userData.kind = "skybox";
             this.content.add(group);
             this.nodes.set(node.id, group);
-            this.images.request(node.url, "天空", (texture) => {
+            this.images.request(node.url, t("label.sky"), (texture) => {
                 if (generation !== this.loadGeneration) return;
                 texture.mapping = EquirectangularReflectionMapping;
                 this.sky = texture;
@@ -1677,9 +1775,9 @@ export class SceneWorld {
                     group.add(plate);
                 };
                 mountFar(this.images.blank);
-                this.images.request(node.farUrl, "远景", mountFar);
+                this.images.request(node.farUrl, t("label.far"), mountFar);
             }
-            const roomLabel = node.kind === "fixedRoom" ? "房间背景" : "房间盒";
+            const roomLabel = kindLabel(node.kind);
             this.images.request(node.url, roomLabel, (texture) => {
                 if (generation !== this.loadGeneration) return;
                 this.installRoom(group, node, texture);
@@ -1718,21 +1816,102 @@ export class SceneWorld {
             group.userData.body = mesh;
             group.add(mesh);
             if (!node.url) return;
-            this.images.request(node.url, node.name?.trim() || "图片", (texture) => {
+            this.images.request(node.url, node.name?.trim() || t("kind.image"), (texture) => {
                 if (generation !== this.loadGeneration) return;
                 this.useMap(mesh, texture);
             });
             return;
         }
-        this.gltf.load(onlineAsset(node.url), (gltf) => {
-            if (generation !== this.loadGeneration) return;
+        this.loadModel(node, group, generation);
+    }
+
+    private loadModel(node: SceneNode, group: Group, generation: number): void {
+        const url = node.url?.trim();
+        if (!url) return;
+        const job: ModelLoad = {
+            url,
+            label: node.name?.trim() || t("kind.model"),
+            state: "blocked",
+            generation,
+            group,
+            role: node.role,
+            nodeId: node.id,
+            unlit: !this.usesPbr(node),
+            token: 0,
+        };
+        this.modelLoads.push(job);
+        this.startModel(job);
+    }
+
+    private startModel(job: ModelLoad): void {
+        if (job.generation !== this.loadGeneration) return;
+        if (!mayDownload(job.url)) {
+            job.state = "blocked";
+            return;
+        }
+        const token = ++job.token;
+        job.state = "loading";
+        this.gltf.load(onlineAsset(job.url), (gltf) => {
+            if (token !== job.token || job.generation !== this.loadGeneration) return;
             gltf.scene.traverse((obj) => {
-                obj.userData.role = node.role;
-                obj.userData.nodeId = node.id;
+                obj.userData.role = job.role;
+                obj.userData.nodeId = job.nodeId;
             });
-            if (!this.usesPbr(node)) useUnlit(gltf.scene);
-            group.add(gltf.scene);
-        }, undefined, () => this.status("模型加载失败，只接受允许跨域的 glTF / GLB"));
+            if (job.unlit) useUnlit(gltf.scene);
+            job.group.add(gltf.scene);
+            job.state = "ready";
+            this.markModel(job.url, job.label, "ready");
+        }, undefined, () => {
+            if (token !== job.token || job.generation !== this.loadGeneration) return;
+            job.state = "failed";
+            this.markModel(job.url, job.label, "failed");
+            this.status(t("msg.modelFail"));
+        });
+    }
+
+    private modelReady(url: string): boolean {
+        const cached = this.modelStates.find((job) => sameAsset(job.url, url));
+        if (cached?.state === "ready") return true;
+        return this.modelLoads.some((job) => job.generation === this.loadGeneration && sameAsset(job.url, url) && job.state === "ready");
+    }
+
+    private ensureModel(url: string, label: string): void {
+        const found = this.modelStates.find((job) => sameAsset(job.url, url));
+        const job = found ?? { url, label, state: "idle" as const, token: 0, needed: false };
+        if (!found) this.modelStates.push(job);
+        job.label = label;
+        job.url = url;
+        job.needed = true;
+        if (this.modelReady(url)) {
+            job.state = "ready";
+            return;
+        }
+        if (job.state === "idle" || job.state === "blocked") this.startModelState(job);
+    }
+
+    private markModel(url: string, label: string, state: ImageAssetItem["state"]): void {
+        const found = this.modelStates.find((job) => sameAsset(job.url, url));
+        if (found) {
+            found.state = state;
+            return;
+        }
+        this.modelStates.push({ url, label, state, token: 0, needed: false });
+    }
+
+    private startModelState(job: ModelState): void {
+        if (!mayDownload(job.url)) {
+            job.state = "blocked";
+            return;
+        }
+        const token = ++job.token;
+        job.state = "loading";
+        this.gltf.load(onlineAsset(job.url), () => {
+            if (token !== job.token) return;
+            job.state = "ready";
+        }, undefined, () => {
+            if (token !== job.token) return;
+            job.state = "failed";
+        });
     }
 
     private addMesh(node: SceneNode, generation: number): void {
@@ -1754,7 +1933,7 @@ export class SceneWorld {
         this.nodes.set(node.id, group);
         if (node.role === "ground" || node.role === "wall" || node.role === "byNormal") this.surfaces.push(mesh);
         if (!node.url) return;
-        this.images.request(node.url, node.name?.trim() || "贴图", (texture) => {
+        this.images.request(node.url, node.name?.trim() || t("label.texture"), (texture) => {
             if (generation !== this.loadGeneration) return;
             this.useMap(mesh, texture);
         });
@@ -1936,7 +2115,7 @@ export class SceneWorld {
         if (node.kind !== "mesh" && node.kind !== "image" && node.kind !== "model" && !isRoomKind(node.kind)) return;
         const source = node.materialType === "shader" && node.shader?.trim() ? node.shader : "";
         const mapKey = source ? bindingKey(source, node.maps, OBJECT_RESERVED) : "";
-        if (source) this.shaderLabels.set(source, node.name?.trim() || SHADE_NAME[node.kind] || "对象");
+        if (source) this.shaderLabels.set(source, node.name?.trim() || kindLabel(node.kind));
         root.traverse((obj) => {
             const mesh = obj as Mesh;
             if (!mesh.isMesh || mesh.userData.block || mesh.userData.backdrop) return;
@@ -1958,7 +2137,7 @@ export class SceneWorld {
     private syncRoomShader(node: SceneNode, root: Object3D): void {
         const custom = node.materialType === "shader" && Boolean(node.shader?.trim());
         const source = custom ? node.shader ?? "" : BACKDROP_FRAGMENT;
-        if (custom) this.shaderLabels.set(source, node.name?.trim() || "房间背景");
+        if (custom) this.shaderLabels.set(source, node.name?.trim() || t("kind.fixedRoom"));
         const mapKey = bindingKey(source, custom ? node.maps : undefined, BACKDROP_RESERVED);
         root.traverse((obj) => {
             const mesh = obj as Mesh;

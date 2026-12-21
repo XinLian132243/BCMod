@@ -11,6 +11,7 @@ const port = Number(process.env.PORT) || 8090;
 const types = {
     ".js": "text/javascript; charset=utf-8",
     ".map": "application/json; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
 };
 
 function headers(res) {

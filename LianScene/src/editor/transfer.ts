@@ -1,6 +1,7 @@
 /** 把正在编辑的场景导出成文本，或从文本导回来。 */
 
-import { sceneFromText } from "../sync/sceneData";
+import { t } from "../locale";
+import { sceneFromText } from "../document/text";
 import type { SceneData } from "../types";
 
 let open: { close: () => void } | null = null;
@@ -19,12 +20,12 @@ function ensureStyle(): void {
 .lst *{box-sizing:border-box}
 .lst-head{display:flex;align-items:center;gap:8px;padding:12px 12px 8px 16px}
 .lst-title{font-size:14px;font-weight:650;letter-spacing:.04em}
-.lst-x{margin-left:auto;width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer}
-.lst-x:hover{background:rgba(255,255,255,.06)}
+.lst-x{margin-left:auto;width:32px;height:32px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.lst-x:hover{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.28)}
 .lst-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:0 12px 8px}
-.lst-tab{border:0;border-radius:8px;padding:7px 12px;background:transparent;color:#a8a39a;font:inherit;cursor:pointer}
-.lst-tab:hover{background:rgba(255,255,255,.05);color:#ece8e1}
-.lst-tab.on{background:rgba(231,177,90,.16);color:#f3e2c2}
+.lst-tab{border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:7px 12px;background:transparent;color:#a8a39a;font:inherit;cursor:pointer}
+.lst-tab:hover{background:rgba(255,255,255,.05);color:#ece8e1;border-color:rgba(255,255,255,.28)}
+.lst-tab.on{background:#7ee0d6;color:#102422;border-color:transparent}
 .lst-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;padding:4px 14px 14px}
 .lst-note{margin:0;color:#a8a39a;font-size:12px}
 .lst-text{flex:1;min-height:180px;resize:vertical;border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:10px;background:#070709;color:#f7f4ee;-webkit-text-fill-color:#f7f4ee;font:12px/1.45 ui-monospace,Consolas,monospace}
@@ -46,7 +47,7 @@ function pad(value: number): string {
 
 function sceneFileName(): string {
     const room = typeof ChatRoomData !== "undefined" ? ChatRoomData?.Name?.trim() : "";
-    const safe = (room || "场景").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || "场景";
+    const safe = (room || t("file.scene")).replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || t("file.scene");
     const now = new Date();
     const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
     return `${safe}${stamp}.json`;
@@ -73,18 +74,18 @@ export function openSceneTransfer(current: () => string, apply: (scene: SceneDat
     dialog.className = "lst";
     dialog.role = "dialog";
     dialog.setAttribute("aria-modal", "true");
-    dialog.setAttribute("aria-label", "导入或导出场景");
+    dialog.setAttribute("aria-label", t("transfer.label"));
 
     const head = document.createElement("div");
     head.className = "lst-head";
     const title = document.createElement("div");
     title.className = "lst-title";
-    title.textContent = "导入 / 导出";
+    title.textContent = t("ui.transfer");
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "lst-x";
     closeBtn.textContent = "×";
-    closeBtn.setAttribute("aria-label", "关闭");
+    closeBtn.setAttribute("aria-label", t("transfer.close"));
     head.append(title, closeBtn);
 
     const tabs = document.createElement("div");
@@ -92,18 +93,18 @@ export function openSceneTransfer(current: () => string, apply: (scene: SceneDat
     const exportTab = document.createElement("button");
     exportTab.type = "button";
     exportTab.className = "lst-tab";
-    exportTab.textContent = "导出";
+    exportTab.textContent = t("transfer.export");
     const importTab = document.createElement("button");
     importTab.type = "button";
     importTab.className = "lst-tab";
-    importTab.textContent = "导入";
+    importTab.textContent = t("transfer.import");
     tabs.append(exportTab, importTab);
 
     const exportBody = document.createElement("div");
     exportBody.className = "lst-body";
     const exportNote = document.createElement("p");
     exportNote.className = "lst-note";
-    exportNote.textContent = "这是正在编辑的场景。复制或下载的是文本，房间里的其他人要等你点保存才会看到。";
+    exportNote.textContent = t("transfer.exportNote");
     const exportBox = document.createElement("textarea");
     exportBox.className = "lst-text";
     exportBox.readOnly = true;
@@ -113,11 +114,11 @@ export function openSceneTransfer(current: () => string, apply: (scene: SceneDat
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "lst-use";
-    copyBtn.textContent = "复制到剪贴板";
+    copyBtn.textContent = t("transfer.copy");
     const downloadBtn = document.createElement("button");
     downloadBtn.type = "button";
     downloadBtn.className = "lst-btn";
-    downloadBtn.textContent = "下载文本文件";
+    downloadBtn.textContent = t("transfer.download");
     const exportRow = document.createElement("div");
     exportRow.className = "lst-row";
     exportRow.append(copyBtn, downloadBtn);
@@ -127,25 +128,25 @@ export function openSceneTransfer(current: () => string, apply: (scene: SceneDat
     importBody.className = "lst-body";
     const importNote = document.createElement("p");
     importNote.className = "lst-note";
-    importNote.textContent = "导入会换掉正在编辑的内容，不会马上保存到房间。";
+    importNote.textContent = t("transfer.importNote");
     const importBox = document.createElement("textarea");
     importBox.className = "lst-text";
     importBox.spellcheck = false;
-    importBox.placeholder = "把场景文本贴在这里";
+    importBox.placeholder = t("transfer.placeholder");
     const importStatus = document.createElement("div");
     importStatus.className = "lst-status";
     const clipBtn = document.createElement("button");
     clipBtn.type = "button";
     clipBtn.className = "lst-btn";
-    clipBtn.textContent = "从剪贴板导入";
+    clipBtn.textContent = t("transfer.fromClip");
     const fileBtn = document.createElement("button");
     fileBtn.type = "button";
     fileBtn.className = "lst-btn";
-    fileBtn.textContent = "从文本文件导入";
+    fileBtn.textContent = t("transfer.fromFile");
     const pasteBtn = document.createElement("button");
     pasteBtn.type = "button";
     pasteBtn.className = "lst-use";
-    pasteBtn.textContent = "用输入框导入";
+    pasteBtn.textContent = t("transfer.fromBox");
     const file = document.createElement("input");
     file.type = "file";
     file.accept = ".json,.txt,application/json,text/plain";
@@ -183,7 +184,7 @@ export function openSceneTransfer(current: () => string, apply: (scene: SceneDat
     const take = (text: string) => {
         const scene = sceneFromText(text);
         if (!scene) {
-            importStatus.textContent = "这段文本不是场景数据。";
+            importStatus.textContent = t("transfer.badText");
             return;
         }
         apply(scene);
@@ -193,24 +194,24 @@ export function openSceneTransfer(current: () => string, apply: (scene: SceneDat
     copyBtn.onclick = () => {
         const text = exportBox.value;
         navigator.clipboard.writeText(text).then(() => {
-            exportStatus.textContent = "已复制到剪贴板。";
+            exportStatus.textContent = t("transfer.copied");
         }).catch(() => {
             exportBox.focus();
             exportBox.select();
-            exportStatus.textContent = "浏览器没有允许写入剪贴板，文本已选中，可以手动复制。";
+            exportStatus.textContent = t("transfer.copyBlocked");
         });
     };
     downloadBtn.onclick = () => {
         const name = sceneFileName();
         download(exportBox.value, name);
-        exportStatus.textContent = `已开始下载 ${name}。`;
+        exportStatus.textContent = t("transfer.downloading", { name });
     };
     clipBtn.onclick = () => {
         navigator.clipboard.readText().then((text) => {
             importBox.value = text;
             take(text);
         }).catch(() => {
-            importStatus.textContent = "读不到剪贴板。可以把文本贴进输入框再导入。";
+            importStatus.textContent = t("transfer.clipFail");
         });
     };
     fileBtn.onclick = () => file.click();
@@ -222,7 +223,7 @@ export function openSceneTransfer(current: () => string, apply: (scene: SceneDat
             importBox.value = text;
             take(text);
         }).catch(() => {
-            importStatus.textContent = "这个文件读不出来。";
+            importStatus.textContent = t("transfer.fileFail");
         });
     };
     pasteBtn.onclick = () => take(importBox.value);
