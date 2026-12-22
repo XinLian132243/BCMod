@@ -555,6 +555,7 @@ export class SceneEditSession {
                 { x: rotation.x, y: rotation.y, z: rotation.z },
                 { x: scale.x, y: scale.y, z: scale.z },
             );
+            this.revision += 1;
             this.ui.markUsageDirty();
             return;
         }
@@ -563,6 +564,7 @@ export class SceneEditSession {
         node.position = { x: position.x, y: position.y, z: position.z };
         node.rotation = { x: rotation.x, y: rotation.y, z: rotation.z };
         node.scale = { x: scale.x, y: scale.y, z: scale.z };
+        this.revision += 1;
         this.ui.markUsageDirty();
     }
 
@@ -1147,6 +1149,7 @@ export class SceneEditSession {
             node.scale = { x: 0.25, y: 0.25, z: 1 };
             node.role = "prop";
         }
+        if (this.draft.mode === "fixed" && kind === "image") node.facing = "camera";
         this.draft.nodes.push(node);
         this.select(node.id);
         this.world.invalidate();

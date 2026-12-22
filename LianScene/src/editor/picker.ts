@@ -306,6 +306,22 @@ export function dismissPicker(): void {
     open?.close(null);
 }
 
+/** 资产表首位的加号。点它去新建，不选中已有资产。 */
+export function pickerAddCard(onCreate: () => void): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "lsp-card lsp-add";
+    button.title = t("picker.create");
+    const thumb = document.createElement("div");
+    thumb.className = "lsp-thumb";
+    thumb.textContent = "+";
+    const name = document.createElement("b");
+    name.textContent = t("picker.create");
+    button.append(thumb, name);
+    button.onclick = onCreate;
+    return button;
+}
+
 export function ensurePickerStyle(): void {
     if (document.getElementById("lian-scene-picker-style")) return;
     const style = document.createElement("style");
@@ -340,6 +356,9 @@ export function ensurePickerStyle(): void {
 .lsp-thumb img{width:100%;height:100%;object-fit:contain}
 .lsp-thumb pre{margin:0;padding:6px;width:100%;height:100%;overflow:hidden;color:#d9d3c7;font:10px/1.35 ui-monospace,Consolas,monospace;white-space:pre-wrap;text-align:left}
 .lsp-card b{font-size:11px;font-weight:550;line-height:1.3;min-height:2.6em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.lsp-card.lsp-add{border-style:dashed;border-color:rgba(255,255,255,.28);background:transparent}
+.lsp-card.lsp-add:hover{border-color:rgba(126,224,214,.7)}
+.lsp-add .lsp-thumb{background:transparent;color:#c8c2b8;font-size:32px;line-height:1}
 .lsp-empty{grid-column:1/-1;padding:36px 12px;text-align:center;color:#a8a39a}
 .lsp-name{display:flex;flex-direction:column;gap:6px;color:#a8a39a;font-size:12px}
 .lsp-name input,.lsp-url input,.lsp-shader input,.lsp-group{width:100%;border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:8px 10px;background:#070709;color:#f7f4ee;-webkit-text-fill-color:#f7f4ee;font:inherit}
@@ -702,6 +721,7 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
         if (reset) {
             grid.replaceChildren();
             cursor = 0;
+            if (tab === "room") grid.append(pickerAddCard(() => switchTab("url")));
         }
         if (view.length === 0) {
             if (reset) grid.append(emptyState());

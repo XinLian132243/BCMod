@@ -282,6 +282,31 @@ export function roomGrids(mark: RoomMark): { floor: ImagePoint[][]; walls: Image
     return { floor: faceGrid(corner[0], corner[1], corner[3], corner[2]), walls: [] };
 }
 
+/**
+ * 同一张地面网格落到 y=0 上。画面上的直线落到地面仍是直线，每段只取两端。
+ * 返回 LineSegments 用的点列。
+ */
+export function floorGridWorld(mark: RoomMark, aspect: number): Vector3[] {
+    const frame = gridFrame(mark, aspect);
+    if (!frame) return [];
+    const points: Vector3[] = [];
+    const divisions = 5;
+    const push = (s0: number, t0: number, s1: number, t1: number) => {
+        const a = worldOnGrid(frame, s0, t0);
+        const b = worldOnGrid(frame, s1, t1);
+        if (!a || !b) return;
+        points.push(a, b);
+    };
+    for (let i = 0; i <= divisions; i++) {
+        const t = i / divisions;
+        push(t, 0, t, 1);
+        push(0, t, 1, t);
+    }
+    push(0.5, 0, 0.5, 1);
+    push(0, 0.5, 1, 0.5);
+    return points;
+}
+
 interface GridFrame {
     h: number[];
     inv: number[];

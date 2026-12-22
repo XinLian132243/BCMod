@@ -4,7 +4,7 @@ import { t, type MessageKey } from "../locale";
 import { nextNodeName } from "../document/nodes";
 import { readAssetName } from "../document/assets";
 import type { AssetKind, SceneAsset, WrapMode } from "../types";
-import { dismissPicker, ensurePickerStyle, watchPicker } from "./picker";
+import { dismissPicker, ensurePickerStyle, pickerAddCard, watchPicker } from "./picker";
 import { openShaderGuide } from "./shaderGuide";
 import { checkShader, type ShaderProfile } from "./shaderCheck";
 
@@ -236,6 +236,10 @@ export function pickModel(current: string, library: SceneAsset[], startCreate = 
             urlForm.hidden = tab !== "create";
             if (tab === "library") {
                 grid.replaceChildren();
+                grid.append(pickerAddCard(() => {
+                    tab = "create";
+                    paint();
+                }));
                 if (!models.length) {
                     const empty = document.createElement("div");
                     empty.className = "lsp-empty";
@@ -471,6 +475,10 @@ export function pickShader(options: ShaderPickOptions): Promise<PickedShader | n
             nameInput.wrap.hidden = tab !== "create";
             if (tab === "library") {
                 grid.replaceChildren();
+                grid.append(pickerAddCard(() => {
+                    tab = "create";
+                    paint();
+                }));
                 if (!shaders.length) {
                     const empty = document.createElement("div");
                     empty.className = "lsp-empty";

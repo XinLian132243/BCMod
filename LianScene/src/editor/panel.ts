@@ -188,7 +188,7 @@ const STYLE = `
 .lse-retry,.lse-drop{flex:0 0 auto;padding:2px 6px;border:1px solid rgba(255,255,255,.16);border-radius:5px;font:12px/1.4 inherit;cursor:pointer}
 .lse-retry{background:#c43838;color:#fff;border-color:transparent}
 .lse-drop{background:#3a3a44;color:#ece8e1}
-.lse-inspector{flex:1;min-width:0;overflow:auto;max-height:calc(100vh - 148px);display:flex;flex-direction:column;gap:12px;padding:12px}
+.lse-inspector{flex:1;min-width:0;overflow:auto;max-height:calc(100vh - 148px);display:flex;flex-direction:column;gap:8px;padding:8px}
 .lse-status{min-height:18px;padding:6px 12px 8px;color:#a8a39a;font-size:12px}
 .lse-status:empty{display:none}
 .lse-add{position:relative;display:flex;gap:6px}
@@ -214,10 +214,11 @@ const STYLE = `
 .lse-row-main{flex:1;min-width:0;display:flex;align-items:center;gap:5px;padding:0 2px;min-height:18px;border:0;border-radius:4px;background:transparent;color:inherit;font:12px/18px "Segoe UI",sans-serif;text-align:left;cursor:pointer}
 .lse-badge{flex:0 0 auto;width:14px;height:14px;border-radius:3px;display:grid;place-items:center;font-size:9px;font-weight:700;color:#1a1a1a}
 .lse-badge.image{background:#8eb7ff}.lse-badge.model{background:#c4b5fd}.lse-badge.roomBox{background:#e7b15a}.lse-badge.fixedRoom{background:#e7b15a}.lse-badge.sheet{background:#e7b15a}.lse-badge.skybox{background:#7ee0d6}.lse-badge.mesh{background:#f0a07a}.lse-badge.light{background:#ffe08a}.lse-badge.text{background:#f3efe6}.lse-badge.post{background:#f3b6c8}.lse-badge.spawn{background:#9ed39a}.lse-badge.scene{background:#d9d6cf}
-.lse-text{width:100%;min-height:72px;resize:vertical;border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:8px;background:#070709;color:#f7f4ee;caret-color:#f7f4ee;font:13px/1.45 "Segoe UI",sans-serif;white-space:pre-wrap}
-.lse-stage{position:fixed;z-index:20;display:none;flex-direction:column;box-sizing:border-box;background:#101014;border:1px solid rgba(255,255,255,.16);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.04);overflow:hidden}
-.lse-stage-bar{height:40px;flex:0 0 40px;display:flex;align-items:center;gap:8px;padding:0 8px 0 6px;background:#24242b;border-bottom:1px solid rgba(255,255,255,.08);cursor:grab;user-select:none;touch-action:none}
-.lse-stage-bar:active{cursor:grabbing}
+.lse-text{width:100%;min-height:56px;resize:vertical;border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:6px;background:#070709;color:#f7f4ee;caret-color:#f7f4ee;font:13px/1.45 "Segoe UI",sans-serif;white-space:pre-wrap}
+.lse-stage{position:fixed;z-index:20;display:none;flex-direction:column;box-sizing:border-box;background:#101014;border:1px solid rgba(255,255,255,.16);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.04);overflow:hidden;color:#ece8e1;font:13px/1.4 "Segoe UI",sans-serif}
+.lse-stage *{box-sizing:border-box}
+.lse-stage .lse-btn{font:inherit}
+.lse-stage-bar{height:40px;flex:0 0 40px;display:flex;align-items:center;gap:8px;padding:0 8px 0 6px;background:#24242b;border-bottom:1px solid rgba(255,255,255,.08);user-select:none}
 .lse-stage-bar .lse-title{margin-left:auto;font-size:12px;letter-spacing:.06em}
 .lse-stage-body{position:relative;flex:1;min-height:0;background:#0c0c10}
 .lse-tools{display:flex;gap:4px}
@@ -227,17 +228,17 @@ const STYLE = `
 .lse-row-text b{font-size:12px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lse-row-text span{color:#a8a39a;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lse-empty{padding:8px 4px;color:#a8a39a}
-.lse-section{display:flex;flex-direction:column;gap:8px}
+.lse-section{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid rgba(255,255,255,.12);border-radius:8px;background:#121216}
 .lse-kicker{font-size:11px;font-weight:650;letter-spacing:.08em;color:#a8a39a}
 .lse-hint{color:#a8a39a;font-size:12px}
-.lse-field{display:grid;grid-template-columns:64px minmax(0,1fr);gap:8px;align-items:center}
+.lse-field{display:grid;grid-template-columns:52px minmax(0,1fr);gap:6px;align-items:center}
 .lse-field>span{color:#c8c2b8}
-.lse input,.lse select{width:100%;border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:6px 8px;background-color:#070709;color:#f7f4ee;color-scheme:dark;-webkit-text-fill-color:#f7f4ee;caret-color:#f7f4ee;font:inherit}
+.lse input,.lse select{width:100%;border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:4px 6px;background-color:#070709;color:#f7f4ee;color-scheme:dark;-webkit-text-fill-color:#f7f4ee;caret-color:#f7f4ee;font:inherit}
 .lse input[type="number"]{appearance:textfield;-webkit-appearance:none;background-color:#070709}
 .lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]),.lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]):hover,.lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]):focus,.lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]):active,.lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]):valid,.lse input:not([type="checkbox"]):not([type="color"]):not([type="range"]):invalid,.lse select,.lse select:hover,.lse select:focus,.lse select:active{background-color:#070709 !important;color:#f7f4ee !important;-webkit-text-fill-color:#f7f4ee !important;caret-color:#f7f4ee;box-shadow:0 0 0 1000px #070709 inset !important;-webkit-box-shadow:0 0 0 1000px #070709 inset !important}
 .lse input:focus,.lse select:focus{outline:2px solid rgba(231,177,90,.45);border-color:transparent}
 .lse input:-webkit-autofill,.lse input:-webkit-autofill:hover,.lse input:-webkit-autofill:focus,.lse input:-webkit-autofill:active,.lse input:autofill{background-color:#070709 !important;color:#f7f4ee !important;-webkit-text-fill-color:#f7f4ee !important;caret-color:#f7f4ee;box-shadow:0 0 0 1000px #070709 inset !important;-webkit-box-shadow:0 0 0 1000px #070709 inset !important;transition:background-color 99999s ease-out 0s}
-.lse-vec{display:grid;grid-template-columns:36px repeat(3,minmax(0,1fr));gap:6px;align-items:center}
+.lse-vec{display:grid;grid-template-columns:36px repeat(3,minmax(0,1fr));gap:4px;align-items:center}
 .lse-vec>span{color:#c8c2b8}
 .lse-axis{display:flex;align-items:center;gap:4px}
 .lse-axis i{width:12px;font-style:normal;font-size:11px;font-weight:700}
@@ -250,17 +251,17 @@ const STYLE = `
 .lse-choice b{font-weight:650}
 .lse-choice small{color:#a8a39a;font-size:12px}
 .lse-slot{display:flex;align-items:stretch;gap:8px}
-.lse-slot-main{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:8px;border:1px dashed rgba(255,255,255,.2);border-radius:10px;background:#101013;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.lse-slot-main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:6px;border:1px dashed rgba(255,255,255,.2);border-radius:8px;background:#101013;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .lse-slot-main:hover,.lse-slot-main:focus{border-color:rgba(231,177,90,.8);outline:none}
 .lse-slot-main.has{border-style:solid;border-color:rgba(255,255,255,.12)}
-.lse-slot-frame{width:72px;height:72px;flex:0 0 auto;border-radius:8px;display:grid;place-items:center;background:#0c0c10;overflow:hidden;color:#a8a39a;font-size:28px;line-height:1}
+.lse-slot-frame{width:52px;height:52px;flex:0 0 auto;border-radius:6px;display:grid;place-items:center;background:#0c0c10;overflow:hidden;color:#a8a39a;font-size:22px;line-height:1}
 .lse-slot-frame img{width:100%;height:100%;object-fit:contain}
 .lse-slot-meta{min-width:0;display:flex;flex-direction:column;gap:2px}
 .lse-slot-meta b{font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lse-slot-meta small{color:#a8a39a;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lse-slot-clear{align-self:center;flex:0 0 auto;width:28px;height:28px;padding:0}
 .lse-slot-trust{align-self:center;flex:0 0 auto;padding:4px 8px}
-.lse-facing{display:flex;flex-direction:column;gap:8px}
+.lse-facing{display:flex;flex-direction:column;gap:6px}
 .lse-map{display:flex;flex-direction:column;gap:8px;padding:8px;border:1px solid rgba(255,255,255,.08);border-radius:8px}
 .lse-param{display:grid;grid-template-columns:minmax(52px,.7fr) minmax(64px,.8fr) minmax(0,1.6fr);gap:8px;align-items:center}
 .lse-param-alias,.lse-param-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -308,6 +309,8 @@ const STYLE = `
 .lse-lib-card b{font-size:12px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lse-lib-card small{color:#a8a39a;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lse-lib-empty{grid-column:1/-1;color:#a8a39a;padding:12px 4px}
+.lse-resize{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;z-index:4;touch-action:none}
+.lse-resize::after{content:"";position:absolute;right:4px;bottom:4px;width:8px;height:8px;border-right:2px solid rgba(255,255,255,.38);border-bottom:2px solid rgba(255,255,255,.38)}
 .lse-source{display:flex;gap:6px}
 .lse-source .lse-btn{flex:1}
 .lse-source .lse-btn.on{background:#7ee0d6;color:#102422;border-color:transparent}
@@ -448,7 +451,7 @@ export class EditorPanel {
         this.list.className = "lse-list";
         this.inspector.className = "lse-inspector";
         this.status.className = "lse-status";
-        this.root.append(head, this.editorBody, this.status);
+        this.root.append(head, this.editorBody, this.status, this.resizeHandle(this.root, 480, 280));
         this.tools.className = "lse-tools";
         for (const mode of ["translate", "rotate", "scale"] as const) {
             const item = button("", () => this.chooseTool(mode));
@@ -475,10 +478,9 @@ export class EditorPanel {
             this.libraryTabs.append(tab);
         }
         this.libraryBar.append(this.libraryTabs, this.libraryTitle);
-        this.library.append(this.libraryBar, this.libraryBody, this.libraryDetail);
+        this.library.append(this.libraryBar, this.libraryBody, this.libraryDetail, this.resizeHandle(this.library, 320, 280));
         this.paintChrome();
         this.bindWindowDrag(head, this.root);
-        this.bindWindowDrag(bar, this.stage);
         this.bindWindowDrag(this.libraryBar, this.library);
         document.body.append(this.root, this.stage, this.library);
         this.root.style.display = "none";
@@ -600,6 +602,42 @@ export class EditorPanel {
     }
 
     private windowDrag: { el: HTMLElement; dx: number; dy: number } | null = null;
+    private windowResize: { el: HTMLElement; x: number; y: number; w: number; h: number; minW: number; minH: number } | null = null;
+
+    private resizeHandle(target: HTMLElement, minW: number, minH: number): HTMLElement {
+        const handle = document.createElement("div");
+        handle.className = "lse-resize";
+        handle.addEventListener("pointerdown", (event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const rect = target.getBoundingClientRect();
+            this.windowResize = {
+                el: target,
+                x: event.clientX,
+                y: event.clientY,
+                w: rect.width,
+                h: rect.height,
+                minW,
+                minH,
+            };
+            handle.setPointerCapture(event.pointerId);
+        });
+        handle.addEventListener("pointermove", (event) => {
+            if (!this.windowResize || this.windowResize.el !== target || (event.buttons & 1) === 0) return;
+            const width = Math.max(this.windowResize.minW, Math.min(window.innerWidth - 8, this.windowResize.w + event.clientX - this.windowResize.x));
+            const height = Math.max(this.windowResize.minH, Math.min(window.innerHeight - 8, this.windowResize.h + event.clientY - this.windowResize.y));
+            target.style.width = `${width}px`;
+            target.style.height = `${height}px`;
+            target.style.maxHeight = "none";
+        });
+        const end = () => {
+            if (this.windowResize?.el === target) this.windowResize = null;
+        };
+        handle.addEventListener("pointerup", end);
+        handle.addEventListener("pointercancel", end);
+        return handle;
+    }
 
     private bindWindowDrag(handle: HTMLElement, target: HTMLElement): void {
         handle.addEventListener("pointerdown", (event) => {
@@ -617,7 +655,6 @@ export class EditorPanel {
             const top = clamp(event.clientY - this.windowDrag.dy, 0, window.innerHeight - 28);
             target.style.left = `${left}px`;
             target.style.top = `${top}px`;
-            if (target === this.stage) target.dataset.moved = "1";
         });
         const end = () => {
             if (this.windowDrag?.el === target) this.windowDrag = null;
@@ -658,6 +695,7 @@ export class EditorPanel {
         if (key !== this.libraryKey) {
             this.libraryKey = key;
             this.libraryBody.replaceChildren();
+            if (!this.locked) this.libraryBody.append(this.libraryAddCard());
             if (assets.length === 0) {
                 const empty = document.createElement("div");
                 empty.className = "lse-lib-empty";
@@ -666,7 +704,6 @@ export class EditorPanel {
             } else {
                 for (const asset of assets) this.libraryBody.append(this.libraryCard(asset));
             }
-            if (!this.locked) this.libraryBody.append(this.libraryAddCard());
         }
         this.paintLibraryDetail();
     }
@@ -1085,15 +1122,12 @@ export class EditorPanel {
             const shape = choice(shapeLabels(), "box");
             const role = roleSelect("prop");
             fields.push(labeled(t("ui.shape"), shape), labeled(t("ui.role"), role));
-            fields.push(hint(t("ui.meshHint")));
             fields.push(button(t("ui.add"), () => this.actions.addMesh(shape.value as MeshShape, role.value as NodeRole), "primary"));
         } else if (kind === "light") {
             const light = choice(lightLabels(), "point");
             fields.push(labeled(t("ui.type"), light));
-            fields.push(hint(t("ui.lightHint")));
             fields.push(button(t("ui.add"), () => this.actions.addLight(light.value as LightType), "primary"));
         } else if (kind === "post") {
-            fields.push(hint(t("ui.postAddHint")));
             fields.push(button(t("ui.add"), () => this.actions.addPost(), "primary"));
         } else if (kind === "text") {
             const area = document.createElement("textarea");
@@ -1105,7 +1139,6 @@ export class EditorPanel {
                 if (area.value !== next) area.value = next;
             };
             fields.push(area);
-            fields.push(hint(t("ui.textAddHint")));
             fields.push(button(t("ui.add"), () => this.actions.addText(area.value), "primary"));
         } else if (kind === "model") {
             const chosen = { url: "", name: "" };
@@ -1132,7 +1165,6 @@ export class EditorPanel {
             fields.push(slot);
             if (kind === "image") {
                 if (modeOf(this.scene?.mode).flatEdit) {
-                    fields.push(hint(t("ui.flatImageHint")));
                     fields.push(button(t("ui.add"), () => {
                         this.actions.addImage(chosen.url, "prop");
                         if (chosen.name) this.actions.namePickedAsset("image", chosen.url, "", chosen.name);
@@ -1146,19 +1178,16 @@ export class EditorPanel {
                     }, "primary"));
                 }
             } else if (kind === "roomBox") {
-                fields.push(hint(t("ui.roomBoxNext")));
                 fields.push(button(t("ui.configRoomBox"), () => {
                     this.actions.addRoom(chosen.url, "roomBox");
                     if (chosen.name) this.actions.namePickedAsset("image", chosen.url, "", chosen.name);
                 }, "primary"));
             } else if (kind === "fixedRoom") {
-                fields.push(hint(t("ui.fixedNext")));
                 fields.push(button(t("ui.configFixed"), () => {
                     this.actions.addRoom(chosen.url, "fixedRoom");
                     if (chosen.name) this.actions.namePickedAsset("image", chosen.url, "", chosen.name);
                 }, "primary"));
             } else {
-                fields.push(hint(t("ui.skyHint")));
                 fields.push(button(t("ui.addSky"), () => {
                     this.actions.addSky(chosen.url);
                     if (chosen.name) this.actions.namePickedAsset("image", chosen.url, "", chosen.name);
@@ -1413,13 +1442,9 @@ export class EditorPanel {
         if (selected === SPAWN_ID) {
             const spawn = scene.spawn;
             const body = [
-                hint(spawn
-                    ? t("ui.spawnPlaced")
-                    : t("ui.spawnUnset")),
                 button(spawn ? t("ui.refitSpawn") : t("ui.placeSpawn"), () => this.actions.placeSpawn(), "primary"),
             ];
             body.push(button(t("ui.reline"), () => this.actions.resetLineup(), "primary"));
-            body.push(hint(t("ui.relineHint")));
             if (spawn) body.push(button(t("ui.clearSpawn"), () => this.actions.clearSpawn()));
             const fields = spawn
                 ? [this.transformVectors(SPAWN_ID, { x: spawn.x, y: spawn.y, z: spawn.z }, spawn.rotation, spawn.scale), section(t("ui.entrance"), ...body)]
@@ -1986,10 +2011,7 @@ export class EditorPanel {
 
     private flatPlacement(node: SceneNode): HTMLElement {
         return section(
-            t("ui.onBackdrop"),
-            hint(node.kind === "text"
-                ? t("ui.flatTextMove")
-                : t("ui.flatImageMove")),
+            t("ui.transform"),
             this.pairFields(node.id, t("ui.center"), "position", t("ui.x"), "x", node.position.x, t("ui.y"), "y", node.position.y),
             this.pairFields(node.id, t("ui.size"), "scale", t("ui.width"), "x", node.scale.x, t("ui.height"), "y", node.scale.y),
             labeled(t("ui.rotate"), this.numberInput(node.id, "rotation", "z", node.rotation.z, true, "1")),
@@ -2022,7 +2044,10 @@ export class EditorPanel {
         field.value = node.name ?? "";
         field.autocomplete = "off";
         field.onchange = () => this.actions.setName(node.id, field.value.trim());
-        return section(t("ui.name"), labeled(t("ui.name"), field));
+        const box = document.createElement("section");
+        box.className = "lse-section";
+        box.append(labeled(t("ui.name"), field));
+        return box;
     }
 
     private transformVectors(id: string, position: Vec3, rotation: Vec3, scale: Vec3): HTMLElement {
@@ -2038,17 +2063,17 @@ export class EditorPanel {
         if (node.kind === "post") {
             const look = this.shaderProfile("post");
             return section(
-                t("kind.post"),
+                kindLabel(node.kind),
                 this.shaderSlot(node.shaderUrl ?? "", node.shader ?? "", { ...look, sample: postFragment() }, (url, source, name) => this.actions.bindNodeShader(node.id, url, source, name)),
                 this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => node.maps ?? [], (maps) => this.actions.setShaderMaps(node.id, maps)),
             );
         }
-        if (node.kind === "mesh") return section(t("kind.mesh"), ...this.meshFields(node));
-        if (node.kind === "light") return section(t("kind.light"), ...this.lightFields(node));
+        if (node.kind === "mesh") return section(kindLabel(node.kind), ...this.meshFields(node));
+        if (node.kind === "light") return section(kindLabel(node.kind), ...this.lightFields(node));
         if (node.kind === "text") {
             const fields = [...this.textFields(node)];
             if (!modeOf(this.scene?.mode).flatEdit) fields.push(this.facingField(node));
-            return section(t("kind.text"), ...fields);
+            return section(kindLabel(node.kind), ...fields);
         }
         const fields: HTMLElement[] = [];
         if (node.kind === "model") {
@@ -2057,13 +2082,10 @@ export class EditorPanel {
             fields.push(this.imageSlot(node.url, (url, name) => this.actions.setUrl(node.id, url, name), node.kind === "skybox" ? t("ui.addPanorama") : node.kind === "sheet" || isRoomKind(node.kind) ? t("ui.addBackdrop") : t("ui.addImage"), t("ui.clickChange")));
         }
         if (isRoomKind(node.kind)) fields.push(...this.roomFields(node), ...this.surfaceFields(node));
-        else if (node.kind === "skybox") fields.push(hint(t("ui.skyTurn")));
-        else if (node.kind === "sheet") {
-            fields.push(hint(t("ui.sheetShader")));
-            fields.push(...this.surfaceFields(node));
-        } else if (node.kind === "image" && modeOf(this.scene?.mode).flatEdit) fields.push(hint(t("ui.imageUnder")), ...this.surfaceFields(node));
+        else if (node.kind === "sheet") fields.push(...this.surfaceFields(node));
+        else if (node.kind === "image" && modeOf(this.scene?.mode).flatEdit) fields.push(...this.surfaceFields(node));
         else if (node.kind === "image") fields.push(this.facingField(node), ...this.objectFields(node), ...this.surfaceFields(node));
-        else fields.push(...this.objectFields(node), ...this.surfaceFields(node));
+        else if (node.kind !== "skybox") fields.push(...this.objectFields(node), ...this.surfaceFields(node));
         return section(kindLabel(node.kind), ...fields);
     }
 
@@ -2071,17 +2093,12 @@ export class EditorPanel {
         const fixed = modeOf(this.scene?.mode).imageFacing === "billboard";
         const shown = fixed && node.facing !== "plane" ? "camera" : node.facing;
         const select = fixed
-            ? choice({ plane: t("ui.facePlane"), camera: t("ui.faceCamera") } as Record<"plane" | "camera", string>, shown === "upright" ? "camera" : shown)
+            ? choice({ camera: t("ui.faceCamera"), plane: t("ui.facePlane") } as Record<"camera" | "plane", string>, shown === "upright" ? "camera" : shown)
             : choice({ plane: t("ui.facePlane"), camera: t("ui.faceAlways"), upright: t("ui.faceUpright") }, node.facing);
         select.onchange = () => this.actions.setFacing(node.id, select.value as ImageFacing);
         const box = document.createElement("div");
         box.className = "lse-facing";
-        box.append(
-            labeled(t("ui.facing"), select),
-            hint(fixed
-                ? t("ui.facingFixed")
-                : t("ui.facingFree")),
-        );
+        box.append(labeled(t("ui.facing"), select));
         return box;
     }
 
@@ -2145,9 +2162,6 @@ export class EditorPanel {
             styleRow,
             checkLabel(t("ui.outline"), strokeOn),
             labeled(t("ui.outlineColor"), stroke),
-            hint(modeOf(this.scene?.mode).flatEdit
-                ? t("ui.textStyle3d")
-                : t("ui.textStyleFlat")),
         ];
     }
 
@@ -2184,8 +2198,6 @@ export class EditorPanel {
             return fields;
         }
         if (node.kind === "mesh" || node.kind === "image") fields.push(...this.materialFields(node, type === "pbr"));
-        else if (node.kind === "model") fields.push(hint(type === "pbr" ? t("ui.modelPbr") : t("ui.modelUnlit")));
-        else fields.push(hint(type === "pbr" ? t("ui.bgPbr") : t("ui.bgUnlit")));
         return fields;
     }
 
@@ -2203,10 +2215,7 @@ export class EditorPanel {
         });
         color.onchange = publish;
         const fields = [labeled(node.kind === "image" || node.url ? t("alias.tint") : t("ui.color"), color)];
-        if (!pbr) {
-            fields.push(hint(t("ui.unlit")));
-            return fields;
-        }
+        if (!pbr) return fields;
         emissive.onchange = publish;
         roughness.oninput = publish;
         metalness.oninput = publish;
@@ -2214,7 +2223,6 @@ export class EditorPanel {
             labeled(t("ui.roughness"), roughness),
             labeled(t("ui.metalness"), metalness),
             labeled(t("ui.emissive"), emissive),
-            hint(t("ui.pbrHint")),
         );
         return fields;
     }
@@ -2258,9 +2266,8 @@ export class EditorPanel {
             labeled(t("ui.type"), light),
             labeled(t("ui.color"), color),
             labeled(t("ui.intensity"), intensity),
-            hint(t("ui.lightAim")),
         ];
-        if (type === "point" || type === "spot") fields.push(labeled(t("ui.distance"), distance), hint(t("ui.distanceZero")));
+        if (type === "point" || type === "spot") fields.push(labeled(t("ui.distance"), distance));
         if (type === "spot") fields.push(labeled(t("ui.angle"), angle));
         return fields;
     }
@@ -2268,22 +2275,15 @@ export class EditorPanel {
     private objectFields(node: SceneNode): HTMLElement[] {
         const role = roleSelect(node.role);
         role.onchange = () => this.actions.setRole(node.id, role.value as NodeRole);
-        return [
-            labeled(t("ui.role"), role),
-            hint(t("ui.roleHint")),
-        ];
+        return [labeled(t("ui.role"), role)];
     }
 
     private roomFields(node: SceneNode): HTMLElement[] {
         const count = node.blocks?.length ?? 0;
-        const fields = [
+        const fields: HTMLElement[] = [
             button(node.kind === "fixedRoom" ? t("ui.reconfigFixed") : t("ui.reconfigBox"), () => this.actions.reconfigureRoom(node.id)),
-            hint(node.kind === "fixedRoom"
-                ? (count
-                    ? t("ui.blockCount", { count })
-                    : t("ui.fixedReconfig"))
-                : t("ui.farWall")),
         ];
+        if (node.kind === "fixedRoom" && count) fields.push(hint(t("ui.blockNow", { count })));
         if (node.kind === "fixedRoom") fields.push(...this.farFields(node));
         return fields;
     }
@@ -2299,7 +2299,6 @@ export class EditorPanel {
         return [
             this.imageSlot(node.farUrl ?? "", (url, name) => this.actions.setFar(node.id, url, name), t("ui.addFar"), t("ui.farSlot")),
             labeled(t("ui.distance"), distance),
-            hint(t("ui.farHint")),
         ];
     }
 

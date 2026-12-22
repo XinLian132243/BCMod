@@ -209,6 +209,7 @@ export const messages = {
     "ui.namePlaceholder": { zh: "{name}", en: "{name}" },
     "ui.name": { zh: "名称", en: "Name" },
     "ui.transform": { zh: "变换", en: "Transform" },
+    "ui.blockNow": { zh: "禁行 {count} 块", en: "{count} blocked areas" },
     "ui.position": { zh: "位置", en: "Position" },
     "ui.restore": { zh: "恢复默认", en: "Restore default" },
     "ui.clickChange": { zh: "点击更换", en: "Click to change" },

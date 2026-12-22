@@ -47,6 +47,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { onlineAsset, sameAsset } from "../assetUrl";
 import { addTrustedHost, mayDownload, trustDomain } from "../sync/hostTrust";
 import { ImageLibrary, sceneImages, type ImageAssetItem } from "./imageAssets";
+import { ImageHotspot } from "./hotspot";
 import { FlatLayer } from "./flatLayer";
 import { PostPass } from "./postPass";
 import { kindLabel, t } from "../locale";
@@ -54,12 +55,11 @@ import { modeOf } from "./modes";
 import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlate";
 import { sceneModeOf } from "./modes";
 import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, writeTime } from "./shaderPlate";
-import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFocus, filmFrame, filmWindow, gridEntrance, gridFootprint, gridShift, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
+import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
 import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam } from "../types";
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
 /** 画布是 1:2，按原样贴会又高又瘦。再放大宽度，接近聊天室里看到的身形。 */
-const ALPHA = 24;
 const CANVAS_UPPER = 700;
 /** 固定视角从开口一侧看向远处墙面。朝向锁住，只在左右轻轻跟着人。 */
 const FIXED_YAW = 0;
@@ -224,7 +224,7 @@ export class SceneWorld {
     private readonly gltf = new GLTFLoader();
     private readonly modelLoads: ModelLoad[] = [];
     private readonly modelStates: ModelState[] = [];
-    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: number }>();
+    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: number; hotspot: ImageHotspot }>();
     private readonly nodes = new Map<string, Object3D>();
     private readonly surfaces: Object3D[] = [];
     private fallback: Mesh;
@@ -238,10 +238,14 @@ export class SceneWorld {
     private spawnArea: SceneSpawn | null = null;
     private readonly moveLine: Line;
     private readonly goalRing: LineLoop;
-    private readonly focusBox: Line;
+    private readonly focusOutline: Mesh;
+    private readonly focusTexture: CanvasTexture;
     private transform: TransformControls;
     private transformDragging = false;
     private gizmoDragged = false;
+    private selectedId: string | null = null;
+    private readonly floorGrid: LineSegments;
+    private floorGridStamp = "";
     private builtKey = "";
     private hierarchyKey = "";
     private loadGeneration = 0;
@@ -349,8 +353,37 @@ export class SceneWorld {
 
         this.moveLine = dashedLine(2, "#ffe08a", 0.22, 0.14);
         this.goalRing = groundRing();
-        this.focusBox = dashedLine(5, "#9ad7ff", 0.1, 0.07);
-        this.scene.add(this.moveLine, this.goalRing, this.focusBox);
+        const outlineCanvas = document.createElement("canvas");
+        outlineCanvas.width = 1;
+        outlineCanvas.height = 1;
+        this.focusTexture = new CanvasTexture(outlineCanvas);
+        this.focusTexture.colorSpace = SRGBColorSpace;
+        this.focusTexture.generateMipmaps = false;
+        this.focusTexture.minFilter = LinearFilter;
+        this.focusTexture.magFilter = LinearFilter;
+        const outlineGeo = new PlaneGeometry(1, 2);
+        outlineGeo.translate(0, 1, 0);
+        this.focusOutline = new Mesh(outlineGeo, new MeshBasicMaterial({
+            map: this.focusTexture,
+            transparent: true,
+            depthWrite: false,
+            depthTest: false,
+            side: DoubleSide,
+        }));
+        this.focusOutline.visible = false;
+        this.focusOutline.raycast = () => {};
+        this.focusOutline.renderOrder = 2;
+        this.floorGrid = new LineSegments(new BufferGeometry(), new LineBasicMaterial({
+            color: "#78dc8c",
+            transparent: true,
+            opacity: 0.88,
+            depthTest: true,
+            depthWrite: false,
+        }));
+        this.floorGrid.frustumCulled = false;
+        this.floorGrid.raycast = () => {};
+        this.floorGrid.visible = false;
+        this.scene.add(this.moveLine, this.goalRing, this.focusOutline, this.floorGrid);
 
         const skyShell = new SphereGeometry(1, 64, 48);
         this.envMesh = new Mesh(skyShell, this.envBlank);
@@ -547,10 +580,8 @@ export class SceneWorld {
         }
         const rect = main.getBoundingClientRect();
         stage.style.display = "flex";
-        if (stage.dataset.moved !== "1") {
-            stage.style.left = `${rect.left}px`;
-            stage.style.top = `${rect.top}px`;
-        }
+        stage.style.left = `${rect.left}px`;
+        stage.style.top = `${rect.top}px`;
         stage.style.width = `${rect.width / 2}px`;
         stage.style.height = `${rect.height}px`;
         el.style.visibility = "visible";
@@ -739,6 +770,7 @@ export class SceneWorld {
             this.mode = sceneModeOf(data.mode);
             this.groundMark = null;
             this.modelLoads.length = 0;
+            this.floorGrid.visible = false;
             return;
         }
         const fixed = data.mode === "fixed";
@@ -827,6 +859,9 @@ export class SceneWorld {
             this.marker.visible = false;
             if (this.transform.object === this.marker) this.transform.detach();
         }
+        if (editing) this.select(this.selectedId);
+        this.syncFloorGrid();
+        this.applyEditOcclusion();
     }
 
     /** 没单独保存入口时，用整块可走地面。固定视角优先包住房间背景的地面网格。 */
@@ -879,6 +914,7 @@ export class SceneWorld {
     }
 
     select(id: string | null): void {
+        this.selectedId = id;
         if (this.locked) {
             this.marker.visible = id === "__spawn";
             this.transform.detach();
@@ -886,7 +922,7 @@ export class SceneWorld {
         }
         if (id === "__spawn") {
             this.marker.visible = true;
-            this.transform.attach(this.marker);
+            if (this.transform.object !== this.marker) this.transform.attach(this.marker);
             return;
         }
         this.marker.visible = false;
@@ -899,7 +935,60 @@ export class SceneWorld {
             this.transform.detach();
             return;
         }
-        this.transform.attach(obj);
+        if (this.transform.object !== obj) this.transform.attach(obj);
+    }
+
+    /** 固定视角编辑时画出地面网格。线在地面上，对象挡住后面的线。 */
+    private syncFloorGrid(): void {
+        const show = this.editing && this.mode === "fixed" && this.groundMark != null;
+        if (!show || !this.groundMark) {
+            this.floorGrid.visible = false;
+            return;
+        }
+        const mark = this.groundMark;
+        const stamp = `${this.groundAspect}|${mark.pitch}|${mark.fov}|${mark.corners.map((point) => `${point.u},${point.v}`).join(";")}`;
+        if (stamp !== this.floorGridStamp) {
+            this.floorGridStamp = stamp;
+            const points = floorGridWorld(mark, this.groundAspect);
+            const position = new Float32Array(points.length * 3);
+            points.forEach((point, index) => {
+                position[index * 3] = point.x;
+                position[index * 3 + 1] = GROUND_Y;
+                position[index * 3 + 2] = point.z;
+            });
+            this.floorGrid.geometry.dispose();
+            const geometry = new BufferGeometry();
+            geometry.setAttribute("position", new Float32BufferAttribute(position, 3));
+            this.floorGrid.geometry = geometry;
+        }
+        const attr = this.floorGrid.geometry.getAttribute("position");
+        this.floorGrid.visible = Boolean(attr && attr.count >= 2);
+    }
+
+    /** 编辑时让半透明对象也写入深度，网格才能被身体和图片挡住。 */
+    private applyEditOcclusion(): void {
+        this.content.traverse((obj) => {
+            const mesh = obj as Mesh;
+            if (mesh.isMesh) this.occludeMesh(mesh);
+        });
+        this.people.traverse((obj) => {
+            const mesh = obj as Mesh;
+            if (mesh.isMesh) this.occludeMesh(mesh);
+        });
+    }
+
+    private occludeMesh(mesh: Mesh): void {
+        if (mesh.userData.backdrop || mesh.userData.block || mesh.userData.farPlate) return;
+        if (mesh.name === "floor") return;
+        const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const material of list) {
+            if (!material) continue;
+            if (material.userData.baseDepthWrite == null) material.userData.baseDepthWrite = material.depthWrite;
+            if (material.userData.baseAlphaTest == null) material.userData.baseAlphaTest = material.alphaTest;
+            const cutout = this.editing && material.transparent;
+            material.depthWrite = cutout ? true : Boolean(material.userData.baseDepthWrite);
+            material.alphaTest = cutout ? Math.max(0.02, Number(material.userData.baseAlphaTest) || 0) : Number(material.userData.baseAlphaTest) || 0;
+        }
     }
 
     applySpawn(spawn: SceneSpawn): void {
@@ -1128,7 +1217,7 @@ export class SceneWorld {
                 shadow.renderOrder = -1;
                 shadow.frustumCulled = false;
                 this.shadows.add(shadow);
-                slot = { mesh, shadow, texture, scratch, updated: 0, crop: Number.NaN };
+                slot = { mesh, shadow, texture, scratch, updated: 0, crop: Number.NaN, hotspot: new ImageHotspot() };
                 this.portraits.set(entry.member, slot);
             }
             if (slot.updated === 0 || entry.dirty || slot.crop !== entry.yOffset || slot.scratch.width === 0) {
@@ -1136,6 +1225,7 @@ export class SceneWorld {
                 slot.crop = entry.yOffset;
                 slot.texture.needsUpdate = true;
                 slot.updated = now;
+                slot.hotspot.bind(slot.scratch, slot.updated);
             }
             slot.mesh.position.set(pose.x, BODY_Y, pose.z);
             if (this.mode === "fixed") {
@@ -1152,6 +1242,7 @@ export class SceneWorld {
             slot.shadow.scale.set(diameter, 1, diameter);
             const material = slot.mesh.material as MeshBasicMaterial;
             material.opacity = this.listFocus && this.listFocus.member !== entry.member ? 0.28 : 1;
+            this.occludeMesh(slot.mesh);
         }
         for (const [member, slot] of this.portraits) {
             if (seen.has(member)) continue;
@@ -1162,6 +1253,7 @@ export class SceneWorld {
             slot.shadow.removeFromParent();
             this.portraits.delete(member);
         }
+        this.syncFloorGrid();
     }
 
     private readonly remote = new Map<number, ScenePose>();
@@ -1195,11 +1287,11 @@ export class SceneWorld {
         return pose ? { x: pose.x, z: pose.z } : null;
     }
 
-    /** 播放时的悬浮提示：地上是前往的虚线，角色是热区虚线框。指到走不到的地方时，停在最近的可走点。lead 是正在给别人选落点。 */
+    /** 播放时的悬浮提示：地上是前往的虚线，角色描出非透明轮廓。指到走不到的地方时，停在最近的可走点。lead 是正在给别人选落点。 */
     showHover(ndc: { x: number; y: number } | null, lead: { x: number; z: number } | null = null): void {
         this.moveLine.visible = false;
         this.goalRing.visible = false;
-        this.focusBox.visible = false;
+        this.focusOutline.visible = false;
         if (lead && ndc) {
             const aimed = this.moveSpot(ndc.x, ndc.y, lead.x, lead.z, true);
             if (aimed) this.showTrail(lead.x, lead.z, aimed.x, aimed.z);
@@ -1230,21 +1322,17 @@ export class SceneWorld {
     private showFocus(member: number): void {
         const slot = this.portraits.get(member);
         if (!slot) return;
-        const local = [
-            new Vector3(-0.5, 0, 0),
-            new Vector3(0.5, 0, 0),
-            new Vector3(0.5, 2, 0),
-            new Vector3(-0.5, 2, 0),
-        ];
-        const positions = this.focusBox.geometry.getAttribute("position") as Float32BufferAttribute;
-        local.forEach((point, index) => {
-            slot.mesh.localToWorld(point);
-            positions.setXYZ(index, point.x, point.y, point.z);
-        });
-        positions.setXYZ(4, local[0].x, local[0].y, local[0].z);
-        positions.needsUpdate = true;
-        this.focusBox.computeLineDistances();
-        this.focusBox.visible = true;
+        slot.hotspot.bind(slot.scratch, slot.updated);
+        const outline = slot.hotspot.outline();
+        if (!outline) return;
+        if (this.focusTexture.image !== outline) {
+            this.focusTexture.image = outline;
+            this.focusTexture.needsUpdate = true;
+        }
+        this.focusOutline.position.copy(slot.mesh.position);
+        this.focusOutline.quaternion.copy(slot.mesh.quaternion);
+        this.focusOutline.scale.copy(slot.mesh.scale);
+        this.focusOutline.visible = true;
     }
 
     render(blit: boolean): void {
@@ -1333,7 +1421,7 @@ export class SceneWorld {
         this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
         const members: number[] = [];
         for (const hit of this.raycaster.intersectObjects(this.people.children, false)) {
-            if (!this.opaque(hit.object, hit.uv)) continue;
+            if (!this.hotspotHit(hit.object, hit.uv)) continue;
             const member = hit.object.userData.member as number;
             if (!members.includes(member)) members.push(member);
         }
@@ -1345,7 +1433,7 @@ export class SceneWorld {
         if (!skipPeople) {
             const people = this.raycaster.intersectObjects(this.people.children, false);
             for (const hit of people) {
-                if (this.opaque(hit.object, hit.uv)) {
+                if (this.hotspotHit(hit.object, hit.uv)) {
                     return { kind: "person", member: hit.object.userData.member as number, point: hit.point };
                 }
             }
@@ -1629,18 +1717,13 @@ export class SceneWorld {
         return null;
     }
 
-    private opaque(obj: Object3D, uv: Vector2 | undefined): boolean {
-        const canvas = obj.userData.canvas as HTMLCanvasElement | undefined;
-        if (!canvas || !uv) return true;
-        try {
-            const ctx = canvas.getContext("2d", { willReadFrequently: true });
-            if (!ctx) return true;
-            const px = Math.min(canvas.width - 1, Math.max(0, Math.floor(uv.x * canvas.width)));
-            const py = Math.min(canvas.height - 1, Math.max(0, Math.floor((1 - uv.y) * canvas.height)));
-            return ctx.getImageData(px, py, 1, 1).data[3] > ALPHA;
-        } catch {
-            return true;
-        }
+    private hotspotHit(obj: Object3D, uv: Vector2 | undefined): boolean {
+        if (!uv) return false;
+        const member = obj.userData.member as number | undefined;
+        const slot = member == null ? undefined : this.portraits.get(member);
+        if (!slot) return false;
+        slot.hotspot.bind(slot.scratch, slot.updated);
+        return slot.hotspot.hit(uv.x, uv.y);
     }
 
     /** 背景图还没到时，固定房间先用空白图把地面和取景建好，到了再换成真图。 */
