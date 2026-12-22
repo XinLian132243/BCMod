@@ -2,13 +2,15 @@ import { sceneText } from "../document/codec";
 import { descendantOf } from "../document/nodes";
 import { roomUpdateBytes } from "../sync/packet";
 import { BACKDROP_FRAGMENT } from "../scene/roomBox";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isRoomKind, MAX_ENV_SHADER, MAX_ROOM_PACKET_BYTES, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type SceneSlot, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isRoomKind, MAX_ENV_SHADER, MAX_ROOM_PACKET_BYTES, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type SceneSlot, type ScriptParam, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
 import { nextNodeName } from "../document/nodes";
 import { onlineAsset } from "../assetUrl";
 import { addTrustedHost, previewUrl, trustDomain } from "../sync/hostTrust";
 import { askTrust } from "./trustDialog";
 import { dismissPicker, imageCaption, pickImage, type ImageRef } from "./picker";
-import { assetCaption, assetSlot, dismissAssetPicker, findAsset, libraryShaders, nextAssetName, pickModel, pickShader, shaderCaption, type ShaderPickOptions } from "./assetPicker";
+import { assetCaption, assetSlot, dismissAssetPicker, findAsset, libraryScripts, libraryShaders, nextAssetName, pickModel, pickScript, pickShader, shaderCaption, type ShaderPickOptions } from "./assetPicker";
+import { scriptDecls, type ScriptDecl } from "../document/scripts";
+import { openScriptGuide } from "./scriptGuide";
 import type { ShaderProfile } from "./shaderCheck";
 import { canAdd, MODE_ORDER, modeOf, MODES } from "../scene/modes";
 import { ENV_RESERVED, reservedFor, shaderDecls, type ShaderDecl } from "../scene/shaderPlate";
@@ -35,6 +37,12 @@ const ADD_NOTE: Record<AddKind, MessageKey> = {
     skybox: "add.skybox",
     mesh: "add.mesh",
     light: "add.light",
+};
+const ASSET_TAB: Record<AssetKind, MessageKey> = {
+    image: "ui.assetImage",
+    model: "ui.assetModel",
+    shader: "ui.assetShader",
+    script: "ui.assetScript",
 };
 
 export interface EditorActions {
@@ -89,6 +97,8 @@ export interface EditorActions {
     setAssetShader(id: string, source: string): void;
     setAssetShaderUrl(id: string, url: string): void;
     setAssetName(id: string, name: string): void;
+    libraryAssetRefs(id: string): string[];
+    dropLibraryAsset(id: string): void;
     namePickedAsset(kind: AssetKind, url: string, source: string, name: string): void;
     addLibraryAsset(kind: AssetKind, url: string, source: string, wrap: WrapMode, name: string): string;
     setEnvMaps(maps: ShaderParam[]): void;
@@ -99,6 +109,10 @@ export interface EditorActions {
     bindNodeShader(id: string, url: string, source: string, name?: string): void;
     bindEnvShader(url: string, source: string, name?: string): void;
     setShaderMaps(id: string, maps: ShaderParam[]): void;
+    bindNodeScript(id: string, url: string, source: string, name?: string): void;
+    setScriptMaps(id: string, maps: ScriptParam[]): void;
+    setAssetScript(id: string, source: string): void;
+    setAssetScriptUrl(id: string, url: string): void;
     addText(text: string): void;
     addPost(): void;
     setTextLook(id: string, look: TextLook): void;
@@ -302,7 +316,8 @@ const STYLE = `
 .lse-lib-add .lse-lib-frame{background:transparent;color:#c8c2b8;font-size:32px;line-height:1}
 .lse-lib-kinds{display:flex;flex-direction:column;gap:6px}
 .lse-lib-detail{flex:0 0 auto;max-height:46%;overflow:auto;padding:10px;border-top:1px solid rgba(255,255,255,.06);display:flex;flex-direction:column;gap:8px}
-.lse-lib-actions{display:flex;gap:6px}
+.lse-lib-actions{display:flex;gap:6px;align-items:center}
+.lse-lib-drop{margin-left:auto}
 .lse-lib-frame{height:84px;border-radius:6px;display:grid;place-items:center;background:#0c0c10;overflow:hidden;color:#a8a39a;font-size:12px}
 .lse-lib-frame img{width:100%;height:100%;object-fit:contain}
 .lse-lib-frame pre{margin:0;padding:6px;width:100%;height:100%;overflow:hidden;color:#d9d3c7;font:10px/1.35 ui-monospace,Consolas,monospace;white-space:pre-wrap}
@@ -472,7 +487,7 @@ export class EditorPanel {
         this.libraryTitle.className = "lse-lib-title";
         this.libraryBody.className = "lse-lib-body";
         this.libraryDetail.className = "lse-lib-detail";
-        for (const kind of ["all", "image", "model", "shader"] as const) {
+        for (const kind of ["all", "image", "model", "shader", "script"] as const) {
             const tab = button("", () => this.chooseLibraryKind(kind));
             this.libraryTabButtons.set(kind, tab);
             this.libraryTabs.append(tab);
@@ -515,6 +530,7 @@ export class EditorPanel {
         this.libraryTabButtons.get("image")!.textContent = t("ui.assetImage");
         this.libraryTabButtons.get("model")!.textContent = t("ui.assetModel");
         this.libraryTabButtons.get("shader")!.textContent = t("ui.assetShader");
+        this.libraryTabButtons.get("script")!.textContent = t("ui.assetScript");
         this.stageTitle.textContent = t("ui.preview");
         this.toolButtons.get("translate")!.textContent = t("ui.move");
         this.toolButtons.get("rotate")!.textContent = t("ui.rotate");
@@ -732,14 +748,14 @@ export class EditorPanel {
             note.textContent = t("ui.assetModel");
             card.title = asset.name || asset.url || "";
         } else {
-            const source = this.shaderAssetSource(asset);
+            const source = asset.kind === "script" ? this.scriptAssetSource(asset) : this.shaderAssetSource(asset);
             if (source) {
                 const pre = document.createElement("pre");
                 pre.textContent = source.slice(0, 180);
                 frame.append(pre);
-            } else frame.textContent = t("kind.post");
+            } else frame.textContent = asset.kind === "script" ? t("ui.assetScript") : t("kind.post");
             title.textContent = assetCaption(asset, shaderCaption(asset.url, source));
-            note.textContent = t("ui.assetShader");
+            note.textContent = asset.kind === "script" ? t("ui.assetScript") : t("ui.assetShader");
             card.title = asset.name || asset.url || source.slice(0, 240);
         }
         card.append(frame, title, note);
@@ -762,7 +778,7 @@ export class EditorPanel {
         const title = document.createElement("b");
         title.textContent = t("picker.create");
         const note = document.createElement("small");
-        note.textContent = this.libraryKind === "all" ? t("ui.assetAdd") : t(this.libraryKind === "image" ? "ui.assetImage" : this.libraryKind === "model" ? "ui.assetModel" : "ui.assetShader");
+            note.textContent = this.libraryKind === "all" ? t("ui.assetAdd") : t(ASSET_TAB[this.libraryKind]);
         card.append(frame, title, note);
         card.onclick = () => this.openLibraryCreate();
         return card;
@@ -788,8 +804,8 @@ export class EditorPanel {
         const wrap = document.createElement("div");
         wrap.className = "lse-lib-kinds";
         wrap.append(hint(t("ui.assetAddKind")));
-        for (const kind of ["image", "model", "shader"] as const) {
-            wrap.append(button(t("ui.newKind", { kind: t(kind === "image" ? "ui.assetImage" : kind === "model" ? "ui.assetModel" : "ui.assetShader") }), () => this.createLibraryAsset(kind)));
+        for (const kind of ["image", "model", "shader", "script"] as const) {
+            wrap.append(button(t("ui.newKind", { kind: t(ASSET_TAB[kind]) }), () => this.createLibraryAsset(kind)));
         }
         this.libraryDetail.append(wrap);
     }
@@ -812,6 +828,17 @@ export class EditorPanel {
             void pickModel("", models, true).then((picked) => {
                 if (!picked?.url) return;
                 const id = this.actions.addLibraryAsset("model", picked.url, "", "repeat", picked.created ? (picked.name ?? "") : "");
+                this.selectLibraryAsset(id);
+            });
+            return;
+        }
+        if (kind === "script") {
+            void pickScript({
+                library: this.scriptLibrary(),
+                startCreate: true,
+            }).then((picked) => {
+                if (!picked) return;
+                const id = this.actions.addLibraryAsset("script", picked.url ?? "", picked.source ?? "", "repeat", picked.created ? (picked.name ?? "") : "");
                 this.selectLibraryAsset(id);
             });
             return;
@@ -841,7 +868,7 @@ export class EditorPanel {
         if (this.libraryDetail.contains(document.activeElement)) return;
         if (this.libraryDetailKey === "create-kind" && !this.librarySelected) return;
         const asset = this.scene?.assets?.find((item) => item.id === this.librarySelected) ?? null;
-        const source = asset?.kind === "shader" ? this.shaderAssetSource(asset) : "";
+        const source = asset?.kind === "shader" ? this.shaderAssetSource(asset) : asset?.kind === "script" ? this.scriptAssetSource(asset) : "";
         const key = asset ? `${asset.id}:${asset.kind}:${asset.name ?? ""}:${asset.url ?? ""}:${asset.wrap ?? ""}:${source.length}:${this.locked ? 1 : 0}` : "none";
         if (key === this.libraryDetailKey) return;
         this.libraryDetailKey = key;
@@ -857,7 +884,7 @@ export class EditorPanel {
         assetName.readOnly = this.locked;
         assetName.onchange = () => this.actions.setAssetName(asset.id, assetName.value);
         fields.push(labeled(t("ui.assetName"), assetName));
-        if (asset.kind !== "shader") {
+        if (asset.kind !== "shader" && asset.kind !== "script") {
             const url = input(t("ui.url"));
             url.type = "url";
             url.value = asset.url ?? "";
@@ -880,6 +907,14 @@ export class EditorPanel {
                 (url) => this.actions.setAssetShaderUrl(asset.id, url),
             ));
         }
+        if (asset.kind === "script") {
+            fields.push(this.scriptCode(
+                source,
+                (text) => this.actions.setAssetScript(asset.id, text),
+                asset.url ?? "",
+                (url) => this.actions.setAssetScriptUrl(asset.id, url),
+            ));
+        }
         const actions = document.createElement("div");
         actions.className = "lse-lib-actions";
         if (asset.url) {
@@ -898,6 +933,20 @@ export class EditorPanel {
                 }));
             }
         }
+        if (!this.locked) {
+            const drop = button(t("ui.delete"), () => {
+                const refs = this.actions.libraryAssetRefs(asset.id);
+                askDropLibraryAsset(refs, () => {
+                    this.actions.dropLibraryAsset(asset.id);
+                    this.librarySelected = null;
+                    this.libraryKey = "";
+                    this.libraryDetailKey = "";
+                    this.paintLibrary();
+                });
+            }, "danger");
+            drop.classList.add("lse-lib-drop");
+            actions.append(drop);
+        }
         this.libraryDetail.append(section(t("ui.assetProps"), ...fields, ...(actions.childNodes.length ? [actions] : [])));
         if (!this.locked) return;
         for (const field of Array.from(this.libraryDetail.querySelectorAll("input, select, textarea"))) {
@@ -910,6 +959,11 @@ export class EditorPanel {
         if (asset.source?.trim()) return asset.source;
         if (this.scene?.envRef === asset.id) return this.scene.env ?? "";
         return this.scene?.nodes.find((node) => node.shaderRef === asset.id)?.shader ?? "";
+    }
+
+    private scriptAssetSource(asset: SceneAsset): string {
+        if (asset.source?.trim()) return asset.source;
+        return this.scene?.nodes.find((node) => node.script === asset.id)?.scriptSource ?? "";
     }
 
     private openAssetUrl(url: string): void {
@@ -1038,7 +1092,7 @@ export class EditorPanel {
             : !selected ? `book:${book.main}:${book.scenes.length}`
             : slot ? `slot:${slot.id}:${slot.name ?? ""}:${slot.url ?? ""}:${book.main}:${scene.mode ?? "free"}:${hasRoom ? 1 : 0}:${scene.pitch ?? ""}:${scene.fov ?? ""}:${scene.envUrl ?? ""}:${declSig(scene.env ?? "", ENV_RESERVED)}:${urlSig(scene.envMaps)}:${(scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}:${(scene.assets ?? []).map((item) => `${item.id}:${item.name ?? ""}`).join(",")}`
             : selected === SPAWN_ID ? `spawn:${scene.spawn ? 1 : 0}`
-            : node ? `${node.id}:${node.role}:${node.frontClosed ? 1 : 0}:${node.frontColor ?? ""}:${node.shape ?? ""}:${node.light ?? ""}:${node.url}:${node.farUrl ?? ""}:${node.farDistance ?? ""}:${node.facing}:${node.name ?? ""}:${node.materialType ?? ""}:${node.shaderUrl ?? ""}:${declSig(node.shader ?? "", reservedFor(node.kind))}:${urlSig(node.maps)}:${(scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}:${(scene.assets ?? []).map((item) => `${item.id}:${item.name ?? ""}`).join(",")}:${node.blocks?.length ?? 0}:${node.corners?.map((point) => `${point.u.toFixed(3)},${point.v.toFixed(3)}`).join(";") ?? ""}` : "missing";
+            : node ? `${node.id}:${node.role}:${node.frontClosed ? 1 : 0}:${node.frontColor ?? ""}:${node.shape ?? ""}:${node.light ?? ""}:${node.url}:${node.farUrl ?? ""}:${node.farDistance ?? ""}:${node.facing}:${node.name ?? ""}:${node.materialType ?? ""}:${node.shaderUrl ?? ""}:${node.script ?? ""}:${declSig(node.shader ?? "", reservedFor(node.kind))}:${scriptSig(node.scriptSource ?? "")}:${urlSig(node.maps)}:${(scene.textures ?? []).map((item) => `${item.wrap}:${item.url}`).join(",")}:${(scene.assets ?? []).map((item) => `${item.id}:${item.name ?? ""}`).join(",")}:${node.blocks?.length ?? 0}:${node.corners?.map((point) => `${point.u.toFixed(3)},${point.v.toFixed(3)}`).join(";") ?? ""}` : "missing";
         if (this.holdInspector) {
             if (!this.anchorReady) {
                 this.anchorReady = true;
@@ -1240,6 +1294,11 @@ export class EditorPanel {
             this.list.appendChild(empty);
         }
         for (const item of flatten(scene.nodes, null, 1, this.collapsed)) {
+            this.list.append(this.nodeRow(item, selected));
+        }
+    }
+
+    private nodeRow(item: ReturnType<typeof flatten>[number], selected: string | null): HTMLElement {
             const kindTitle = item.node.kind === "mesh" ? shapeLabels()[item.node.shape ?? "box"]
                 : item.node.kind === "light" ? lightLabels()[item.node.light ?? "point"]
                 : kindLabel(item.node.kind);
@@ -1257,7 +1316,7 @@ export class EditorPanel {
                 : item.node.materialType === "pbr" ? `${base} · PBR`
                 : base;
             const title = custom || kindTitle;
-            this.list.append(this.row({
+            return this.row({
                 id: item.node.id,
                 kind: item.node.kind,
                 title,
@@ -1267,8 +1326,7 @@ export class EditorPanel {
                 index: item.index,
                 hasChildren: item.hasChildren,
                 selected: item.node.id === selected,
-            }));
-        }
+            });
     }
 
     private row(item: TreeRow): HTMLElement {
@@ -1458,6 +1516,7 @@ export class EditorPanel {
             return;
         }
         this.inspector.append(this.transformSection(node), this.detailSection(node));
+        if (isEntityKind(node.kind)) this.inspector.append(this.functionSection(node));
     }
 
     private setupForm(): HTMLElement {
@@ -1656,7 +1715,7 @@ export class EditorPanel {
         });
         const wrap = document.createElement("div");
         wrap.className = "lse-facing";
-        if (onUrl) wrap.append(this.shaderUrlField(url, onUrl));
+        if (onUrl && !value.trim()) wrap.append(this.shaderUrlField(url, onUrl));
         wrap.append(guide, area, count, actions);
         if (remote) wrap.append(hint(t("ui.shaderUrlReadonly")));
         return wrap;
@@ -1864,6 +1923,10 @@ export class EditorPanel {
             if (this.scene?.envRef === asset.id) return this.scene.env ?? "";
             return this.scene?.nodes.find((node) => node.shaderRef === asset.id)?.shader ?? "";
         });
+    }
+
+    private scriptLibrary(): SceneAsset[] {
+        return libraryScripts(this.scene?.assets, (asset) => this.scriptAssetSource(asset));
     }
 
     private shaderProfile(kind: SceneNode["kind"] | "env"): { profile: ShaderProfile; reserved: ReadonlySet<string> } {
@@ -2087,6 +2150,167 @@ export class EditorPanel {
         else if (node.kind === "image") fields.push(this.facingField(node), ...this.objectFields(node), ...this.surfaceFields(node));
         else if (node.kind !== "skybox") fields.push(...this.objectFields(node), ...this.surfaceFields(node));
         return section(kindLabel(node.kind), ...fields);
+    }
+
+    private functionSection(node: SceneNode): HTMLElement {
+        const asset = node.script ? this.scene?.assets?.find((item) => item.id === node.script) : undefined;
+        const source = node.scriptSource ?? asset?.source ?? "";
+        const url = asset?.url ?? "";
+        const slot = assetSlot({
+            filled: Boolean(node.script),
+            title: node.script ? assetCaption(asset, shaderCaption(url, source)) : t("ui.addScript"),
+            note: node.script ? t("ui.clickChange") : t("ui.pickScript"),
+            hint: node.script ? assetCaption(asset, shaderCaption(url, source)) : t("ui.addScript"),
+            frameText: node.script ? t("ui.assetScript") : undefined,
+            onOpen: () => {
+                void pickScript({
+                    currentUrl: url,
+                    currentSource: source,
+                    library: this.scriptLibrary(),
+                }).then((picked) => {
+                    if (!picked) return;
+                    this.actions.bindNodeScript(node.id, picked.url ?? "", picked.source ?? "", picked.created ? picked.name : undefined);
+                });
+            },
+            onClear: () => this.actions.bindNodeScript(node.id, "", ""),
+        });
+        const fields: HTMLElement[] = [slot];
+        if (source.trim()) fields.push(this.scriptParams(node, source));
+        return section(t("ui.function"), ...fields);
+    }
+
+    private scriptParams(node: SceneNode, source: string): HTMLElement {
+        const decls = scriptDecls(source);
+        const save = (name: string, patch: ScriptParam): void => {
+            const current = node.scriptMaps ?? [];
+            const next = decls.flatMap((decl) => {
+                const prev = current.find((item) => item.name === decl.name);
+                const merged = decl.name === name ? { ...prev, ...patch, name } : prev;
+                return merged ? [merged] : [];
+            }).filter((item) => item.value != null || item.text != null || item.values || item.texts);
+            this.actions.setScriptMaps(node.id, next);
+        };
+        const rows = decls.flatMap((decl) => this.scriptParamRows(decl, node.scriptMaps?.find((item) => item.name === decl.name), (patch) => save(decl.name, patch)));
+        const box = document.createElement("div");
+        box.className = "lse-facing";
+        box.append(...rows);
+        return box;
+    }
+
+    private scriptParamRows(decl: ScriptDecl, saved: ScriptParam | undefined, onChange: (patch: ScriptParam) => void): HTMLElement[] {
+        if (decl.kind === "numbers" || decl.kind === "texts") {
+            const length = decl.length ?? 1;
+            return Array.from({ length }, (_, index) => {
+                const row = this.scriptParamRow(`${decl.label || decl.name} ${index + 1}`, `${decl.name}[${index}]`);
+                if (decl.kind === "numbers") {
+                    const current = saved?.values?.[index] ?? decl.numbers?.[index] ?? 0;
+                    row.control.append(this.scriptNumber(decl, current, (value) => {
+                        const values = Array.from({ length }, (__, at) => saved?.values?.[at] ?? decl.numbers?.[at] ?? 0);
+                        values[index] = value;
+                        onChange({ name: decl.name, values });
+                    }));
+                } else {
+                    const field = input("");
+                    field.value = saved?.texts?.[index] ?? decl.texts?.[index] ?? "";
+                    field.oninput = () => {
+                        const texts = Array.from({ length }, (__, at) => saved?.texts?.[at] ?? decl.texts?.[at] ?? "");
+                        texts[index] = field.value;
+                        onChange({ name: decl.name, texts });
+                    };
+                    row.control.append(field);
+                }
+                return row.row;
+            });
+        }
+        const row = this.scriptParamRow(decl.label, decl.name);
+        if (decl.kind === "number") {
+            const current = saved?.value ?? decl.number ?? 0;
+            row.control.append(this.scriptNumber(decl, current, (value) => onChange({ name: decl.name, value })));
+        } else {
+            const field = input("");
+            field.value = saved?.text ?? decl.text ?? "";
+            field.oninput = () => onChange({ name: decl.name, text: field.value });
+            row.control.append(field);
+        }
+        return [row.row];
+    }
+
+    private scriptParamRow(alias: string, name: string): { row: HTMLElement; control: HTMLElement } {
+        const row = document.createElement("div");
+        row.className = "lse-param";
+        const aliasEl = document.createElement("span");
+        aliasEl.className = "lse-param-alias";
+        aliasEl.textContent = alias;
+        aliasEl.title = alias;
+        const nameEl = document.createElement("span");
+        nameEl.className = "lse-param-name";
+        nameEl.textContent = name;
+        nameEl.title = name;
+        const control = document.createElement("div");
+        control.className = "lse-param-ctrl";
+        row.append(aliasEl, nameEl, control);
+        return { row, control };
+    }
+
+    private scriptNumber(decl: ScriptDecl, current: number, onChange: (value: number) => void): HTMLElement {
+        const field = document.createElement("input");
+        field.type = "number";
+        field.step = "any";
+        field.value = String(current);
+        const commit = (): void => {
+            const parsed = Number(field.value);
+            if (!Number.isFinite(parsed)) return;
+            onChange(parsed);
+        };
+        field.oninput = commit;
+        field.onchange = commit;
+        if (decl.min == null || decl.max == null) return field;
+        const bar = document.createElement("input");
+        bar.type = "range";
+        bar.min = String(decl.min);
+        bar.max = String(decl.max);
+        bar.step = String((decl.max - decl.min) / 1000);
+        bar.value = String(Math.min(decl.max, Math.max(decl.min, current)));
+        bar.oninput = () => {
+            field.value = bar.value;
+            commit();
+        };
+        const box = document.createElement("div");
+        box.className = "lse-num";
+        box.append(field, bar);
+        return box;
+    }
+
+    private scriptCode(source: string, onCommit: (source: string) => void, url: string, onUrl: (url: string) => void): HTMLElement {
+        const remote = Boolean(url.trim());
+        const area = document.createElement("textarea");
+        area.className = "lse-code";
+        area.spellcheck = false;
+        area.value = source;
+        area.readOnly = remote || this.locked;
+        const commit = (): void => {
+            if (remote || this.locked) return;
+            onCommit(area.value);
+        };
+        area.onchange = commit;
+        const actions = document.createElement("div");
+        actions.className = "lse-seg";
+        actions.append(button(t("ui.apply"), commit, "primary"));
+        const guide = button(t("ui.guide"), () => {
+            if (!openScriptGuide()) this.message(t("ui.popupBlocked"));
+        });
+        const wrap = document.createElement("div");
+        wrap.className = "lse-facing";
+        if (!source.trim()) {
+            const field = input(t("ui.scriptUrlHint"));
+            field.type = "url";
+            field.value = url;
+            field.onchange = () => onUrl(field.value);
+            wrap.append(labeled(t("ui.shaderUrl"), field));
+        }
+        wrap.append(guide, area, actions);
+        if (remote) wrap.append(hint(t("ui.scriptUrlReadonly")));
+        return wrap;
     }
 
     private facingField(node: SceneNode): HTMLElement {
@@ -2485,6 +2709,16 @@ function askDropAsset(refs: string[], onConfirm: () => void): void {
     askConfirm(t("ui.dropAsset"), t("ui.dropAssetBody"), t("ui.delete"), onConfirm, refs);
 }
 
+function askDropLibraryAsset(refs: string[], onConfirm: () => void): void {
+    askConfirm(
+        t("ui.dropLibraryAsset"),
+        refs.length ? t("ui.dropLibraryAssetBody") : t("ui.dropLibraryAssetNone"),
+        t("ui.delete"),
+        onConfirm,
+        refs,
+    );
+}
+
 function askDeleteScene(onConfirm: () => void): void {
     askConfirm(t("ui.deleteScene"), t("ui.deleteBody"), t("ui.delete"), onConfirm);
 }
@@ -2560,6 +2794,10 @@ function liveNumber(text: string, integer: boolean): number | null {
 
 function declSig(source: string, reserved: ReadonlySet<string>): string {
     return shaderDecls(source, reserved).map((decl) => `${decl.kind}:${decl.name}:${decl.label}:${decl.min ?? ""}:${decl.max ?? ""}`).join(",");
+}
+
+function scriptSig(source: string): string {
+    return scriptDecls(source).map((decl) => `${decl.kind}:${decl.name}:${decl.label}:${decl.length ?? ""}:${decl.min ?? ""}:${decl.max ?? ""}`).join(",");
 }
 
 function numberRow(decl: ShaderDecl, current: number, commit: () => void): { box: HTMLElement; field: HTMLInputElement } {

@@ -27,6 +27,7 @@ import {
     MeshStandardMaterial,
     MultiplyBlending,
     Object3D,
+    OrthographicCamera,
     PerspectiveCamera,
     PlaneGeometry,
     PointLight,
@@ -41,6 +42,7 @@ import {
     Vector2,
     Vector3,
     WebGLRenderer,
+    WebGLRenderTarget,
 } from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -51,12 +53,13 @@ import { ImageHotspot } from "./hotspot";
 import { FlatLayer } from "./flatLayer";
 import { PostPass } from "./postPass";
 import { kindLabel, t } from "../locale";
+import { scriptPointer } from "../document/scripts";
 import { modeOf } from "./modes";
 import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlate";
 import { sceneModeOf } from "./modes";
 import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, writeTime } from "./shaderPlate";
 import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
-import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam } from "../types";
+import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isEntityKind, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam } from "../types";
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
 /** 画布是 1:2，按原样贴会又高又瘦。再放大宽度，接近聊天室里看到的身形。 */
@@ -223,6 +226,15 @@ export class SceneWorld {
     }
     private readonly gltf = new GLTFLoader();
     private readonly modelLoads: ModelLoad[] = [];
+
+    /** 脚本界面用的图。走同一条图片下载，不另开地址。 */
+    uiPicture(url: string): { state: "loading" | "ready" | "failed" | "blocked"; image: CanvasImageSource | null } {
+        return this.images.picture(url, "界面");
+    }
+
+    rememberUiImages(urls: string[]): void {
+        this.images.remember(urls.filter((url) => url.trim()).map((url) => ({ url, label: "界面" })));
+    }
     private readonly modelStates: ModelState[] = [];
     private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: number; hotspot: ImageHotspot }>();
     private readonly nodes = new Map<string, Object3D>();
@@ -240,6 +252,16 @@ export class SceneWorld {
     private readonly goalRing: LineLoop;
     private readonly focusOutline: Mesh;
     private readonly focusTexture: CanvasTexture;
+    private readonly entityOutline: Mesh;
+    private readonly entityTexture: CanvasTexture;
+    private readonly entityHotspot = new ImageHotspot();
+    private readonly entityMask = document.createElement("canvas");
+    private readonly maskTarget = new WebGLRenderTarget(512, 512);
+    private readonly overlayScene = new Scene();
+    private readonly overlayCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    private overlayMesh: Mesh;
+    private focusSolid: string | null = null;
+    private solidStamp = 0;
     private transform: TransformControls;
     private transformDragging = false;
     private gizmoDragged = false;
@@ -373,6 +395,33 @@ export class SceneWorld {
         this.focusOutline.visible = false;
         this.focusOutline.raycast = () => {};
         this.focusOutline.renderOrder = 2;
+        const entityCanvas = document.createElement("canvas");
+        entityCanvas.width = 1;
+        entityCanvas.height = 1;
+        this.entityTexture = new CanvasTexture(entityCanvas);
+        this.entityTexture.colorSpace = SRGBColorSpace;
+        this.entityTexture.generateMipmaps = false;
+        this.entityTexture.minFilter = LinearFilter;
+        this.entityTexture.magFilter = LinearFilter;
+        this.entityOutline = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({
+            map: this.entityTexture,
+            transparent: true,
+            depthWrite: false,
+            depthTest: false,
+            side: DoubleSide,
+        }));
+        this.entityOutline.visible = false;
+        this.entityOutline.raycast = () => {};
+        this.entityOutline.renderOrder = 2;
+        this.entityOutline.matrixAutoUpdate = false;
+        this.overlayMesh = new Mesh(new PlaneGeometry(2, 2), new MeshBasicMaterial({
+            map: this.entityTexture,
+            transparent: true,
+            depthWrite: false,
+            depthTest: false,
+        }));
+        this.overlayMesh.frustumCulled = false;
+        this.overlayScene.add(this.overlayMesh);
         this.floorGrid = new LineSegments(new BufferGeometry(), new LineBasicMaterial({
             color: "#78dc8c",
             transparent: true,
@@ -383,7 +432,7 @@ export class SceneWorld {
         this.floorGrid.frustumCulled = false;
         this.floorGrid.raycast = () => {};
         this.floorGrid.visible = false;
-        this.scene.add(this.moveLine, this.goalRing, this.focusOutline, this.floorGrid);
+        this.scene.add(this.moveLine, this.goalRing, this.focusOutline, this.entityOutline, this.floorGrid);
 
         const skyShell = new SphereGeometry(1, 64, 48);
         this.envMesh = new Mesh(skyShell, this.envBlank);
@@ -1288,10 +1337,12 @@ export class SceneWorld {
     }
 
     /** 播放时的悬浮提示：地上是前往的虚线，角色描出非透明轮廓。指到走不到的地方时，停在最近的可走点。lead 是正在给别人选落点。 */
-    showHover(ndc: { x: number; y: number } | null, lead: { x: number; z: number } | null = null): void {
+    showHover(ndc: { x: number; y: number } | null, lead: { x: number; z: number } | null = null, scene: SceneData | null = null): void {
         this.moveLine.visible = false;
         this.goalRing.visible = false;
         this.focusOutline.visible = false;
+        this.entityOutline.visible = false;
+        this.focusSolid = null;
         if (lead && ndc) {
             const aimed = this.moveSpot(ndc.x, ndc.y, lead.x, lead.z, true);
             if (aimed) this.showTrail(lead.x, lead.z, aimed.x, aimed.z);
@@ -1302,6 +1353,14 @@ export class SceneWorld {
         if (hit?.kind === "person" && hit.member != null) {
             this.showFocus(hit.member);
             return;
+        }
+        if (!goal && ndc && scene) {
+            const id = this.pickEntity(ndc.x, ndc.y, scene);
+            const node = id ? scene.nodes.find((item) => item.id === id) : undefined;
+            if (node && scriptPointer(node.scriptSource ?? "")) {
+                this.showEntityFocus(node);
+                return;
+            }
         }
         const aimed = !goal && ndc ? this.moveSpot(ndc.x, ndc.y) : null;
         const target = goal ?? aimed;
@@ -1333,6 +1392,165 @@ export class SceneWorld {
         this.focusOutline.quaternion.copy(slot.mesh.quaternion);
         this.focusOutline.scale.copy(slot.mesh.scale);
         this.focusOutline.visible = true;
+    }
+
+    private showEntityFocus(node: SceneNode): void {
+        const obj = this.nodes.get(node.id);
+        if (!obj) return;
+        if (node.kind === "image" || node.kind === "text" || (node.kind === "mesh" && node.shape === "plane")) {
+            const body = (obj.userData.body as Mesh | undefined) ?? (obj as Mesh);
+            if (!body.isMesh) return;
+            const mask = this.entityMaskFor(node, obj);
+            if (!mask) return;
+            this.entityHotspot.bind(mask, this.entityStamp(node, mask));
+            const outline = this.entityHotspot.outline();
+            if (!outline) return;
+            if (this.entityTexture.image !== outline) {
+                this.entityTexture.image = outline;
+                this.entityTexture.needsUpdate = true;
+            }
+            if (this.entityOutline.geometry !== body.geometry) this.entityOutline.geometry = body.geometry;
+            body.updateWorldMatrix(true, false);
+            this.entityOutline.matrix.copy(body.matrixWorld);
+            this.entityOutline.visible = true;
+            return;
+        }
+        this.focusSolid = node.id;
+    }
+
+    private entityMaskFor(node: SceneNode, obj: Object3D): HTMLCanvasElement | null {
+        if (node.kind === "text") {
+            const canvas = obj.userData.textCanvas as HTMLCanvasElement | undefined;
+            return canvas && canvas.width > 0 ? canvas : null;
+        }
+        const url = node.url?.trim();
+        if (!url) return null;
+        const texture = this.images.current(url, url);
+        const image = texture?.image as CanvasImageSource | undefined;
+        if (!image) return null;
+        const width = "naturalWidth" in image && typeof image.naturalWidth === "number" ? image.naturalWidth || 1 : (image as HTMLCanvasElement).width || 1;
+        const height = "naturalHeight" in image && typeof image.naturalHeight === "number" ? image.naturalHeight || 1 : (image as HTMLCanvasElement).height || 1;
+        const canvas = this.entityMask;
+        canvas.width = Math.min(256, width);
+        canvas.height = Math.min(256, height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return null;
+        try {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+            return canvas;
+        } catch {
+            return null;
+        }
+    }
+
+    private entityStamp(node: SceneNode, mask: HTMLCanvasElement): number {
+        return mask.width * 10000 + mask.height + (node.kind === "text" ? (node.textStyle?.text.length ?? 0) : this.images.revision);
+    }
+
+    entityOutlineCanvas(node: SceneNode): HTMLCanvasElement | null {
+        const mask = node.kind === "text"
+            ? this.textMask(node)
+            : this.imageMask(node.url);
+        if (!mask) return null;
+        this.entityHotspot.bind(mask, this.entityStamp(node, mask));
+        return this.entityHotspot.outline();
+    }
+
+    private textMask(node: SceneNode): HTMLCanvasElement | null {
+        const obj = this.nodes.get(node.id);
+        const live = obj?.userData.textCanvas as HTMLCanvasElement | undefined;
+        if (live && live.width > 0) return live;
+        const canvas = this.entityMask;
+        drawTextPlate(canvas, node.textStyle ?? defaultTextLook(), plateAspect(node.scale.x, node.scale.y));
+        return canvas.width > 0 ? canvas : null;
+    }
+
+    private imageMask(url: string | undefined): HTMLCanvasElement | null {
+        const clean = url?.trim();
+        if (!clean) return null;
+        const texture = this.images.current(clean, clean);
+        const image = texture?.image as CanvasImageSource | undefined;
+        if (!image) return null;
+        const width = "naturalWidth" in image && typeof image.naturalWidth === "number" ? image.naturalWidth || 1 : (image as HTMLCanvasElement).width || 1;
+        const height = "naturalHeight" in image && typeof image.naturalHeight === "number" ? image.naturalHeight || 1 : (image as HTMLCanvasElement).height || 1;
+        const canvas = this.entityMask;
+        canvas.width = Math.min(256, width);
+        canvas.height = Math.min(256, height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return null;
+        try {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+            return canvas;
+        } catch {
+            return null;
+        }
+    }
+
+    private paintSolidOutline(): void {
+        const id = this.focusSolid;
+        if (!id) return;
+        const obj = this.nodes.get(id);
+        if (!obj) return;
+        const hidden: Object3D[] = [];
+        for (const child of this.scene.children) {
+            if (child === this.content || !child.visible) continue;
+            child.visible = false;
+            hidden.push(child);
+        }
+        const others: Object3D[] = [];
+        for (const child of this.content.children) {
+            if (child === obj || !child.visible) continue;
+            child.visible = false;
+            others.push(child);
+        }
+        const restored: { mesh: Mesh; material: Material | Material[] }[] = [];
+        const white = new MeshBasicMaterial({ color: "#ffffff", side: DoubleSide });
+        obj.traverse((item) => {
+            const mesh = item as Mesh;
+            if (!mesh.isMesh) return;
+            restored.push({ mesh, material: mesh.material });
+            mesh.material = white;
+        });
+        const clear = this.renderer.getClearColor(new Color()).clone();
+        const alpha = this.renderer.getClearAlpha();
+        this.renderer.setRenderTarget(this.maskTarget);
+        this.renderer.setClearColor(0x000000, 0);
+        this.renderer.clear();
+        this.renderer.render(this.scene, this.camera);
+        const pixels = new Uint8Array(512 * 512 * 4);
+        this.renderer.readRenderTargetPixels(this.maskTarget, 0, 0, 512, 512, pixels);
+        this.renderer.setRenderTarget(null);
+        this.renderer.setClearColor(clear, alpha);
+        for (const item of restored) item.mesh.material = item.material;
+        white.dispose();
+        for (const child of others) child.visible = true;
+        for (const child of hidden) child.visible = true;
+        const canvas = this.entityMask;
+        canvas.width = 512;
+        canvas.height = 512;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        const image = ctx.createImageData(512, 512);
+        for (let y = 0; y < 512; y++) {
+            const src = (511 - y) * 512 * 4;
+            const dst = y * 512 * 4;
+            image.data.set(pixels.subarray(src, src + 512 * 4), dst);
+        }
+        ctx.putImageData(image, 0, 0);
+        this.solidStamp += 1;
+        this.entityHotspot.bind(canvas, this.solidStamp);
+        const outline = this.entityHotspot.outline();
+        if (!outline) return;
+        if (this.entityTexture.image !== outline) {
+            this.entityTexture.image = outline;
+            this.entityTexture.needsUpdate = true;
+        }
+        const autoClear = this.renderer.autoClear;
+        this.renderer.autoClear = false;
+        this.renderer.render(this.overlayScene, this.overlayCamera);
+        this.renderer.autoClear = autoClear;
     }
 
     render(blit: boolean): void {
@@ -1367,19 +1585,7 @@ export class SceneWorld {
         }
         this.renderer.initTexture(this.images.white);
         this.renderer.render(this.scene, this.camera);
-        if (!blit) this.post.gradeFramebuffer(this.renderer, this.frame, this.images, (source, label) => {
-            this.shaderLabels.set(source, label);
-        }, elapsed);
-        if (this.envWatch) {
-            this.envWatch = false;
-            if (this.envMesh.visible) {
-                this.scene.background = null;
-                if (this.envFailed) {
-                    this.envFailed = false;
-                    this.status("");
-                }
-            }
-        }
+        this.paintSolidOutline();
         if (!blit || !MainCanvas) return;
         MainCanvas.drawImage(this.renderer.domElement, 0, 0, 1000, 1000);
     }
@@ -1451,6 +1657,47 @@ export class SceneWorld {
             }
             if (role === "ground") return { kind: "ground", point: hit.point };
             if (role === "wall") return { kind: "wall" };
+        }
+        return null;
+    }
+
+    nodeSpot(id: string): { x: number; y: number; z: number } | null {
+        const obj = this.nodes.get(id);
+        if (!obj) return null;
+        const point = new Vector3();
+        obj.getWorldPosition(point);
+        return { x: point.x, y: point.y, z: point.z };
+    }
+
+    pickEntity(ndcX: number, ndcY: number, scene: { nodes: { id: string; kind: string; url: string }[] }): string | null {
+        this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
+        const hits = this.raycaster.intersectObjects(this.content.children, true);
+        for (const hit of hits) {
+            let obj: Object3D | null = hit.object;
+            let id = "";
+            while (obj) {
+                if (typeof obj.userData.nodeId === "string") {
+                    id = obj.userData.nodeId;
+                    break;
+                }
+                obj = obj.parent;
+            }
+            if (!id) continue;
+            const node = scene.nodes.find((item) => item.id === id);
+            if (!node || !isEntityKind(node.kind as "image")) continue;
+            if (node.kind === "image" && hit.uv && node.url && !this.imageHit(node.url, hit.uv)) continue;
+            return id;
+        }
+        return null;
+    }
+
+    pickFlatEntity(u: number, v: number, nodes: { id: string; kind: string; position: { x: number; y: number }; scale: { x: number; y: number } }[]): string | null {
+        for (let index = nodes.length - 1; index >= 0; index--) {
+            const node = nodes[index]!;
+            if (node.kind !== "image" && node.kind !== "text") continue;
+            const hw = Math.abs(node.scale.x) / 2;
+            const hh = Math.abs(node.scale.y) / 2;
+            if (u >= node.position.x - hw && u <= node.position.x + hw && v >= node.position.y - hh && v <= node.position.y + hh) return node.id;
         }
         return null;
     }
@@ -1715,6 +1962,27 @@ export class SceneWorld {
             current = current.parent;
         }
         return null;
+    }
+
+    private imageHit(url: string, uv: Vector2): boolean {
+        const texture = this.images.current(url, url);
+        const image = texture?.image as CanvasImageSource | undefined;
+        if (!image) return true;
+        const canvas = document.createElement("canvas");
+        const width = "naturalWidth" in image && typeof image.naturalWidth === "number" ? image.naturalWidth || 1 : (image as HTMLCanvasElement).width || 1;
+        const height = "naturalHeight" in image && typeof image.naturalHeight === "number" ? image.naturalHeight || 1 : (image as HTMLCanvasElement).height || 1;
+        canvas.width = Math.min(256, width);
+        canvas.height = Math.min(256, height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return true;
+        try {
+            ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+            const x = Math.min(canvas.width - 1, Math.max(0, Math.floor(uv.x * canvas.width)));
+            const y = Math.min(canvas.height - 1, Math.max(0, Math.floor((1 - uv.y) * canvas.height)));
+            return ctx.getImageData(x, y, 1, 1).data[3]! > 0;
+        } catch {
+            return true;
+        }
     }
 
     private hotspotHit(obj: Object3D, uv: Vector2 | undefined): boolean {

@@ -1,5 +1,5 @@
 import { sameAsset } from "../assetUrl";
-import { isGuid, MAX_ASSET_NAME, newGuid, type AssetKind, type SceneAsset, type SceneData, type SceneNode, type ShaderParam, type WrapMode } from "../types";
+import { isGuid, isInlineSourceKind, MAX_ASSET_NAME, MAX_SCRIPT, MAX_SCRIPT_URL, newGuid, type AssetKind, type SceneAsset, type SceneData, type SceneNode, type ShaderParam, type WrapMode } from "../types";
 
 const GUID_MAX = 40;
 
@@ -17,7 +17,7 @@ export function parseAssets(value: unknown): SceneAsset[] {
         const raw = item as Record<string, unknown>;
         const id = readGuid(raw.id);
         if (!id || !isGuid(id) || seen.has(id)) continue;
-        const kind = raw.kind === "model" || raw.kind === "shader" || raw.kind === "image" ? raw.kind : null;
+        const kind = raw.kind === "model" || raw.kind === "shader" || raw.kind === "image" || raw.kind === "script" ? raw.kind : null;
         if (!kind) continue;
         const asset: SceneAsset = { id, kind };
         if (typeof raw.name === "string") {
@@ -26,11 +26,11 @@ export function parseAssets(value: unknown): SceneAsset[] {
         }
         if (typeof raw.url === "string" && raw.url.trim()) asset.url = raw.url.trim().slice(0, 500);
         if (kind === "image") asset.wrap = raw.wrap === "clamp" || raw.wrap === "mirror" ? raw.wrap : "repeat";
-        if (kind === "shader" && typeof raw.source === "string" && raw.source.trim() && !asset.url) {
-            asset.source = raw.source.slice(0, 12000);
+        if ((kind === "shader" || kind === "script") && typeof raw.source === "string" && raw.source.trim() && !asset.url) {
+            asset.source = raw.source.slice(0, kind === "script" ? MAX_SCRIPT : 12000);
         }
-        if (kind !== "shader" && !asset.url) continue;
-        if (kind === "shader" && !asset.url && !asset.source) continue;
+        if (!isInlineSourceKind(kind) && !asset.url) continue;
+        if (isInlineSourceKind(kind) && !asset.url && !asset.source) continue;
         seen.add(id);
         list.push(asset);
     }
@@ -133,6 +133,14 @@ function hydrateNode(node: SceneNode, assets: SceneAsset[]): void {
         if (asset?.url) node.shaderUrl = asset.url;
         else if (asset?.source) node.shader = asset.source;
     }
+    if (node.script) {
+        const asset = assetOf(assets, node.script);
+        if (asset?.kind === "script" && asset.source && !asset.url) node.scriptSource = asset.source;
+        else if (!asset || asset.kind !== "script") {
+            delete node.script;
+            delete node.scriptSource;
+        }
+    }
     node.maps = hydrateParams(node.maps, assets);
 }
 
@@ -162,9 +170,9 @@ export function bindSceneAssets(scene: SceneData): SceneData {
     hydrateParams(scene.envMaps, assets);
     for (const node of scene.nodes) bindNode(node, assets, previous);
     for (const kept of previous) {
-        if (kept.kind !== "shader" && !kept.url) continue;
-        if (kept.kind === "shader" && !kept.url && !kept.source) continue;
-        reuseAsset(assets, kept.kind, kept.url?.trim() ?? "", kept.kind === "shader" && !kept.url ? kept.source : undefined, previous);
+        if (!isInlineSourceKind(kept.kind) && !kept.url) continue;
+        if (isInlineSourceKind(kept.kind) && !kept.url && !kept.source) continue;
+        reuseAsset(assets, kept.kind, kept.url?.trim() ?? "", isInlineSourceKind(kept.kind) && !kept.url ? kept.source : undefined, previous);
     }
     for (const asset of assets) {
         if (asset.kind !== "image" || !asset.url) continue;
@@ -186,6 +194,12 @@ function bindNode(node: SceneNode, assets: SceneAsset[], previous: SceneAsset[])
     if (node.shaderUrl?.trim() || node.shader?.trim()) {
         node.shaderRef = reuseAsset(assets, "shader", node.shaderUrl?.trim() ?? "", node.shaderUrl ? undefined : node.shader, previous).id;
     } else delete node.shaderRef;
+    if (node.script) {
+        const kept = previous.find((item) => item.id === node.script && item.kind === "script")
+            ?? assets.find((item) => item.id === node.script && item.kind === "script");
+        if (kept) node.script = reuseAsset(assets, "script", kept.url?.trim() ?? "", kept.url ? undefined : kept.source, previous).id;
+        else delete node.script;
+    }
     node.maps = packParams(node.maps, assets, previous);
     hydrateParams(node.maps, assets);
 }
@@ -207,6 +221,7 @@ export function packSceneGraph(scene: SceneData): SceneData {
         delete node.farUrl;
         delete node.shader;
         delete node.shaderUrl;
+        delete node.scriptSource;
         if (node.maps) {
             for (const item of node.maps) delete item.url;
             if (node.maps.length === 0) delete node.maps;

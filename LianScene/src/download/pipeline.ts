@@ -1,5 +1,6 @@
 import { sameAsset } from "../assetUrl";
 import { bookSceneUrls, slotOf } from "../document/book";
+import { sceneScriptUrls } from "../document/scripts";
 import { sceneShaderUrls } from "../document/shaders";
 import type { SceneWorld } from "../scene/world";
 import { emptyScene, type RoomBook, type SceneData } from "../types";

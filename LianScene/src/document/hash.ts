@@ -1,4 +1,5 @@
 import type { RoomBook, SceneData, SceneSlot } from "../types";
+import { resolveScripts } from "./scripts";
 import { resolveShaders } from "./shaders";
 
 function stableText(value: unknown): string {
@@ -31,7 +32,7 @@ export function fullBookHash(
 ): string {
     const scenes = book.scenes.map((slot) => {
         const raw = sceneOf(slot);
-        const scene = raw ? resolveShaders(raw, textOf) : null;
+        const scene = raw ? resolveScripts(resolveShaders(raw, textOf), textOf) : null;
         return {
             id: slot.id,
             name: slot.name ?? "",

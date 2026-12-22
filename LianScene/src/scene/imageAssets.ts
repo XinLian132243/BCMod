@@ -93,6 +93,19 @@ export class ImageLibrary {
         return null;
     }
 
+    /** 界面用的图。下好后返回已经载入的画面，不把原网址交给页面。 */
+    picture(url: string, label: string): { state: ImageAssetState; image: CanvasImageSource | null } {
+        const job = this.ensure(url, label);
+        job.needed = true;
+        if (job.state !== "loading" && job.state !== "ready") this.start(job);
+        const image = job.texture?.image;
+        const ready = job.state === "ready" && image && typeof image === "object";
+        return {
+            state: (job.state === "idle" ? "loading" : job.state) as ImageAssetState,
+            image: ready ? image as CanvasImageSource : null,
+        };
+    }
+
     /** 登记一张图。已经下好就立刻回调，否则先等，画面继续用占位图。 */
     request(url: string, label: string, apply: (texture: Texture) => void): void {
         const job = this.ensure(url, label);

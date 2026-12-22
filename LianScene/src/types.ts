@@ -70,7 +70,7 @@ export interface SceneTexture {
     wrap: WrapMode;
 }
 
-export type AssetKind = "image" | "model" | "shader";
+export type AssetKind = "image" | "model" | "shader" | "script";
 
 /** 资产名称最长字数。和节点名称同一档。 */
 export const MAX_ASSET_NAME = 24;
@@ -85,8 +85,17 @@ export interface SceneAsset {
     url?: string;
     /** 仅贴图。没写时是重复。 */
     wrap?: WrapMode;
-    /** 仅内联着色器正文。有网址时不写这项。 */
+    /** 仅内联着色器或脚本正文。有网址时不写这项。 */
     source?: string;
+}
+
+/** 脚本变量覆盖值。数值写 value，文字写 text，数组写 values 或 texts。别名不存。 */
+export interface ScriptParam {
+    name: string;
+    value?: number;
+    text?: string;
+    values?: number[];
+    texts?: string[];
 }
 
 /** 基本体的材质。颜色都是 #rrggbb，粗糙度和金属度在 0 到 1。 */
@@ -161,6 +170,12 @@ export interface SceneNode {
     maps?: ShaderParam[];
     /** 文字节点的内容和样式。 */
     textStyle?: TextLook;
+    /** 实体挂上的脚本资源 GUID。一个实体只挂一个。 */
+    script?: string;
+    /** 内存里解开或下载后的脚本正文。保存时不写这项。 */
+    scriptSource?: string;
+    /** 脚本变量的覆盖值。没改过的用脚本初始值。 */
+    scriptMaps?: ScriptParam[];
 }
 
 export interface ScenePose {
@@ -168,6 +183,11 @@ export interface ScenePose {
     y: number;
     z: number;
     yaw: number;
+}
+
+/** 角色 MapData.LianScene。姿态和自定义 data 写在一起。 */
+export interface CharacterLianScene extends ScenePose {
+    data?: Record<string, unknown>;
 }
 
 /** 入口。朝向是 rotation.y。 */
@@ -300,6 +320,23 @@ export const MAX_SHADER_PARAMS = 24;
 /** 一段着色器最多这么张额外贴图。再多的采样器用空白图。 */
 export const MAX_SHADER_TEXTURES = 8;
 export const MAX_SHADER_URL = 500;
+/** 一份脚本正文上限。和着色器同一档。 */
+export const MAX_SCRIPT = 12000;
+/** 一份脚本最多扫这么多个可改参数。 */
+export const MAX_SCRIPT_PARAMS = 24;
+/** 数值数组或字符串数组最长这么多项。 */
+export const MAX_SCRIPT_ARRAY = 16;
+export const MAX_SCRIPT_URL = 500;
+/** 当前玩家 LianScene.data 最多这么多项。 */
+export const MAX_SCRIPT_DATA = 32;
+
+export function isEntityKind(kind: NodeKind): boolean {
+    return kind === "image" || kind === "model" || kind === "mesh" || kind === "text";
+}
+
+export function isInlineSourceKind(kind: AssetKind): boolean {
+    return kind === "shader" || kind === "script";
+}
 
 export function defaultMaterial(): MeshMaterial {
     return { color: "#d9d3c7", roughness: 0.6, metalness: 0, emissive: "#000000" };

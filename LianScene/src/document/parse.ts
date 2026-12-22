@@ -15,10 +15,13 @@ import {
     FIXED_PITCH_MIN,
     FOV_MAX,
     FOV_MIN,
+    isEntityKind,
     isGuid,
     isRoomKind,
     MAX_LIGHTS,
     MAX_NODES,
+    MAX_SCRIPT_ARRAY,
+    MAX_SCRIPT_PARAMS,
     MAX_SHADER_PARAMS,
     orderBodyHeights,
     type ImagePoint,
@@ -29,6 +32,7 @@ import {
     type SceneAsset,
     type SceneData,
     type SceneNode,
+    type ScriptParam,
     type ShaderParam,
 } from "../types";
 import { hydrateScene, parseAssets, readGuid } from "./assets";
@@ -152,7 +156,45 @@ function parseNode(value: unknown, assets: SceneAsset[]): SceneNode | null {
         const maps = parseParams(value.maps, reservedFor(kind), assets);
         if (maps.length) node.maps = maps;
     }
+    if (isEntityKind(kind)) {
+        const scriptId = readGuid(value.script);
+        if (scriptId) {
+            if (!isGuid(scriptId)) return null;
+            const scriptAsset = assets.find((item) => item.id === scriptId && item.kind === "script");
+            if (!scriptAsset) return null;
+            node.script = scriptAsset.id;
+            if (scriptAsset.source) node.scriptSource = scriptAsset.source;
+        }
+        const scriptMaps = parseScriptMaps(value.scriptMaps);
+        if (scriptMaps.length) node.scriptMaps = scriptMaps;
+    }
     return node;
+}
+
+function parseScriptMaps(value: unknown): ScriptParam[] {
+    if (!Array.isArray(value)) return [];
+    const params: ScriptParam[] = [];
+    const seen = new Set<string>();
+    for (const item of value) {
+        if (!isRecord(item) || params.length >= MAX_SCRIPT_PARAMS) continue;
+        const name = typeof item.name === "string" ? item.name.trim().slice(0, 32) : "";
+        if (!MAP_NAME.test(name) || seen.has(name)) continue;
+        const param: ScriptParam = { name };
+        if (typeof item.value === "number" && Number.isFinite(item.value)) param.value = item.value;
+        if (typeof item.text === "string") param.text = item.text.slice(0, 200);
+        if (Array.isArray(item.values)) {
+            const values = item.values.filter((entry): entry is number => typeof entry === "number" && Number.isFinite(entry)).slice(0, MAX_SCRIPT_ARRAY);
+            if (values.length) param.values = values;
+        }
+        if (Array.isArray(item.texts)) {
+            const texts = item.texts.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.slice(0, 200)).slice(0, MAX_SCRIPT_ARRAY);
+            if (texts.length) param.texts = texts;
+        }
+        if (param.value == null && param.text == null && !param.values && !param.texts) continue;
+        seen.add(name);
+        params.push(param);
+    }
+    return params;
 }
 
 function parseParams(value: unknown, reserved: ReadonlySet<string>, assets: SceneAsset[]): ShaderParam[] {

@@ -1,5 +1,5 @@
 import { drawingSuppressed, footNameHidden, markPortraitStale, SceneApp } from "./app";
-import { readWalk } from "./sync/pose";
+import { readHiddenIngress } from "./sync/hidden";
 
 declare global {
     function ChatRoomCharacterViewRightClick(event: PointerEvent): void;
@@ -24,8 +24,20 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
         app.draw();
     });
     mod.hookFunction("ChatRoomCharacterViewClick", 10, (args, next) => {
+        if (app.clickFlat()) return;
         if (!app.active()) return next(args);
         app.click();
+    });
+    // 公屏 Action / Activity 只负责显示。脚本专用消息不走这里。
+    mod.hookFunction("ChatRoomMessage", 5, (args, next) => {
+        const data = args[0] as ServerChatRoomMessage | undefined;
+        if (data?.Type === "Activity" && data.Content === "Beep" && Array.isArray(data.Dictionary)) {
+            const entry = data.Dictionary.find((item) => item && typeof item === "object" && "Tag" in item && (item as { Tag?: unknown }).Tag === "Beep") as { Text?: unknown } | undefined;
+            if (typeof entry?.Text === "string" && entry.Text.trim()) {
+                args[0] = { ...data, Type: "Action" };
+            }
+        }
+        return next(args);
     });
     if (typeof ChatRoomCharacterViewRightClick === "function") {
         mod.hookFunction("ChatRoomCharacterViewRightClick", 10, (args, next) => {
@@ -50,11 +62,13 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
         if (character) markPortraitStale(character);
         return result;
     });
+    // 脚本专用消息只处理 Hidden，入口是 ChatRoomMessageProcessHidden。
     mod.hookFunction("ChatRoomMessageProcessHidden", 10, (args, next) => {
-        const data = args[0] as { Content?: unknown } | undefined;
-        const spot = typeof data?.Content === "string" ? readWalk(data.Content) : null;
+        const data = args[0] as ServerChatRoomMessage | undefined;
+        const incoming = readHiddenIngress(data, typeof Player?.MemberNumber === "number" ? Player.MemberNumber : 0);
         const result = next(args);
-        if (spot) app.receiveWalk(spot);
+        if (incoming.walk) app.receiveWalk(incoming.walk);
+        if (incoming.message) app.receiveSceneMessage(incoming.message);
         return result;
     });
     mod.hookFunction("ChatAdminResponse", 0, (args, next) => {

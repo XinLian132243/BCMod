@@ -1,0 +1,62 @@
+import { sendSceneMessage, sendSceneMessageAll } from "./message";
+
+/** 脚本代发的公屏 Action / Activity，以及 Hidden 专用消息。发送者固定为当前玩家。 */
+
+const SEND_LIMIT = 2;
+
+export function clipChat(text: string): string {
+    const clean = text.trim();
+    if (!clean) return "";
+    const max = typeof ServerChatMessageMaxLength === "number" ? ServerChatMessageMaxLength : 2000;
+    return clean.slice(0, max);
+}
+
+export function sendRoomAction(text: string): boolean {
+    return sendBeep("Action", text);
+}
+
+export function sendRoomActivity(text: string): boolean {
+    return sendBeep("Activity", text);
+}
+
+function sendBeep(type: "Action" | "Activity", text: string): boolean {
+    const body = clipChat(text);
+    if (!body || typeof ServerSend !== "function" || !Player) return false;
+    ServerSend("ChatRoomChat", {
+        Content: "Beep",
+        Type: type,
+        Dictionary: [
+            { Tag: "Beep", Text: body },
+            { SourceCharacter: Player.MemberNumber },
+        ],
+    });
+    return true;
+}
+
+export function createSendBudget(): {
+    action: (text: string) => boolean;
+    activity: (text: string) => boolean;
+    message: (member: number, params: unknown) => boolean;
+    messageAll: (params: unknown) => boolean;
+} {
+    let chatUsed = 0;
+    let hiddenUsed = 0;
+    const takeChat = (send: () => boolean): boolean => {
+        if (chatUsed >= SEND_LIMIT) return false;
+        if (!send()) return false;
+        chatUsed += 1;
+        return true;
+    };
+    const takeHidden = (send: () => boolean): boolean => {
+        if (hiddenUsed >= SEND_LIMIT) return false;
+        if (!send()) return false;
+        hiddenUsed += 1;
+        return true;
+    };
+    return {
+        action: (text) => takeChat(() => sendRoomAction(text)),
+        activity: (text) => takeChat(() => sendRoomActivity(text)),
+        message: (member, params) => takeHidden(() => sendSceneMessage(member, params)),
+        messageAll: (params) => takeHidden(() => sendSceneMessageAll(params)),
+    };
+}

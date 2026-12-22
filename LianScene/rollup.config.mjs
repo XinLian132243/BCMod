@@ -8,6 +8,7 @@ export default {
         file: "dist/assets/main.js",
         format: "es",
         sourcemap: true,
+        inlineDynamicImports: true,
     },
     plugins: [
         {

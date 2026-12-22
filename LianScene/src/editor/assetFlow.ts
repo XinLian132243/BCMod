@@ -5,8 +5,11 @@ import { nextNodeName } from "../document/nodes";
 import { readAssetName } from "../document/assets";
 import type { AssetKind, SceneAsset, WrapMode } from "../types";
 import { dismissPicker, ensurePickerStyle, pickerAddCard, watchPicker } from "./picker";
+import { SCRIPT_SAMPLE } from "../document/scripts";
 import { openShaderGuide } from "./shaderGuide";
+import { openScriptGuide } from "./scriptGuide";
 import { checkShader, type ShaderProfile } from "./shaderCheck";
+import { checkScriptSource } from "./scriptCheck";
 
 export interface AssetKindFlow {
     kind: AssetKind;
@@ -21,6 +24,7 @@ export const ASSET_KINDS: Record<AssetKind, AssetKindFlow> = {
     image: { kind: "image", dialog: "picker.dialog", add: "ui.addImage", pick: "ui.pickImage", label: "ui.assetImage" },
     model: { kind: "model", dialog: "picker.modelDialog", add: "ui.addModel", pick: "ui.pickModel", label: "ui.assetModel" },
     shader: { kind: "shader", dialog: "picker.shaderDialog", add: "ui.addShader", pick: "ui.pickShader", label: "ui.assetShader" },
+    script: { kind: "script", dialog: "picker.scriptDialog", add: "ui.addScript", pick: "ui.pickScript", label: "ui.assetScript" },
 };
 
 export interface PickedAsset {
@@ -92,14 +96,14 @@ export function nextAssetName(assets: SceneAsset[] | undefined, kind: AssetKind)
 export function assetCaption(asset: SceneAsset | undefined, fallback = ""): string {
     if (asset?.name?.trim()) return asset.name.trim();
     if (asset?.url?.trim()) return asset.url.trim();
-    if (asset?.kind === "shader") return shaderCaption(asset.url, asset.source);
+    if (asset?.kind === "shader" || asset?.kind === "script") return shaderCaption(asset.url, asset.source);
     return fallback;
 }
 
 export function findAsset(assets: SceneAsset[] | undefined, kind: AssetKind, url: string, source = ""): SceneAsset | undefined {
     const list = assetsOfKind(assets, kind);
     if (url.trim()) return list.find((item) => (item.url ?? "").trim() === url.trim());
-    if (kind === "shader" && source.trim()) return list.find((item) => !item.url && (item.source ?? "").trim() === source.trim());
+    if ((kind === "shader" || kind === "script") && source.trim()) return list.find((item) => !item.url && (item.source ?? "").trim() === source.trim());
     return undefined;
 }
 
@@ -601,4 +605,270 @@ export function libraryShaders(assets: SceneAsset[] | undefined, resolve: (asset
         ...item,
         source: item.source?.trim() ? item.source : resolve(item),
     }));
+}
+
+export function libraryScripts(assets: SceneAsset[] | undefined, resolve: (asset: SceneAsset) => string): SceneAsset[] {
+    return (assets ?? []).filter((item) => item.kind === "script").map((item) => ({
+        ...item,
+        source: item.source?.trim() ? item.source : resolve(item),
+    }));
+}
+
+export interface PickedScript {
+    url?: string;
+    source?: string;
+    name?: string;
+    created: boolean;
+}
+
+export interface ScriptPickOptions {
+    currentUrl?: string;
+    currentSource?: string;
+    library: SceneAsset[];
+    startCreate?: boolean;
+}
+
+export function pickScript(options: ScriptPickOptions): Promise<PickedScript | null> {
+    dismissPicker();
+    dismissAssetPicker();
+    ensurePickerStyle();
+    const scripts = options.library.filter((item) => item.kind === "script");
+    let tab: "library" | "create" = options.startCreate || !scripts.length ? "create" : "library";
+    let createMode: "inline" | "url" = options.currentUrl ? "url" : "inline";
+    let selected: SceneAsset | null = scripts.find((item) => (options.currentUrl && item.url === options.currentUrl) || (!options.currentUrl && item.source === options.currentSource)) ?? null;
+    let checked = "";
+    let paint = (): void => undefined;
+    let paintCheck = (): void => undefined;
+    let paintFoot = (): void => undefined;
+
+    const back = shell(t("picker.scriptDialog"));
+    const dialog = back.firstElementChild as HTMLElement;
+    const tabs = tabBar([["library", t("picker.library")], ["create", t("picker.create")]], (id) => {
+        tab = id as "library" | "create";
+        paint();
+    });
+    const grid = document.createElement("div");
+    grid.className = "lsp-grid";
+
+    const form = document.createElement("div");
+    form.className = "lsp-shader";
+    const nameInput = nameField(nextAssetName(scripts, "script"));
+    const modeBar = tabBar([["inline", t("picker.inline")], ["url", t("picker.fromUrl")]], (id) => {
+        createMode = id as "inline" | "url";
+        paint();
+    });
+    const urlInput = document.createElement("input");
+    urlInput.placeholder = t("ui.scriptUrlHint");
+    urlInput.spellcheck = false;
+    urlInput.maxLength = 500;
+    urlInput.value = options.currentUrl ?? "";
+    const area = document.createElement("textarea");
+    area.className = "lsp-code";
+    area.spellcheck = false;
+    area.placeholder = t("ui.scriptPlaceholder");
+    area.value = options.currentSource ?? SCRIPT_SAMPLE;
+    const guide = document.createElement("button");
+    guide.type = "button";
+    guide.className = "lsp-tab";
+    guide.textContent = t("ui.guide");
+    guide.onclick = () => {
+        if (!openScriptGuide()) picked.textContent = t("ui.popupBlocked");
+    };
+    const sample = document.createElement("button");
+    sample.type = "button";
+    sample.className = "lsp-tab";
+    sample.textContent = t("ui.fillSample");
+    sample.onclick = () => {
+        area.value = SCRIPT_SAMPLE;
+        checked = "";
+        paintCheck();
+    };
+    const tools = document.createElement("div");
+    tools.className = "lsp-tools";
+    tools.append(guide, sample);
+    form.append(nameInput.wrap, modeBar, urlInput, tools, area);
+
+    const checkBox = document.createElement("div");
+    checkBox.className = "lsp-check";
+    const syntaxLine = document.createElement("div");
+    const fieldLine = document.createElement("div");
+    checkBox.append(syntaxLine, fieldLine);
+
+    const foot = document.createElement("div");
+    foot.className = "lsp-foot";
+    const picked = document.createElement("div");
+    picked.className = "lsp-picked";
+    const checkBtn = document.createElement("button");
+    checkBtn.type = "button";
+    checkBtn.className = "lsp-tab";
+    checkBtn.textContent = t("picker.check");
+    const use = document.createElement("button");
+    use.type = "button";
+    use.className = "lsp-use";
+    use.textContent = t("picker.saveAsset");
+    foot.append(picked, checkBtn, use);
+    dialog.append(tabs, grid, form, checkBox, foot);
+    document.body.append(back);
+
+    return new Promise((resolve) => {
+        const finish = (value: PickedScript | null): void => {
+            if (open?.close !== closeNull) return;
+            open = null;
+            window.removeEventListener("keydown", onKey);
+            back.remove();
+            resolve(value);
+        };
+        const closeNull = (): void => finish(null);
+        open = { close: closeNull };
+        const onKey = (event: KeyboardEvent): void => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            finish(null);
+        };
+        window.addEventListener("keydown", onKey);
+        back.addEventListener("pointerdown", (event) => {
+            if (event.target === back) finish(null);
+        });
+        area.oninput = () => {
+            checked = "";
+            paintCheck();
+            paintFoot();
+        };
+        urlInput.oninput = () => paintFoot();
+        nameInput.input.oninput = () => paintFoot();
+        checkBtn.onclick = () => {
+            void runCheck().then(() => paintFoot());
+        };
+        use.onclick = () => {
+            void confirm();
+        };
+
+        function createdName(): string {
+            return readAssetName(nameInput.input.value) || nextAssetName(scripts, "script");
+        }
+
+        async function runCheck(): Promise<boolean> {
+            const result = await checkScriptSource(area.value);
+            syntaxLine.textContent = result.syntax;
+            syntaxLine.className = result.syntaxOk ? "ok" : "bad";
+            fieldLine.textContent = result.fields;
+            fieldLine.className = result.fieldsOk ? "ok" : "bad";
+            checked = result.syntaxOk && result.fieldsOk ? area.value : "";
+            return Boolean(checked);
+        }
+
+        paintCheck = (): void => {
+            if (tab !== "create" || createMode !== "inline") {
+                syntaxLine.textContent = "";
+                fieldLine.textContent = "";
+                return;
+            }
+            if (!checked) {
+                syntaxLine.className = "";
+                fieldLine.className = "";
+                syntaxLine.textContent = t("picker.needCheck");
+                fieldLine.textContent = "";
+            }
+        };
+
+        async function confirm(): Promise<void> {
+            if (tab === "library") {
+                if (!selected) return;
+                finish(selected.url
+                    ? { url: selected.url, name: selected.name, created: false }
+                    : { source: selected.source ?? "", name: selected.name, created: false });
+                return;
+            }
+            const name = createdName();
+            if (createMode === "url") {
+                const url = urlInput.value.trim().slice(0, 500);
+                if (!url) return;
+                finish({ url, name, created: true });
+                return;
+            }
+            if (checked !== area.value && !(await runCheck())) {
+                paintFoot();
+                return;
+            }
+            finish({ source: area.value, name, created: true });
+        }
+
+        paint = (): void => {
+            for (const button of Array.from(tabs.querySelectorAll("button"))) {
+                button.classList.toggle("on", button.dataset.id === tab);
+            }
+            for (const button of Array.from(modeBar.querySelectorAll("button"))) {
+                button.classList.toggle("on", button.dataset.id === createMode);
+            }
+            grid.hidden = tab !== "library";
+            form.hidden = tab !== "create";
+            checkBox.hidden = tab !== "create" || createMode !== "inline";
+            checkBtn.hidden = tab !== "create" || createMode !== "inline";
+            urlInput.hidden = createMode !== "url";
+            tools.hidden = createMode !== "inline";
+            area.hidden = createMode !== "inline";
+            modeBar.hidden = tab !== "create";
+            nameInput.wrap.hidden = tab !== "create";
+            if (tab === "library") {
+                grid.replaceChildren();
+                grid.append(pickerAddCard(() => {
+                    tab = "create";
+                    paint();
+                }));
+                if (!scripts.length) {
+                    const empty = document.createElement("div");
+                    empty.className = "lsp-empty";
+                    empty.textContent = t("picker.roomEmpty");
+                    grid.append(empty);
+                }
+                for (const asset of scripts) {
+                    const card = document.createElement("button");
+                    card.type = "button";
+                    card.className = asset === selected ? "lsp-card on" : "lsp-card";
+                    const thumb = document.createElement("div");
+                    thumb.className = "lsp-thumb";
+                    const source = asset.source?.trim() ?? "";
+                    if (source) {
+                        const pre = document.createElement("pre");
+                        pre.textContent = source.slice(0, 120);
+                        thumb.append(pre);
+                    } else thumb.textContent = t("ui.assetScript");
+                    const name = document.createElement("b");
+                    name.textContent = assetCaption(asset);
+                    card.append(thumb, name);
+                    card.onclick = () => {
+                        selected = asset;
+                        paint();
+                    };
+                    card.ondblclick = () => {
+                        selected = asset;
+                        void confirm();
+                    };
+                    grid.append(card);
+                }
+            }
+            paintCheck();
+            paintFoot();
+        };
+
+        paintFoot = (): void => {
+            if (tab === "library") {
+                use.disabled = !selected;
+                use.textContent = t("picker.useThis");
+                picked.textContent = selected ? assetCaption(selected) : t("picker.noneChosen");
+                return;
+            }
+            use.textContent = t("picker.saveAsset");
+            if (createMode === "url") {
+                const url = urlInput.value.trim();
+                use.disabled = !url;
+                picked.textContent = url ? createdName() : t("picker.noneChosen");
+                return;
+            }
+            use.disabled = !area.value.trim();
+            picked.textContent = checked === area.value ? t("picker.syntaxOk") : t("picker.needCheck");
+        };
+
+        paint();
+    });
 }

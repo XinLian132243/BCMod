@@ -66,6 +66,33 @@ export class PersonMenu {
         this.people = [];
     }
 
+    /** 实体菜单。标题在上，选项在下。 */
+    showLabels(x: number, y: number, title: string, items: { label: string; pick: () => void }[]): void {
+        this.people = [];
+        this.column.replaceChildren();
+        this.fly.style.display = "none";
+        const name = document.createElement("div");
+        name.className = "lse-people-name";
+        name.textContent = title;
+        this.column.append(name);
+        for (const item of items) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = item.label;
+            button.onclick = (event) => {
+                event.stopPropagation();
+                this.hide();
+                item.pick();
+            };
+            this.column.append(button);
+        }
+        this.root.style.display = "block";
+        this.root.classList.remove("flip");
+        this.alignInteract(x, y);
+        this.updateFlip();
+        if (this.root.classList.contains("flip")) this.alignInteract(x, y);
+    }
+
     private paint(): void {
         this.column.replaceChildren();
         this.fly.style.display = "none";

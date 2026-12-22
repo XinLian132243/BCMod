@@ -6,11 +6,16 @@ import { FlatView } from "./scene/flatView";
 import { SceneWorld } from "./scene/world";
 import { cloneBook } from "./document/book";
 import { fullBookHash } from "./document/hash";
+import { scriptPointer } from "./document/scripts";
+import { ScriptResolveCache } from "./document/scripts";
 import { ShaderResolveCache } from "./document/shaders";
+import { ScriptPlay } from "./scene/scriptPlay";
 import { DownloadPipeline } from "./download/pipeline";
 import { clearRoomScene, publishRoomBook, readRoomBook } from "./sync/roomStore";
 import { roomUpdateBytes } from "./sync/packet";
-import { readPose, requestWalk, writeLocalPose } from "./sync/pose";
+import { readPose, writeLocalPose } from "./sync/pose";
+import { requestWalk } from "./sync/walk";
+import type { SceneMessage } from "./sync/message";
 import { emptyBook, MAX_ROOM_PACKET_BYTES, type RoomBook, type SceneData } from "./types";
 import { t } from "./locale";
 import { mayDownload, onTrustChange, trustDomain } from "./sync/hostTrust";
@@ -146,6 +151,7 @@ export class SceneApp {
     readonly dock: PlayDock;
     private readonly flat: FlatView;
     private readonly personMenu: PersonMenu;
+    private readonly play: ScriptPlay;
     /** 选了移动TA之后，下一次点地面让这个人走过去。 */
     private placing: number | null = null;
     private hovered: number | null = null;
@@ -162,6 +168,7 @@ export class SceneApp {
     private openedHash = "";
     private watchStamp = "";
     private readonly shaderView = new ShaderResolveCache();
+    private readonly scriptView = new ScriptResolveCache();
     private readonly session: SceneEditSession;
 
     private get draft(): SceneData | null {
@@ -226,6 +233,22 @@ export class SceneApp {
             this.panel.forgetInspector();
         });
         this.personMenu = new PersonMenu((member, action) => this.onPersonAction(member, action));
+        this.play = new ScriptPlay(this.world, {
+            viewScene: () => this.viewScene(),
+            playReady: () => this.playReady(),
+            playingFlat: () => this.playingFlat(),
+            roomPictureVisible: () => this.roomPictureVisible(),
+            selfPose: () => this.playingFlat() ? this.flatSelf() : { x: this.world.local.x, y: 0, z: this.world.local.z },
+            contentRect,
+            pointer: scenePointer,
+            panelMessage: (text) => this.panel.message(text),
+            hidePersonMenu: () => this.personMenu.hide(),
+            showScriptMenu: (title, items) => {
+                const point = scenePointer();
+                if (point) this.personMenu.showLabels(point.x, point.y, title, items);
+            },
+        });
+        this.play.bindTrust(() => this.downloads.releaseTrusted());
         this.flat = new FlatView((scene) => this.world.paintFlat(scene), (scene, source) => this.world.gradePicture(scene, source), {
             select: (id) => this.session.select(id),
             apply: (id, place) => this.session.applyFlat(id, place),
@@ -266,13 +289,18 @@ export class SceneApp {
             this.hovered = null;
             this.world.setFocusMember(null);
             this.dismissPeople();
+            this.play.hide();
             this.dock.hide();
             this.panel.root.style.display = "none";
             this.world.showEditorCanvas(false, this.panel.stage);
             this.flat.show(false, null);
             return;
         }
-        if (this.classic || this.editing) this.dismissPeople();
+        if (this.classic || this.editing) {
+            this.dismissPeople();
+            this.play.hide();
+        }
+        this.play.paint();
         const admin = ChatRoomPlayerIsAdmin();
         const book = this.liveBook();
         if (this.editing) this.session.applyDownloads();
@@ -357,10 +385,11 @@ export class SceneApp {
         if (this.editing) this.world.showHover(null);
         else {
             const ndc = ndcFromGame();
-            this.world.showHover(ndc && !this.world.dragged ? ndc : null, this.placingLead());
+            this.world.showHover(ndc && !this.world.dragged ? ndc : null, this.placingLead(), scene);
         }
         this.world.render(!this.editing);
         this.sendMotion();
+        this.play.tick(scene);
         suppressBody = true;
         try {
             for (const entry of entries) {
@@ -383,6 +412,8 @@ export class SceneApp {
             if (character) drawHeadName(character, this.world, entry.member);
         }
         if (!this.editing) this.world.gradeGame(scene);
+        this.play.paintToast();
+        this.play.paint();
     }
 
     /** 背景模式不进三维绘制。角色画完之后再染左侧画面。 */
@@ -390,7 +421,15 @@ export class SceneApp {
         if (this.classic || this.editing || CurrentScreen !== "ChatRoom" || !ChatRoomCharacterViewIsActive()) return;
         const scene = this.viewScene();
         if (!scene || modeOf(scene.mode).ownsView) return;
+        const point = flatPoint();
+        const id = point && !this.flatHitsPerson() ? this.world.pickFlatEntity(point.u, point.v, scene.nodes) : null;
+        const node = id ? scene.nodes.find((item) => item.id === id) : undefined;
+        const hoverId = node && scriptPointer(node.scriptSource ?? "") ? node.id : null;
+        this.flat.paintHover(scene, hoverId, hoverId && node ? this.world.entityOutlineCanvas(node) : null);
         this.world.gradeGame(scene);
+        this.play.tick(scene);
+        this.play.paintToast();
+        this.play.paint();
     }
 
     private openCharacter(member: number): void {
@@ -408,12 +447,18 @@ export class SceneApp {
     }
 
     click(): void {
-        if (!this.active() || this.editing || this.world.dragged) return;
+        if (this.editing || this.world.dragged) return;
+        if (this.playingFlat()) {
+            this.clickFlat();
+            return;
+        }
+        if (!this.active()) return;
         const ndc = ndcFromGame();
         if (!ndc) return;
         const people = this.world.pickPeople(ndc.x, ndc.y);
         if (people.length) {
             this.placing = null;
+            this.play.clearMenu();
             this.openPersonMenu(people);
             return;
         }
@@ -421,6 +466,9 @@ export class SceneApp {
             this.personMenu.hide();
             return;
         }
+        const scene = this.viewScene();
+        const entity = scene ? this.world.pickEntity(ndc.x, ndc.y, scene) : null;
+        if (scene && entity && this.play.trigger(scene, entity)) return;
         if (this.placing != null) {
             const member = this.placing;
             const from = this.feetOf(member);
@@ -431,9 +479,23 @@ export class SceneApp {
         }
     }
 
+    /** 2D 模式点背景上的实体。点在角色上时仍走原版。 */
+    clickFlat(): boolean {
+        if (!this.playingFlat()) return false;
+        if (this.flatHitsPerson()) return false;
+        const scene = this.viewScene();
+        if (!scene) return false;
+        const point = flatPoint();
+        if (!point) return false;
+        const id = this.world.pickFlatEntity(point.u, point.v, scene.nodes);
+        if (!id) return false;
+        return this.play.trigger(scene, id);
+    }
+
     /** 右键，或移动端长按，让自己走向光标下的地面。点在角色身上也照地面落点走。 */
     moveSelf(): boolean {
         if (!this.active() || this.editing || this.world.dragged) return false;
+        if (this.play.hitsClient()) return true;
         const ndc = ndcFromGame();
         if (!ndc) return false;
         this.placing = null;
@@ -446,6 +508,11 @@ export class SceneApp {
     /** 对方点了移动TA，这里按自己的走路走向那个点。 */
     receiveWalk(spot: { x: number; z: number }): void {
         this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+    }
+
+    /** 只处理 ChatRoomMessageProcessHidden 送来的 LianScene 消息。公屏 Action / Activity 不进 onMessage。 */
+    receiveSceneMessage(message: SceneMessage): void {
+        this.play.receive(message);
     }
 
     private onPersonAction(member: number, action: "open" | "move" | "info" | "whisper"): void {
@@ -534,14 +601,16 @@ export class SceneApp {
         const scene = this.draft;
         if (!scene) return null;
         this.session.commitAssets();
-        return this.shaderView.resolve(scene, (url) => this.downloads.texts.current(url), this.viewStamp());
+        const shaded = this.shaderView.resolve(scene, (url) => this.downloads.texts.current(url), this.viewStamp());
+        return this.scriptView.resolve(shaded, (url) => this.downloads.texts.current(url), this.viewStamp());
     }
 
     private viewScene(): SceneData | null {
         const scene = this.editing ? this.draft : this.playScene();
         if (!scene) return null;
         if (this.editing) this.session.commitAssets();
-        return this.shaderView.resolve(scene, (url) => this.downloads.texts.current(url), this.viewStamp());
+        const shaded = this.shaderView.resolve(scene, (url) => this.downloads.texts.current(url), this.viewStamp());
+        return this.scriptView.resolve(shaded, (url) => this.downloads.texts.current(url), this.viewStamp());
     }
 
     private playScene(): SceneData | null {
@@ -558,6 +627,7 @@ export class SceneApp {
         this.world.setFocusMember(null);
         this.dismissPeople();
         this.world.localGoal = null;
+        this.play.hide();
         if (this.editing) {
             const existing = readRoomBook();
             const book = existing ? cloneBook(existing) : emptyBook();
@@ -578,6 +648,8 @@ export class SceneApp {
             this.session.close();
             this.watchStamp = "";
             this.shaderView.clear();
+            this.scriptView.clear();
+            this.play.clearNear();
             this.world.invalidate();
             this.world.showEditorCanvas(false, this.panel.stage);
             if (readRoomBook() === null) this.classic = true;
@@ -679,6 +751,11 @@ export class SceneApp {
         this.openedHash = "";
         this.watchStamp = "";
         this.shaderView.clear();
+        this.scriptView.clear();
+        this.play.clearNear();
+        this.play.clearMenu();
+        this.play.hide();
+        this.play.hideToast();
     }
 
     private anchor(scene: SceneData): void {
@@ -712,6 +789,31 @@ export class SceneApp {
         }
         if (!moving && this.wasMoving) writeLocalPose(this.world.local);
         this.wasMoving = moving;
+    }
+
+    private playingFlat(): boolean {
+        if (this.classic || this.editing || CurrentScreen !== "ChatRoom" || !this.roomPictureVisible()) return false;
+        const scene = this.viewScene();
+        return Boolean(scene && !modeOf(scene.mode).ownsView);
+    }
+
+    private playReady(): boolean {
+        return Boolean(typeof ServerIsConnected !== "undefined" && ServerIsConnected && ChatRoomData && CurrentScreen === "ChatRoom" && !this.editing && !this.classic);
+    }
+
+    private flatSelf(): { x: number; y: number; z: number } {
+        const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
+        const index = Math.max(0, roster.findIndex((character) => character.IsPlayer()));
+        const u = (index + 0.5) / Math.max(1, roster.length);
+        return { x: u, y: 0, z: 0.82 };
+    }
+
+    private flatHitsPerson(): boolean {
+        let hit = false;
+        ChatRoomCharacterViewLoopCharacters((_charIdx, charX, charY, space, zoom) => {
+            if (MouseIn(charX, charY, space, 1000 * zoom)) hit = true;
+        });
+        return hit;
     }
 
     private bindPointers(): void {
@@ -779,6 +881,7 @@ export class SceneApp {
         }, { passive: false });
         window.addEventListener("keydown", (event) => {
             if (event.key === "Escape") {
+                if (this.play.closeTop()) return;
                 this.dismissPeople();
                 return;
             }
@@ -797,6 +900,13 @@ export class SceneApp {
 }
 
 declare const MainCanvas: CanvasRenderingContext2D;
+declare function MouseIn(x: number, y: number, w: number, h: number): boolean;
+declare function ChatRoomCharacterViewLoopCharacters(loop: (charIdx: number, charX: number, charY: number, space: number, zoom: number) => void): void;
+
+function flatPoint(): { u: number; v: number } | null {
+    if (MouseX < 0 || MouseX >= 500 || MouseY < 0 || MouseY > 1000) return null;
+    return { u: MouseX / 500, v: MouseY / 1000 };
+}
 
 function ndcFromGame(): { x: number; y: number } | null {
     if (MouseX < 0 || MouseX >= 1000 || MouseY < 0 || MouseY > 1000) return null;
