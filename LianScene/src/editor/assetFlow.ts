@@ -4,8 +4,9 @@ import { t, type MessageKey } from "../locale";
 import { nextNodeName } from "../document/nodes";
 import { readAssetName } from "../document/assets";
 import type { AssetKind, SceneAsset, WrapMode } from "../types";
-import { dismissPicker, ensurePickerStyle, pickerAddCard, watchPicker } from "./picker";
+import { dismissPicker, ensurePickerStyle, pickerAddCard, pickerEditButton, watchPicker } from "./picker";
 import { SCRIPT_SAMPLE } from "../document/scripts";
+import { SCRIPT_SAMPLES, type ScriptSample } from "../document/scriptSamples";
 import { openShaderGuide } from "./shaderGuide";
 import { openScriptGuide } from "./scriptGuide";
 import { checkShader, type ShaderProfile } from "./shaderCheck";
@@ -59,6 +60,7 @@ export interface ShaderPickOptions {
     profile: ShaderProfile;
     sample?: string;
     startCreate?: boolean;
+    onEdit?: (id: string) => void;
 }
 
 export interface AssetSlotView {
@@ -157,7 +159,7 @@ export function assetSlot(view: AssetSlotView): HTMLElement {
     return wrap;
 }
 
-export function pickModel(current: string, library: SceneAsset[], startCreate = false): Promise<PickedModel | null> {
+export function pickModel(current: string, library: SceneAsset[], startCreate = false, onEdit?: (id: string) => void): Promise<PickedModel | null> {
     dismissPicker();
     dismissAssetPicker();
     ensurePickerStyle();
@@ -191,11 +193,12 @@ export function pickModel(current: string, library: SceneAsset[], startCreate = 
     foot.className = "lsp-foot";
     const picked = document.createElement("div");
     picked.className = "lsp-picked";
+    const edit = pickerEditButton();
     const use = document.createElement("button");
     use.type = "button";
     use.className = "lsp-use";
     use.textContent = t("picker.useThis");
-    foot.append(picked, use);
+    foot.append(picked, edit, use);
     dialog.append(tabs, grid, urlForm, foot);
     document.body.append(back);
 
@@ -232,6 +235,12 @@ export function pickModel(current: string, library: SceneAsset[], startCreate = 
             const url = urlInput.value.trim().slice(0, 500);
             if (!url) return;
             finish({ url, name: readAssetName(nameInput.input.value) || nextAssetName(models, "model"), created: true });
+        };
+        edit.onclick = () => {
+            const asset = models.find((item) => item.url === selected);
+            if (tab !== "library" || !asset?.id || !onEdit) return;
+            finish(null);
+            onEdit(asset.id);
         };
 
         paint = (): void => {
@@ -282,8 +291,9 @@ export function pickModel(current: string, library: SceneAsset[], startCreate = 
             const url = tab === "create" ? urlInput.value.trim() : selected;
             use.disabled = !url;
             use.textContent = tab === "create" ? t("picker.saveAsset") : t("picker.useThis");
+            const asset = tab === "library" ? models.find((item) => item.url === selected) : undefined;
+            edit.hidden = !onEdit || !asset?.id;
             if (tab === "library") {
-                const asset = models.find((item) => item.url === selected);
                 picked.textContent = asset ? assetCaption(asset) : t("picker.noneChosen");
                 return;
             }
@@ -375,11 +385,12 @@ export function pickShader(options: ShaderPickOptions): Promise<PickedShader | n
     checkBtn.type = "button";
     checkBtn.className = "lsp-tab";
     checkBtn.textContent = t("picker.check");
+    const edit = pickerEditButton();
     const use = document.createElement("button");
     use.type = "button";
     use.className = "lsp-use";
     use.textContent = t("picker.saveAsset");
-    foot.append(picked, checkBtn, use);
+    foot.append(picked, checkBtn, edit, use);
     dialog.append(tabs, grid, shaderForm, checkBox, foot);
     document.body.append(back);
 
@@ -414,6 +425,11 @@ export function pickShader(options: ShaderPickOptions): Promise<PickedShader | n
             paintFoot();
         };
         use.onclick = () => confirm();
+        edit.onclick = () => {
+            if (tab !== "library" || !selected?.id || !options.onEdit) return;
+            finish(null);
+            options.onEdit(selected.id);
+        };
 
         function createdName(): string {
             return readAssetName(nameInput.input.value) || nextAssetName(shaders, "shader");
@@ -531,9 +547,11 @@ export function pickShader(options: ShaderPickOptions): Promise<PickedShader | n
             if (tab === "library") {
                 use.disabled = !selected;
                 use.textContent = t("picker.useThis");
+                edit.hidden = !options.onEdit || !selected?.id;
                 picked.textContent = selected ? assetCaption(selected) : t("picker.noneChosen");
                 return;
             }
+            edit.hidden = true;
             use.textContent = t("picker.saveAsset");
             if (createMode === "url") {
                 const url = urlInput.value.trim();
@@ -636,6 +654,7 @@ export interface ScriptPickOptions {
     currentSource?: string;
     library: SceneAsset[];
     startCreate?: boolean;
+    onEdit?: (id: string) => void;
 }
 
 export function pickScript(options: ScriptPickOptions): Promise<PickedScript | null> {
@@ -643,11 +662,12 @@ export function pickScript(options: ScriptPickOptions): Promise<PickedScript | n
     dismissAssetPicker();
     ensurePickerStyle();
     const scripts = options.library.filter((item) => item.kind === "script");
-    let tab: "library" | "create" = options.startCreate || !scripts.length ? "create" : "library";
+    let tab: "library" | "create" | "samples" = options.startCreate || !scripts.length ? "create" : "library";
     let createMode: "inline" | "url" = options.currentUrl ? "url" : "inline";
     let selected: SceneAsset | null = scripts.find((item) => options.currentId && item.id === options.currentId)
         ?? scripts.find((item) => (options.currentUrl && item.url === options.currentUrl) || (!options.currentUrl && !options.currentId && item.source === options.currentSource))
         ?? null;
+    let selectedSample: ScriptSample | null = null;
     let checked = "";
     let paint = (): void => undefined;
     let paintCheck = (): void => undefined;
@@ -655,8 +675,8 @@ export function pickScript(options: ScriptPickOptions): Promise<PickedScript | n
 
     const back = shell(t("picker.scriptDialog"));
     const dialog = back.firstElementChild as HTMLElement;
-    const tabs = tabBar([["library", t("picker.library")], ["create", t("picker.create")]], (id) => {
-        tab = id as "library" | "create";
+    const tabs = tabBar([["library", t("picker.library")], ["create", t("picker.create")], ["samples", t("picker.samples")]], (id) => {
+        tab = id as "library" | "create" | "samples";
         paint();
     });
     const grid = document.createElement("div");
@@ -714,11 +734,12 @@ export function pickScript(options: ScriptPickOptions): Promise<PickedScript | n
     checkBtn.type = "button";
     checkBtn.className = "lsp-tab";
     checkBtn.textContent = t("picker.check");
+    const edit = pickerEditButton();
     const use = document.createElement("button");
     use.type = "button";
     use.className = "lsp-use";
     use.textContent = t("picker.saveAsset");
-    foot.append(picked, checkBtn, use);
+    foot.append(picked, checkBtn, edit, use);
     dialog.append(tabs, grid, form, checkBox, foot);
     document.body.append(back);
 
@@ -754,6 +775,11 @@ export function pickScript(options: ScriptPickOptions): Promise<PickedScript | n
         use.onclick = () => {
             void confirm();
         };
+        edit.onclick = () => {
+            if (tab !== "library" || !selected?.id || !options.onEdit) return;
+            finish(null);
+            options.onEdit(selected.id);
+        };
 
         function createdName(): string {
             return readAssetName(nameInput.input.value) || nextAssetName(scripts, "script");
@@ -770,6 +796,13 @@ export function pickScript(options: ScriptPickOptions): Promise<PickedScript | n
         }
 
         paintCheck = (): void => {
+            if (tab === "samples") {
+                if (!checked) {
+                    syntaxLine.textContent = "";
+                    fieldLine.textContent = "";
+                }
+                return;
+            }
             if (tab !== "create" || createMode !== "inline") {
                 syntaxLine.textContent = "";
                 fieldLine.textContent = "";
@@ -795,6 +828,17 @@ export function pickScript(options: ScriptPickOptions): Promise<PickedScript | n
                 });
                 return;
             }
+            if (tab === "samples") {
+                if (!selectedSample) return;
+                area.value = selectedSample.source;
+                if (!(await runCheck())) {
+                    checkBox.hidden = false;
+                    paintFoot();
+                    return;
+                }
+                finish({ source: selectedSample.source, name: selectedSample.name, created: true });
+                return;
+            }
             const name = createdName();
             if (createMode === "url") {
                 const url = urlInput.value.trim().slice(0, 500);
@@ -816,15 +860,47 @@ export function pickScript(options: ScriptPickOptions): Promise<PickedScript | n
             for (const button of Array.from(modeBar.querySelectorAll("button"))) {
                 button.classList.toggle("on", button.dataset.id === createMode);
             }
-            grid.hidden = tab !== "library";
+            grid.hidden = tab !== "library" && tab !== "samples";
             form.hidden = tab !== "create";
-            checkBox.hidden = tab !== "create" || createMode !== "inline";
+            checkBox.hidden = (tab !== "create" || createMode !== "inline") && tab !== "samples";
             checkBtn.hidden = tab !== "create" || createMode !== "inline";
             urlInput.hidden = createMode !== "url";
             tools.hidden = createMode !== "inline";
             area.hidden = createMode !== "inline";
             modeBar.hidden = tab !== "create";
             nameInput.wrap.hidden = tab !== "create";
+            if (tab === "samples") {
+                grid.replaceChildren();
+                if (!SCRIPT_SAMPLES.length) {
+                    const empty = document.createElement("div");
+                    empty.className = "lsp-empty";
+                    empty.textContent = t("picker.samplesEmpty");
+                    grid.append(empty);
+                }
+                for (const sample of SCRIPT_SAMPLES) {
+                    const card = document.createElement("button");
+                    card.type = "button";
+                    card.className = sample === selectedSample ? "lsp-card on" : "lsp-card";
+                    const thumb = document.createElement("div");
+                    thumb.className = "lsp-thumb";
+                    const pre = document.createElement("pre");
+                    pre.textContent = sample.source.slice(0, 120);
+                    thumb.append(pre);
+                    const name = document.createElement("b");
+                    name.textContent = sample.name;
+                    card.append(thumb, name);
+                    card.onclick = () => {
+                        selectedSample = sample;
+                        checked = "";
+                        paint();
+                    };
+                    card.ondblclick = () => {
+                        selectedSample = sample;
+                        void confirm();
+                    };
+                    grid.append(card);
+                }
+            }
             if (tab === "library") {
                 grid.replaceChildren();
                 grid.append(pickerAddCard(() => {
@@ -871,7 +947,15 @@ export function pickScript(options: ScriptPickOptions): Promise<PickedScript | n
             if (tab === "library") {
                 use.disabled = !selected;
                 use.textContent = t("picker.useThis");
+                edit.hidden = !options.onEdit || !selected?.id;
                 picked.textContent = selected ? assetCaption(selected) : t("picker.noneChosen");
+                return;
+            }
+            edit.hidden = true;
+            if (tab === "samples") {
+                use.disabled = !selectedSample;
+                use.textContent = t("picker.createInline");
+                picked.textContent = selectedSample ? selectedSample.name : t("picker.noneChosen");
                 return;
             }
             use.textContent = t("picker.saveAsset");

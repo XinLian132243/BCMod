@@ -1,5 +1,5 @@
 import { sameAsset } from "../assetUrl";
-import { isGuid, isInlineSourceKind, MAX_ASSET_NAME, MAX_SCRIPT, MAX_SCRIPT_URL, newGuid, type AssetKind, type SceneAsset, type SceneData, type SceneNode, type ShaderParam, type WrapMode } from "../types";
+import { isGuid, isInlineSourceKind, MAX_ASSET_NAME, MAX_ENV_SHADER, MAX_SCRIPT_URL, newGuid, type AssetKind, type SceneAsset, type SceneData, type SceneNode, type ShaderParam, type WrapMode } from "../types";
 
 const GUID_MAX = 40;
 
@@ -27,7 +27,7 @@ export function parseAssets(value: unknown): SceneAsset[] {
         if (typeof raw.url === "string" && raw.url.trim()) asset.url = raw.url.trim().slice(0, 500);
         if (kind === "image") asset.wrap = raw.wrap === "clamp" || raw.wrap === "mirror" ? raw.wrap : "repeat";
         if ((kind === "shader" || kind === "script") && typeof raw.source === "string" && raw.source.trim() && !asset.url) {
-            asset.source = raw.source.slice(0, kind === "script" ? MAX_SCRIPT : 12000);
+            asset.source = kind === "script" ? raw.source : raw.source.slice(0, MAX_ENV_SHADER);
         }
         if (!isInlineSourceKind(kind) && !asset.url) continue;
         if (isInlineSourceKind(kind) && !asset.url && !asset.source) continue;

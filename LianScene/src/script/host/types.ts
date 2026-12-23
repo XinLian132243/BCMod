@@ -1,0 +1,102 @@
+export interface ScriptLook {
+    group: string;
+    name: string;
+    color: string;
+}
+
+export interface ScriptCharacter {
+    member: number;
+    name: string;
+    nickname: string;
+    gender: string;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    self: boolean;
+    arousal: number;
+    appearance: ScriptLook[];
+    items: ScriptLook[];
+    pos: { X: number; Y: number } | null;
+    lianScene: { x: number; y: number; z: number; yaw: number; data: Record<string, unknown> } | null;
+    dataReady: boolean;
+}
+
+export interface ScriptEvent {
+    entity: string;
+    hook: string;
+    entry: number | null;
+    label: string;
+    time: number;
+    uiKey: string;
+    from: number;
+    target: number;
+    params: unknown;
+    member: number;
+}
+
+export interface ScriptSnapshot {
+    scene: {
+        mode: string;
+        room: string;
+        entities: { id: string; name: string; kind: string; x: number; y: number; z: number }[];
+        book: unknown;
+    };
+    characters: ScriptCharacter[];
+    event: ScriptEvent;
+}
+
+export interface ScriptMenuItem {
+    label: string;
+    entry: number;
+}
+
+export interface ScriptRunHost {
+    snapshot: ScriptSnapshot;
+    walkTo: (x: number, z: number) => void;
+    setPose: (x: number, z: number, yaw: number) => void;
+    toast: (text: string) => void;
+    showUi: (tree: unknown) => void;
+    updateUi: (tree: unknown) => void;
+    closeUi: (key: string) => void;
+    patchUi: (id: string, fields: unknown, key: string) => void;
+    shownUi: (key: string) => boolean;
+    localBag: () => Record<string, unknown>;
+    setLocalBag: (bag: Record<string, unknown>) => void;
+    setData: (key: string, value: unknown) => void;
+    deleteData: (key: string) => void;
+    getData: (key: string) => unknown;
+}
+
+export interface ScriptUiCall {
+    id: string;
+    value: string | number | boolean;
+}
+
+export interface ScriptMessageCall {
+    from: number;
+    params: unknown;
+}
+
+export function emptyEvent(): ScriptEvent {
+    return {
+        entity: "",
+        hook: "",
+        entry: null,
+        label: "",
+        time: 0,
+        uiKey: "",
+        from: 0,
+        target: 0,
+        params: null,
+        member: 0,
+    };
+}
+
+export function emptySnapshot(): ScriptSnapshot {
+    return {
+        scene: { mode: "free", room: "", entities: [], book: null },
+        characters: [],
+        event: emptyEvent(),
+    };
+}

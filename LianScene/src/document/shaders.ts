@@ -1,6 +1,6 @@
 import { sameAsset } from "../assetUrl";
 import { kindLabel, t } from "../locale";
-import type { SceneData } from "../types";
+import { MAX_ENV_SHADER, type SceneData } from "../types";
 import { cloneScene } from "./nodes";
 
 /** 把已下载的着色器正文填进一份只用于显示和编译的场景。 */
@@ -8,13 +8,13 @@ export function resolveShaders(scene: SceneData, textOf: (url: string) => string
     const next = cloneScene(scene);
     if (next.envUrl) {
         const text = textOf(next.envUrl);
-        if (text?.trim()) next.env = text;
+        if (text?.trim()) next.env = text.slice(0, MAX_ENV_SHADER);
         else delete next.env;
     }
     for (const node of next.nodes) {
         if (!node.shaderUrl) continue;
         const text = textOf(node.shaderUrl);
-        if (text?.trim()) node.shader = text;
+        if (text?.trim()) node.shader = text.slice(0, MAX_ENV_SHADER);
         else delete node.shader;
     }
     return next;

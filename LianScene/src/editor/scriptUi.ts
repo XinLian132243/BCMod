@@ -7,5 +7,5 @@ export {
     MAX_UI_WINDOWS,
     ScriptUi,
     parsePanel,
-} from "../scene/scriptUi/host";
-export type { ScriptUiHost, UiNode, UiWindow } from "../scene/scriptUi/host";
+} from "../script/ui";
+export type { ScriptUiHost, UiNode, UiWindow } from "../script/ui";

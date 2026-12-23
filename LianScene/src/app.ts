@@ -6,13 +6,14 @@ import { FlatView } from "./scene/flatView";
 import { SceneWorld } from "./scene/world";
 import { cloneBook } from "./document/book";
 import { fullBookHash } from "./document/hash";
-import { scriptPointer } from "./document/scripts";
-import { ScriptResolveCache } from "./document/scripts";
+import { scriptPointer, ScriptResolveCache } from "./document/scripts";
 import { ShaderResolveCache } from "./document/shaders";
-import { ScriptPlay } from "./scene/scriptPlay";
+import { ScriptPlay } from "./script/play";
 import { DownloadPipeline } from "./download/pipeline";
 import { clearRoomScene, publishRoomBook, readRoomBook } from "./sync/roomStore";
 import { roomUpdateBytes } from "./sync/packet";
+import { syncDataReady } from "./sync/dataReady";
+import { ensureLocalScene, pauseLocalSceneVisit, syncLocalSceneHold } from "./sync/mapRestore";
 import { readPose, writeLocalPose } from "./sync/pose";
 import { requestWalk } from "./sync/walk";
 import type { SceneMessage } from "./sync/message";
@@ -254,6 +255,11 @@ export class SceneApp {
                 const point = scenePointer();
                 if (point) this.personMenu.showLabels(point.x, point.y, title, items);
             },
+            requestTrust: (url) => {
+                const domain = trustDomain(url);
+                if (!domain) return;
+                askTrust(domain, () => this.downloads.trust(url));
+            },
         });
         this.play.bindTrust(() => this.downloads.releaseTrusted());
         this.flat = new FlatView((scene) => this.world.paintFlat(scene), (scene, source) => this.world.gradePicture(scene, source), {
@@ -288,6 +294,7 @@ export class SceneApp {
     refreshChrome(): void {
         if (typeof CurrentScreen === "undefined" || CurrentScreen !== "ChatRoom") {
             this.portraitsLive = false;
+            syncLocalSceneHold();
             if (CurrentScreen === "ChatAdmin") {
                 this.dock.hide();
                 syncRoomCreateButton(() => this.createFromAdmin());
@@ -298,6 +305,8 @@ export class SceneApp {
             return;
         }
         hideRoomCreateButton();
+        ensureLocalScene();
+        syncDataReady();
         if (!this.roomPictureVisible()) {
             this.portraitsLive = false;
             this.hovered = null;
@@ -371,6 +380,8 @@ export class SceneApp {
         if (this.editing) this.panel.syncAssets(this.downloads.report());
         if (roomHash) this.openedHash = roomHash;
         this.world.setFocusMember(this.editing || this.classic ? null : this.hovered);
+        ensureLocalScene();
+        syncDataReady();
         this.anchor(scene);
         this.world.showEditorCanvas(this.editing, this.panel.stage);
         const spawn = scene.spawn ?? this.world.groundEntrance();
@@ -464,6 +475,7 @@ export class SceneApp {
 
     click(): void {
         if (this.editing || this.world.dragged) return;
+        if (this.play.holdsClick()) return;
         if (this.playingFlat()) {
             this.clickFlat();
             return;
@@ -498,6 +510,7 @@ export class SceneApp {
     /** 2D 模式点背景上的实体。点在角色上时仍走原版。 */
     clickFlat(): boolean {
         if (!this.playingFlat()) return false;
+        if (this.play.holdsClick()) return true;
         if (this.flatHitsPerson()) return false;
         const scene = this.viewScene();
         if (!scene) return false;
@@ -782,6 +795,7 @@ export class SceneApp {
         this.play.clearMenu();
         this.play.hide();
         this.play.hideToast();
+        pauseLocalSceneVisit();
         this.askingRoom = false;
         hideRoomCreateButton();
         dismissConfirm();
@@ -813,6 +827,7 @@ export class SceneApp {
             this.anchored = false;
         }
         if (this.anchored) return;
+        ensureLocalScene();
         const pose = readPose(Player.MapData);
         const spawn = scene.spawn ?? this.world.groundEntrance();
         if (!pose || !this.world.walkableAt(pose.x, pose.z)) {

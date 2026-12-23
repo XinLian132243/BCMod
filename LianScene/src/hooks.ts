@@ -1,6 +1,8 @@
 import { drawingSuppressed, footNameHidden, markPortraitStale, SceneApp } from "./app";
 import { hideRoomCreateButton, syncRoomCreateButton } from "./editor/roomCreateButton";
+import { markMapDataReady, clearDataReady } from "./sync/dataReady";
 import { readHiddenIngress } from "./sync/hidden";
+import { clearLocalSceneHold } from "./sync/mapRestore";
 
 declare global {
     function ChatRoomCharacterViewRightClick(event: PointerEvent): void;
@@ -72,6 +74,21 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
         if (incoming.message) app.receiveSceneMessage(incoming.message);
         return result;
     });
+    if (typeof ChatRoomLeave === "function") {
+        mod.hookFunction("ChatRoomLeave", 5, (args, next) => {
+            clearLocalSceneHold();
+            clearDataReady();
+            return next(args);
+        });
+    }
+    if (typeof ChatRoomMapViewSyncMapData === "function") {
+        mod.hookFunction("ChatRoomMapViewSyncMapData", 5, (args, next) => {
+            const result = next(args);
+            const data = args[0] as { MemberNumber?: unknown } | undefined;
+            if (typeof data?.MemberNumber === "number") markMapDataReady(data.MemberNumber);
+            return result;
+        });
+    }
     mod.hookFunction("ChatAdminResponse", 0, (args, next) => {
         const result = next(args);
         app.onRoomUpdateResponse(args[0]);

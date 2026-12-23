@@ -15,7 +15,7 @@ import { BACKDROP_FRAGMENT, type RoomMark } from "../scene/roomBox";
 import { modeOf, keepsKind, sceneModeOf } from "../scene/modes";
 import { SceneWorld } from "../scene/world";
 import { sameAsset } from "../assetUrl";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, DEFAULT_FIXED_PITCH, DEFAULT_FOV, emptyScene, emptySlot, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SCENE_NAME, MAX_SCENE_URL, MAX_SCENES, MAX_SCRIPT, MAX_SCRIPT_URL, MAX_SHADER_URL, clampRoomScale, defaultCorners, isEntityKind, isInlineSourceKind, isRoomKind, newGuid, type AssetKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSlot, type SceneSpawn, type ScriptParam, type ShaderParam, type TextLook, type WrapMode } from "../types";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, DEFAULT_FIXED_PITCH, DEFAULT_FOV, emptyScene, emptySlot, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SCENE_NAME, MAX_SCENE_URL, MAX_SCENES, MAX_SCRIPT_URL, MAX_SHADER_URL, clampRoomScale, defaultCorners, isEntityKind, isInlineSourceKind, isRoomKind, newGuid, type AssetKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSlot, type SceneSpawn, type ScriptParam, type ShaderParam, type TextLook, type WrapMode } from "../types";
 import { normalizeTextLook } from "../scene/textPlate";
 import { kindLabel, t } from "../locale";
 import { isPostExample, POST_DEFAULTS } from "../scene/postPass";
@@ -812,7 +812,7 @@ export class SceneEditSession {
         if (!this.draft) return "";
         this.commitAssets();
         const nextUrl = url.trim().slice(0, isInlineSourceKind(kind) ? MAX_SHADER_URL : 500);
-        const nextSource = isInlineSourceKind(kind) && !nextUrl ? source.slice(0, kind === "script" ? MAX_SCRIPT : 12000) : "";
+        const nextSource = isInlineSourceKind(kind) && !nextUrl ? (kind === "script" ? source : source.slice(0, MAX_ENV_SHADER)) : "";
         if (!isInlineSourceKind(kind) && !nextUrl) return "";
         if (isInlineSourceKind(kind) && !nextUrl && !nextSource.trim()) return "";
         const list = this.draft.assets ? [...this.draft.assets] : [];
@@ -926,14 +926,13 @@ export class SceneEditSession {
             return;
         }
         this.checkpoint(null);
-        const text = source.slice(0, MAX_SCRIPT);
+        const text = source;
         if (text.trim()) asset.source = text;
         else delete asset.source;
         this.rewriteAssetScript(asset, text);
         this.assetsDirty = true;
         this.commitAssets();
         this.world.invalidate();
-        if (source.length > MAX_SCRIPT) this.ui.message(t("msg.scriptTrim", { max: MAX_SCRIPT }));
     }
 
     private setAssetScriptUrl(id: string, url: string): void {
@@ -1196,7 +1195,7 @@ export class SceneEditSession {
         const node = this.draft?.nodes.find((item) => item.id === id);
         if (!node || !isEntityKind(node.kind) || !this.draft) return;
         const nextUrl = url.trim().slice(0, MAX_SCRIPT_URL);
-        const text = source.slice(0, MAX_SCRIPT);
+        const text = source;
         this.checkpoint(null);
         this.commitAssets();
         const list = this.draft.assets ? [...this.draft.assets] : [];

@@ -18,6 +18,14 @@ export default {
                 return { code: `export default ${JSON.stringify(code)};`, map: { mappings: "" } };
             },
         },
+        {
+            name: "script-sample-text",
+            transform(code, id) {
+                const path = id.replace(/\\/g, "/");
+                if (!path.includes("/docs/samples/scripts/") || !path.endsWith(".js")) return null;
+                return { code: `export default ${JSON.stringify(code)};`, map: { mappings: "" } };
+            },
+        },
         resolve(),
         commonjs(),
         typescript({

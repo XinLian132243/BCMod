@@ -31,3 +31,8 @@ export function lineAlias(line: string, block = false): { code: string; label: s
     }
     return { code: line, label: "" };
 }
+
+/** 去掉块注释和行注释，供禁词和钩子扫描。 */
+export function stripComments(source: string): string {
+    return source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/.*$/gm, " ");
+}

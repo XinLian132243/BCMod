@@ -14,7 +14,7 @@ export interface JsonCleanOptions {
 /** 把脚本能带的值收成可同步的 JSON。超出层数、长度或危险键的部分丢掉。 */
 export function cleanJsonValue(value: unknown, depth: number, options: JsonCleanOptions = {}): unknown {
     const maxItems = options.maxItems ?? 16;
-    const maxDepth = options.maxDepth ?? 3;
+    const maxDepth = options.maxDepth ?? 4;
     const maxText = options.maxText ?? 200;
     const maxName = options.maxName ?? 32;
     const blockDangerous = options.blockDangerous !== false;

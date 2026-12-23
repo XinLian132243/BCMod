@@ -13,5 +13,5 @@
       "bc-stubs": ["node_modules/bc-stubs"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "node_modules/bc-stubs/bc/**/*.d.ts"]
+  "include": ["src/**/*.ts", "src/**/*.d.ts", "docs/samples/scripts/*.d.ts", "node_modules/bc-stubs/bc/**/*.d.ts"]
 }

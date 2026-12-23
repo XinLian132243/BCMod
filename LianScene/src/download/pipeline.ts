@@ -3,7 +3,7 @@ import { bookSceneUrls, slotOf } from "../document/book";
 import { sceneScriptUrls } from "../document/scripts";
 import { sceneShaderUrls } from "../document/shaders";
 import type { SceneWorld } from "../scene/world";
-import { emptyScene, type RoomBook, type SceneData } from "../types";
+import { emptyScene, MAX_ENV_SHADER, type RoomBook, type SceneData } from "../types";
 import type { ImageAssetItem } from "../scene/imageAssets";
 import { JsonLibrary } from "./jsonLibrary";
 import { TextLibrary } from "./textLibrary";
@@ -21,7 +21,7 @@ export class DownloadPipeline {
 
     watchBook(book: RoomBook | null): void {
         this.files.watch(book ? bookSceneUrls(book) : []);
-        this.texts.watch(book ? this.shaderItems(book) : []);
+        this.texts.watch(book ? this.textItems(book) : []);
     }
 
     watchScenes(scenes: SceneData[] | null): void {
@@ -75,15 +75,24 @@ export class DownloadPipeline {
         return scenes;
     }
 
-    private shaderItems(book: RoomBook): { url: string; label: string }[] {
-        const items: { url: string; label: string }[] = [];
+    private textItems(book: RoomBook): { url: string; label: string; kind: "shader" | "script"; limit: number }[] {
+        const items: { url: string; label: string; kind: "shader" | "script"; limit: number }[] = [];
+        const push = (url: string, label: string, kind: "shader" | "script", limit: number) => {
+            const found = items.find((item) => sameAsset(item.url, url));
+            if (found) {
+                if (kind === "script" || found.kind === "script") {
+                    found.kind = "script";
+                    found.limit = 0;
+                } else found.limit = Math.max(found.limit, limit);
+                return;
+            }
+            items.push({ url, label, kind, limit });
+        };
         for (const slot of book.scenes) {
             const scene = this.resolveSlot(book, slot.id);
             if (!scene) continue;
-            for (const item of sceneShaderUrls(scene)) {
-                if (items.some((found) => sameAsset(found.url, item.url))) continue;
-                items.push(item);
-            }
+            for (const item of sceneShaderUrls(scene)) push(item.url, item.label, "shader", MAX_ENV_SHADER);
+            for (const item of sceneScriptUrls(scene)) push(item.url, item.label, "script", 0);
         }
         return items;
     }

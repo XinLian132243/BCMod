@@ -320,8 +320,6 @@ export const MAX_SHADER_PARAMS = 24;
 /** 一段着色器最多这么张额外贴图。再多的采样器用空白图。 */
 export const MAX_SHADER_TEXTURES = 8;
 export const MAX_SHADER_URL = 500;
-/** 一份脚本正文上限。和着色器同一档。 */
-export const MAX_SCRIPT = 12000;
 /** 一份脚本最多扫这么多个可改参数。 */
 export const MAX_SCRIPT_PARAMS = 24;
 /** 数值数组或字符串数组最长这么多项。 */

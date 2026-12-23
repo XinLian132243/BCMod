@@ -14,6 +14,7 @@ export interface PickedImage {
 }
 
 export interface ImageRef {
+    id?: string;
     url: string;
     label: string;
 }
@@ -374,6 +375,7 @@ export function ensurePickerStyle(): void {
 .lsp-use{border:0;border-radius:8px;padding:8px 14px;background:#e7b15a;color:#241c10;font:inherit;font-weight:650;cursor:pointer}
 .lsp-use:hover{background:#f0c27a}
 .lsp-use:disabled{opacity:.4;cursor:default}
+.lsp-edit[hidden]{display:none}
 .lsp-code{flex:1;min-height:180px;resize:none;border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:8px;background:#070709;color:#f7f4ee;caret-color:#f7f4ee;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre;overflow:auto}
 .lsp-check{margin:0;padding:8px 14px;border-top:1px solid rgba(255,255,255,.06);color:#a8a39a;font-size:12px;display:flex;flex-direction:column;gap:4px}
 .lsp-check .ok{color:#9dcea0}
@@ -385,7 +387,16 @@ export function ensurePickerStyle(): void {
     document.head.appendChild(style);
 }
 
-export function pickImage(current: string, room: ImageRef[], known: SceneTexture[] = [], defaultName = "", startCreate = false): Promise<PickedImage | null> {
+export function pickerEditButton(): HTMLButtonElement {
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "lsp-tab lsp-edit";
+    edit.textContent = t("picker.edit");
+    edit.hidden = true;
+    return edit;
+}
+
+export function pickImage(current: string, room: ImageRef[], known: SceneTexture[] = [], defaultName = "", startCreate = false, onEdit?: (id: string) => void): Promise<PickedImage | null> {
     dismissPicker();
     ensurePickerStyle();
     const roomChoices = roomChoicesOf(room);
@@ -518,11 +529,12 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
         wrapSelect.append(option);
     }
     wrapSelect.value = modeOf(selected);
+    const edit = pickerEditButton();
     const use = document.createElement("button");
     use.type = "button";
     use.className = "lsp-use";
     use.textContent = t("picker.use");
-    foot.append(picked, wrapSelect, use);
+    foot.append(picked, wrapSelect, edit, use);
 
     dialog.append(head, tabs, subs, tools, count, grid, urlForm, foot);
     back.append(dialog);
@@ -575,6 +587,12 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
         confirm();
     };
     use.onclick = () => confirm();
+    edit.onclick = () => {
+        const id = libraryIdOf(choice(), room);
+        if (!id || !onEdit) return;
+        finish(null);
+        onEdit(id);
+    };
     grid.addEventListener("scroll", () => {
         if (grid.scrollTop + grid.clientHeight < grid.scrollHeight - 160) return;
         reveal(false);
@@ -828,6 +846,8 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
     function paintFoot(): void {
         const url = choice();
         use.disabled = !url || url.startsWith("data:");
+        const editId = tab === "room" ? libraryIdOf(url, room) : "";
+        edit.hidden = !onEdit || !editId;
         if (!url) picked.textContent = t("picker.noneChosen");
         else if (url.startsWith("data:")) picked.textContent = t("picker.embedded");
         else picked.textContent = imageCaption(url, room) || fileTail(url);
@@ -839,15 +859,20 @@ export function pickImage(current: string, room: ImageRef[], known: SceneTexture
     return promise;
 }
 
+function libraryIdOf(url: string, room: ImageRef[]): string {
+    if (!url) return "";
+    return room.find((item) => item.id && (sameAsset(item.url, url) || item.url === url))?.id ?? "";
+}
+
 function roomChoicesOf(room: ImageRef[]): ImageChoice[] {
     const seen = new Set<string>();
     const items: ImageChoice[] = [];
-    const push = (url: string, label: string): void => {
+    const push = (url: string, label: string, id?: string): void => {
         if (!url || seen.has(url) || /\.(glb|gltf)(\?|#|$)/i.test(url)) return;
         seen.add(url);
-        items.push({ url, label, group: "", groupLabel: "", search: `${label} ${url}`.toLowerCase() });
+        items.push({ id, url, label, group: "", groupLabel: "", search: `${label} ${url}`.toLowerCase() });
     };
-    for (const item of room) push(item.url, item.label);
+    for (const item of room) push(item.url, item.label, item.id);
     for (const item of recent) push(item.url, item.label);
     return items;
 }

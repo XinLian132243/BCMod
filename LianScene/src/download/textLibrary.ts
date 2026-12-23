@@ -7,26 +7,44 @@ import type { ImageAssetItem, ImageAssetState } from "../scene/imageAssets";
 interface TextJob {
     url: string;
     label: string;
+    kind: "shader" | "script";
+    limit: number;
+    truncated: boolean;
     state: ImageAssetState | "idle";
     text: string | null;
     token: number;
     needed: boolean;
 }
 
-/** 着色器源码走和图片同一条白名单。下完后按正文上限截断。 */
+export interface TextWatchItem {
+    url: string;
+    label: string;
+    kind?: "shader" | "script";
+    limit?: number;
+}
+
+/** 着色器和脚本源码走和图片同一条白名单。着色器下完后按正文上限截断，脚本保留全文。 */
 export class TextLibrary {
     private readonly jobs: TextJob[] = [];
     revision = 0;
 
-    watch(items: { url: string; label: string }[]): void {
+    watch(items: TextWatchItem[]): void {
         const live = new Set<TextJob>();
         for (const item of items) {
-            const job = this.ensure(item.url, item.label);
+            const kind = item.kind ?? "shader";
+            const job = this.ensure(item.url, item.label, kind, kind === "script" ? 0 : (item.limit ?? MAX_ENV_SHADER));
             job.label = item.label;
             job.url = item.url;
+            if (kind === "script") {
+                job.kind = "script";
+                job.limit = 0;
+            } else if (job.kind !== "script") {
+                job.limit = Math.max(job.limit, item.limit ?? MAX_ENV_SHADER);
+            }
             job.needed = true;
             live.add(job);
             if (job.state === "idle" || job.state === "blocked") this.start(job);
+            else if (job.state === "ready" && job.kind === "script" && job.truncated) this.start(job);
         }
         for (const job of this.jobs) job.needed = live.has(job);
     }
@@ -51,7 +69,7 @@ export class TextLibrary {
     report(): ImageAssetItem[] {
         return this.jobs.filter((job) => job.needed && job.state !== "idle").map((job) => ({
             url: job.url,
-            label: t("label.shaderSource", { name: job.label }),
+            label: t(job.kind === "script" ? "label.scriptSource" : "label.shaderSource", { name: job.label }),
             state: job.state as ImageAssetState,
         }));
     }
@@ -60,12 +78,15 @@ export class TextLibrary {
         return this.jobs.some((job) => job.needed && job.state !== "ready");
     }
 
-    private ensure(url: string, label: string): TextJob {
+    private ensure(url: string, label: string, kind: "shader" | "script", limit: number): TextJob {
         const found = this.find(url);
         if (found) return found;
         const job: TextJob = {
             url,
             label,
+            kind,
+            limit,
+            truncated: false,
             state: "idle",
             text: null,
             token: 0,
@@ -93,7 +114,9 @@ export class TextLibrary {
         fetch(onlineAsset(job.url), { credentials: "omit" }).then(async (response) => {
             if (token !== job.token) return;
             if (!response.ok) throw new Error("bad status");
-            const text = (await response.text()).slice(0, MAX_ENV_SHADER);
+            const raw = await response.text();
+            const text = job.limit > 0 ? raw.slice(0, job.limit) : raw;
+            job.truncated = job.limit > 0 && raw.length > job.limit;
             if (token !== job.token) return;
             if (!text.trim()) throw new Error("empty shader");
             job.text = text;

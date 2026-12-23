@@ -1,6 +1,6 @@
 # Script writing guide
 
-A function is a script in the asset library. Attach it to an image, model, primitive, or text node. Edit mode does not run scripts. While playing, the host calls only the entries the script actually defines.
+A function is a script in the asset library. Attach it to an image, model, primitive, or text node. Edit mode does not run scripts. While playing, the host calls only the entries the script actually defines. When creating a function, open the Examples tab. Example files live in `docs/samples/scripts`, named Chinese-English. `docs/samples` can also hold other kinds of examples later. Choosing an example creates a new inline script from that source.
 
 ## Entries
 
@@ -11,10 +11,13 @@ function onMenu(entry) {}
 function onTick() {}
 function onUi(id, value) {}
 function onMessage(member, params) {}
+function onPlayerJoin(member) {}
+function onPlayerLeave(member) {}
 function menuItems() { return []; }
+function uiTree() { return null; }
 ```
 
-`onNear` runs once when you enter the range, and can run again after you leave and come back. `onClick` runs when the entity is clicked. If the menu has items, the menu opens first, then `onMenu(entry)` runs. `onTick` runs on the play refresh. Buttons, inputs, sliders, and checks on a script panel run `onUi(id, value)`. A LianScene Hidden message runs `onMessage(member, params)`, where `member` is the sender and `params` is the payload. Public Action and Activity messages do not run this callback.
+`onNear` runs once when you enter the range, and can run again after you leave and come back. `onClick` runs when the entity is clicked. If the menu has items, the menu opens first, then `onMenu(entry)` runs. `onTick` runs on the play refresh. Buttons, inputs, sliders, and checks on a script panel run `onUi(id, value)`. A LianScene Hidden message runs `onMessage(member, params)`, where `member` is the sender and `params` is the payload. Public Action and Activity messages do not run this callback. `onPlayerJoin(member)` runs when someone enters the room. `onPlayerLeave(member)` runs when someone leaves. People already in the room when play starts do not get a join event. `uiTree()` returns a panel tree. While that panel is open, the host refreshes it after related callbacks, so `onTick` does not need to call `show` or `update`.
 
 Missing entries are not called. Do not write timers.
 
@@ -23,14 +26,14 @@ Missing entries are not called. Do not write timers.
 The near radius reads a number from the panel, usually `nearRange`, in meters. Near does not run without a positive number. Use a number array for several ranges.
 
 ```js
-let nearRange = 1.5; // Near radius [0.2, 8]
-let ranges = [1, 2, 3]; // Ranges [0, 10]
+let nearRange = 1.5; // @param Near radius [0.2, 8]
+let ranges = [1, 2, 3]; // @param Ranges [0, 10]
 ```
 
 Menu labels read a string array, usually `menuLabels`. `menuItems()` returns `{ label, entry }`. `label` uses the overridden array item. Empty strings are skipped.
 
 ```js
-let menuLabels = ["Look", "Greet", ""]; // Menu [3]
+let menuLabels = ["Look", "Greet", ""]; // @param Menu [3]
 
 function menuItems() {
     return menuLabels.map((label, entry) => ({ label, entry }));
@@ -43,32 +46,37 @@ function onMenu(entry) {
 
 ## Editable parameters
 
-Do not add parameters in the panel. After save or check, the engine scans top-level variables with literal initial values. Numbers, text, number arrays, and string arrays are supported.
+Do not add parameters in the panel. After save or check, the engine treats only top-level variables whose same-line comment starts with `@param` as editable parameters. An ordinary comment does not turn a variable into a parameter. Numbers, text, number arrays, and string arrays are supported.
 
-The comment on the same line is the alias. Aliases are not saved.
+The text after `@param` is the alias. Aliases are not saved. A bare `// @param` is enough; the panel then shows the variable name.
 
 A number or number array may add `[min, max]` after the alias. The inspector then shows a slider. The range applies to every array item.
 
 Array length comes from the initial array. You may also write `[length]` after the alias, for example `[3]`. Length is fixed. A node cannot add or remove items. `[3]` is a length. `[0, 8]` is a range.
 
 ```js
-let nearRange = 1.5; // Near radius [0.2, 8]
-let title = "Door"; // Title
-let menuLabels = ["Look", "Greet", ""]; // Menu [3]
-let ranges = [1, 2, 3]; // Ranges [3] [0, 10]
+let nearRange = 1.5; // @param Near radius [0.2, 8]
+let title = "Door"; // @param Title
+let menuLabels = ["Look", "Greet", ""]; // @param Menu [3]
+let ranges = [1, 2, 3]; // @param Ranges [3] [0, 10]
+let tickCount = 0; // Internal counter
 ```
+
+`tickCount` has only an ordinary comment, so it is not an editable parameter.
 
 A node stores only overridden values. Unchanged values keep the script initials. Deleted variables drop their overrides. Overridden values are injected before the script runs.
 
-A script may have at most 24 parameters, 16 array items, and 12000 characters.
+A script may have at most 24 parameters and 16 array items. Source length is not capped on its own. Saving only checks the whole room packet limit.
 
 ## What a script can read
 
-`LSScene`: mode, entity names, kinds, positions, and the scene book this plugin stores on the room.
+`LSScene`: mode, current room name `room`, entity names, kinds, positions, and the scene book this plugin stores on the room.
 
 `LSCharacter.list()`, `LSCharacter.self()`, `LSCharacter.get(member)`: member number, name, nickname, gender, position, facing, whether this is the current player, `ArousalSettings.Progress` (0 to 100), currently visible appearance, currently visible items, character `Pos`, and character `LianScene`.
 
-`LSEvent`: entity, entry, menu `label` and `entry`, current `CurrentTime`, and the current panel `uiKey`. When a dedicated message arrives, it also has sender `from`, `target` (0 for a room broadcast), and `params`.
+`LSCharacter.online(member)`: whether that person is still in the room. `LSCharacter.dataReady(member)`: whether that player's `MapData.LianScene` is ready. After a reconnect to the same room, the person can appear before the data arrives; then `online` is true and `dataReady` is false. `LSCharacter.getData(member, key)`: read one item from that player's `MapData.LianScene.data`, or `null` if it is missing. Check `dataReady` before treating missing match data as a leave.
+
+`LSEvent`: entity, entry, menu `label` and `entry`, current `CurrentTime`, and the current panel `uiKey`. When a dedicated message arrives, it also has sender `from`, `target` (0 for a room broadcast), and `params`. Join and leave events also have `member`.
 
 Hidden appearance and items are omitted. A missing nickname is an empty string.
 
@@ -84,29 +92,34 @@ Scripts also cannot see `window`, `Player`, `Character`, `ChatRoomCharacter`, `C
 
 `LSPlayer.setPose({ x, z, yaw })`: place the current player at that point.
 
-`LSPlayer.setData(key, value)`, `LSPlayer.deleteData(key)`: change only the current player's `MapData.LianScene.data`.
+`LSPlayer.getData(key)`, `LSPlayer.setData(key, value)`, `LSPlayer.deleteData(key)`: read and write the current player's `MapData.LianScene.data`. `getData` returns `null` when the key is missing. This data syncs to other people in the room.
+
+`LSPlayer.getLocal(key)`, `LSPlayer.setLocal(key, value)`, `LSPlayer.deleteLocal(key)`: local only, stored per entity. Cleared when play stops or you leave the room. Other players cannot read it, and it is not saved. Use it for panel flags that do not need to sync.
 
 `LSUi.toast(text)`: a local overlay only you can see.
 
-`LSUi.show(tree)`: open a local panel. The same `tree.key` replaces that panel. Different keys can stay open together, up to 4. If key is omitted, the current entity id is used. Drag the title bar to move the panel. Closing and opening it again returns it to the position written by the script. Node types are `panel`, `row`, `col`, `text`, `button`, `input`, `slider`, `check`, `image`, and `spacer`. Buttons, inputs, sliders, and checks need an `id`. An image may use a scene asset `asset` or a `url`. URLs go through the download pipeline and the trust list. Nodes may set `color`, `background`, `font`, and `fontSize`. A panel may include a `css` string. CSS applies only inside that panel.
+`LSUi.show(tree)`: open a local panel. The same `tree.key` updates that panel in place. Different keys can stay open together, up to 4. If key is omitted, the current entity id is used. Drag the title bar to move the panel. Closing and opening it again returns it to the position written by the script. Node types are `panel`, `row`, `col`, `grid`, `text`, `button`, `input`, `slider`, `check`, `image`, and `spacer`. `grid` uses `cols` for the column count, default 2, max 8. Buttons, inputs, sliders, and checks need an `id`. An image may use a scene asset `asset` or a `url`. URLs go through the download pipeline and the trust list. Nodes may set `color`, `background`, `font`, and `fontSize`. A panel may include a `css` string. CSS applies only inside that panel. A node may set `grow`: `0` means do not stretch, and a value above `0` shares leftover space. `wide` and `high` are pixel sizes. `w` and `h` are still fractions of the panel.
 
-`LSUi.close(key)`: close one panel. If key is omitted, close the panels opened by the current entity.
+`LSUi.update(tree)`: change a panel that is already open. If the structure is unchanged, only text, color, visibility, and values change. The window and buttons stay. If the panel is closed, this does nothing and does not open it again. If the script defines `uiTree()`, the host refreshes the open panel. Without `uiTree()`, use `update` for frequent refresh. Do not call `show` from `onTick`.
 
-`LSUi.patch(id, fields, key)`: change a control's text, value, or visibility.
+`LSUi.close(key)`: close one panel. If key is omitted, close the panels opened by the current entity. The × on the title bar also closes that panel.
+
+`LSUi.shown(key)`: whether that panel is open. If key is omitted, whether the current entity has an open panel.
+
+`LSUi.patch(id, fields, key)`: change a control's text, value, color, or visibility. This also updates the existing control and does not close the panel.
 
 Do not put functions in the tree. Handle actions in `onUi(id, value)`. Do not type passwords or account details into a script panel.
 
 ```js
-let title = "Count"; // Title
+let title = "Count"; // @param Title
 
 function savedCount() {
-    const me = LSCharacter.self();
-    const data = me && me.lianScene ? me.lianScene.data : null;
-    return data && typeof data.count === "number" ? data.count : 0;
+    const value = LSPlayer.getData("count");
+    return typeof value === "number" ? value : 0;
 }
 
-function onClick() {
-    LSUi.show({
+function uiTree() {
+    return {
         type: "panel",
         key: "count",
         x: 0.08, y: 0.12, w: 0.42, h: 0.4,
@@ -116,21 +129,23 @@ function onClick() {
             { type: "button", id: "plus", label: "Plus one" },
             { type: "button", id: "leave", label: "Leave" }
         ]
-    });
+    };
+}
+
+function onClick() {
+    LSUi.show(uiTree());
 }
 
 function onUi(id) {
     if (id === "leave") LSUi.close("count");
     if (id !== "plus") return;
-    const n = savedCount() + 1;
-    LSPlayer.setData("count", n);
-    LSUi.patch("num", { text: "Now " + n }, "count");
+    LSPlayer.setData("count", savedCount() + 1);
 }
 ```
 
 `LSChatRoom.sendAction(text)`, `LSChatRoom.sendActivity(text)`: send a public chat-room Action or Activity as the current player. One run may send at most two of these. They appear in the chat log. Scripts cannot listen for them in a callback.
 
-`LSChatRoom.sendMessage(member, params)`: send a LianScene message to one player in the room. `LSChatRoom.sendMessageAll(params)`: send it to everyone in the room. Both go only through `ChatRoomMessageProcessHidden`. `Type` is fixed as `Hidden`, and `Content` is fixed as `LianScene`. They do not appear in the chat log. A script cannot change the message type or send any other Hidden message. Parameters may be numbers, text, booleans, null, and arrays or objects up to three levels deep. One run may send at most two dedicated messages. The other player needs this plugin, and the script must define `onMessage`, before the callback runs. A room broadcast is also delivered back to the sender.
+`LSChatRoom.sendMessage(member, params)`: send a LianScene message to one player in the room. `LSChatRoom.sendMessageAll(params)`: send it to everyone in the room. Both go only through `ChatRoomMessageProcessHidden`. `Type` is fixed as `Hidden`, and `Content` is fixed as `LianScene`. They do not appear in the chat log. A script cannot change the message type or send any other Hidden message. Parameters may be numbers, text, booleans, null, and arrays or objects up to four levels deep. Character data and local values use the same depth. One run may send at most two dedicated messages. The other player needs this plugin, and the script must define `onMessage`, before the callback runs. A room broadcast is also delivered back to the sender.
 
 Scripts cannot change the room scene, other people's data, arousal, or `Pos`.
 
@@ -138,7 +153,7 @@ Scripts cannot change the room scene, other people's data, arousal, or `Pos`.
 
 Do not use `setTimeout` or `setInterval`. For delays, compare `LSEvent.time` inside `onTick`.
 
-Tick runs only while the server is connected, you are in a chat room, and the scene is playing. Disconnect stops Tick at once. After reconnecting to the same room, continue from the synced player `MapData`. Store remembered state with `LSPlayer.setData`.
+Tick runs only while the server is connected, you are in a chat room, and the scene is playing. Disconnect stops Tick at once. After reconnecting to the same room, the host restores and republishes the local `MapData.LianScene`. Wait until `LSCharacter.dataReady` is true before reading someone else's data. Leaving the room or switching to another room clears that snapshot, so it does not follow you. Store state other people must see with `LSPlayer.setData`. Store temporary local state with `LSPlayer.setLocal`.
 
 ## Forbidden
 

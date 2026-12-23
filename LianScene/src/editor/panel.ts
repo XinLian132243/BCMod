@@ -2,7 +2,7 @@ import { sceneText } from "../document/codec";
 import { descendantOf } from "../document/nodes";
 import { roomUpdateBytes } from "../sync/packet";
 import { BACKDROP_FRAGMENT } from "../scene/roomBox";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isRoomKind, MAX_ENV_SHADER, MAX_ROOM_PACKET_BYTES, MAX_SCRIPT, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type SceneSlot, type ScriptParam, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isRoomKind, MAX_ENV_SHADER, MAX_ROOM_PACKET_BYTES, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type SceneSlot, type ScriptParam, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
 import { nextNodeName } from "../document/nodes";
 import { onlineAsset } from "../assetUrl";
 import { addTrustedHost, previewUrl, trustDomain } from "../sync/hostTrust";
@@ -10,8 +10,7 @@ import { askTrust } from "./trustDialog";
 import { askConfirm, dismissConfirm } from "./confirmDialog";
 import { dismissPicker, imageCaption, pickImage, type ImageRef } from "./picker";
 import { assetCaption, assetSlot, dismissAssetPicker, findAsset, libraryScripts, libraryShaders, nextAssetName, pickModel, pickScript, pickShader, shaderCaption, type ShaderPickOptions } from "./assetPicker";
-import { scriptDecls, type ScriptDecl } from "../document/scripts";
-import { openScriptGuide } from "./scriptGuide";
+import { scriptCodeField, scriptParamPanel, scriptSig } from "./scriptFields";
 import type { ShaderProfile } from "./shaderCheck";
 import { canAdd, MODE_ORDER, modeOf, MODES } from "../scene/modes";
 import { ENV_RESERVED, reservedFor, shaderDecls, type ShaderDecl } from "../scene/shaderPlate";
@@ -810,7 +809,7 @@ export class EditorPanel {
             return;
         }
         if (kind === "image") {
-            void pickImage("", this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image"), true).then((picked) => {
+            void pickImage("", this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image"), true, (id) => this.openLibraryAsset(id)).then((picked) => {
                 if (!picked?.url) return;
                 const id = this.actions.addLibraryAsset("image", picked.url, "", picked.wrap, picked.created ? (picked.name ?? "") : "");
                 this.selectLibraryAsset(id);
@@ -819,7 +818,7 @@ export class EditorPanel {
         }
         if (kind === "model") {
             const models = (this.scene?.assets ?? []).filter((item) => item.kind === "model");
-            void pickModel("", models, true).then((picked) => {
+            void pickModel("", models, true, (id) => this.openLibraryAsset(id)).then((picked) => {
                 if (!picked?.url) return;
                 const id = this.actions.addLibraryAsset("model", picked.url, "", "repeat", picked.created ? (picked.name ?? "") : "");
                 this.selectLibraryAsset(id);
@@ -830,6 +829,7 @@ export class EditorPanel {
             void pickScript({
                 library: this.scriptLibrary(),
                 startCreate: true,
+                onEdit: (id) => this.openLibraryAsset(id),
             }).then((picked) => {
                 if (!picked) return;
                 const id = this.actions.addLibraryAsset("script", picked.url ?? "", picked.source ?? "", "repeat", picked.created ? (picked.name ?? "") : "");
@@ -843,6 +843,7 @@ export class EditorPanel {
             reserved: look.reserved,
             profile: look.profile,
             startCreate: true,
+            onEdit: (id) => this.openLibraryAsset(id),
         }).then((picked) => {
             if (!picked) return;
             const id = this.actions.addLibraryAsset("shader", picked.url ?? "", picked.source ?? "", "repeat", picked.created ? (picked.name ?? "") : "");
@@ -856,6 +857,16 @@ export class EditorPanel {
         this.libraryKey = "";
         this.libraryDetailKey = "";
         this.paintLibrary();
+    }
+
+    private openLibraryAsset(id: string): void {
+        const asset = this.scene?.assets?.find((item) => item.id === id);
+        if (!asset) return;
+        if (!this.libraryOpen) this.toggleLibrary();
+        this.libraryKind = asset.kind;
+        this.selectLibraryAsset(id);
+        const card = this.libraryBody.querySelector(".lse-lib-card.on");
+        card?.scrollIntoView({ block: "nearest" });
     }
 
     private paintLibraryDetail(): void {
@@ -902,11 +913,13 @@ export class EditorPanel {
             ));
         }
         if (asset.kind === "script") {
-            fields.push(this.scriptCode(
+            fields.push(scriptCodeField(
                 source,
+                this.locked,
                 (text) => this.actions.setAssetScript(asset.id, text),
                 asset.url ?? "",
                 (url) => this.actions.setAssetScriptUrl(asset.id, url),
+                () => this.message(t("ui.popupBlocked")),
             ));
         }
         const actions = document.createElement("div");
@@ -1841,7 +1854,7 @@ export class EditorPanel {
         if (setup) {
             requestAnimationFrame(() => {
                 if (this.setupStep !== "sheet") return;
-                void pickImage("", this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image")).then((picked) => {
+                void pickImage("", this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image"), false, (id) => this.openLibraryAsset(id)).then((picked) => {
                     if (!picked) return;
                     this.actions.setTexture(picked.url, picked.wrap);
                     open(picked.url, picked.created ? picked.name : undefined);
@@ -1872,7 +1885,7 @@ export class EditorPanel {
         if (setup) {
             requestAnimationFrame(() => {
                 if (this.setupStep !== "background") return;
-                void pickImage("", this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image")).then((picked) => {
+                void pickImage("", this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image"), false, (id) => this.openLibraryAsset(id)).then((picked) => {
                     if (!picked) return;
                     this.actions.setTexture(picked.url, picked.wrap);
                     openRoom(picked.url, picked.created ? picked.name : undefined);
@@ -1907,7 +1920,7 @@ export class EditorPanel {
         const items: ImageRef[] = [];
         for (const asset of this.scene?.assets ?? []) {
             if (asset.kind !== "image" || !asset.url) continue;
-            items.push({ url: asset.url, label: assetCaption(asset, imageCaption(asset.url, [])) });
+            items.push({ id: asset.id, url: asset.url, label: assetCaption(asset, imageCaption(asset.url, [])) });
         }
         return items;
     }
@@ -1963,7 +1976,7 @@ export class EditorPanel {
                 allowClear,
                 trust,
                 onOpen: () => {
-                    void pickImage(current, this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image")).then((next) => {
+                    void pickImage(current, this.libraryImages(), this.scene?.textures ?? [], nextAssetName(this.scene?.assets, "image"), false, (id) => this.openLibraryAsset(id)).then((next) => {
                         if (!next) return;
                         this.actions.setTexture(next.url, next.wrap);
                         current = next.url;
@@ -2004,7 +2017,7 @@ export class EditorPanel {
                 frameText: filled ? t("kind.model") : undefined,
                 onOpen: () => {
                     const models = (this.scene?.assets ?? []).filter((item) => item.kind === "model");
-                    void pickModel(current, models).then((next) => {
+                    void pickModel(current, models, false, (id) => this.openLibraryAsset(id)).then((next) => {
                         if (!next) return;
                         current = next.url;
                         onChange(next.url, next.created ? next.name : undefined);
@@ -2045,6 +2058,7 @@ export class EditorPanel {
                     currentUrl: url,
                     currentSource: source,
                     library: this.shaderLibrary(),
+                    onEdit: (id) => this.openLibraryAsset(id),
                 }).then((next) => {
                     if (!next) return;
                     onPick(next.url ?? "", next.source ?? "", next.created ? next.name : undefined, next.created ? undefined : next.id);
@@ -2165,6 +2179,7 @@ export class EditorPanel {
                     currentUrl: url,
                     currentSource: source,
                     library: this.scriptLibrary(),
+                    onEdit: (id) => this.openLibraryAsset(id),
                 }).then((picked) => {
                     if (!picked) return;
                     this.actions.bindNodeScript(node.id, picked.url ?? "", picked.source ?? "", picked.created ? picked.name : undefined, picked.created ? undefined : picked.id);
@@ -2173,154 +2188,8 @@ export class EditorPanel {
             onClear: () => this.actions.bindNodeScript(node.id, "", ""),
         });
         const fields: HTMLElement[] = [slot];
-        if (source.trim()) fields.push(this.scriptParams(node, source));
+        if (source.trim()) fields.push(scriptParamPanel(node, source, this.locked, (maps) => this.actions.setScriptMaps(node.id, maps)));
         return section(t("ui.function"), ...fields);
-    }
-
-    private scriptParams(node: SceneNode, source: string): HTMLElement {
-        const decls = scriptDecls(source);
-        const save = (name: string, patch: ScriptParam): void => {
-            const current = node.scriptMaps ?? [];
-            const next = decls.flatMap((decl) => {
-                const prev = current.find((item) => item.name === decl.name);
-                const merged = decl.name === name ? { ...prev, ...patch, name } : prev;
-                return merged ? [merged] : [];
-            }).filter((item) => item.value != null || item.text != null || item.values || item.texts);
-            this.actions.setScriptMaps(node.id, next);
-        };
-        const rows = decls.flatMap((decl) => this.scriptParamRows(decl, node.scriptMaps?.find((item) => item.name === decl.name), (patch) => save(decl.name, patch)));
-        const box = document.createElement("div");
-        box.className = "lse-facing";
-        box.append(...rows);
-        return box;
-    }
-
-    private scriptParamRows(decl: ScriptDecl, saved: ScriptParam | undefined, onChange: (patch: ScriptParam) => void): HTMLElement[] {
-        if (decl.kind === "numbers" || decl.kind === "texts") {
-            const length = decl.length ?? 1;
-            return Array.from({ length }, (_, index) => {
-                const row = this.scriptParamRow(`${decl.label || decl.name} ${index + 1}`, `${decl.name}[${index}]`);
-                if (decl.kind === "numbers") {
-                    const current = saved?.values?.[index] ?? decl.numbers?.[index] ?? 0;
-                    row.control.append(this.scriptNumber(decl, current, (value) => {
-                        const values = Array.from({ length }, (__, at) => saved?.values?.[at] ?? decl.numbers?.[at] ?? 0);
-                        values[index] = value;
-                        onChange({ name: decl.name, values });
-                    }));
-                } else {
-                    const field = input("");
-                    field.value = saved?.texts?.[index] ?? decl.texts?.[index] ?? "";
-                    field.oninput = () => {
-                        const texts = Array.from({ length }, (__, at) => saved?.texts?.[at] ?? decl.texts?.[at] ?? "");
-                        texts[index] = field.value;
-                        onChange({ name: decl.name, texts });
-                    };
-                    row.control.append(field);
-                }
-                return row.row;
-            });
-        }
-        const row = this.scriptParamRow(decl.label, decl.name);
-        if (decl.kind === "number") {
-            const current = saved?.value ?? decl.number ?? 0;
-            row.control.append(this.scriptNumber(decl, current, (value) => onChange({ name: decl.name, value })));
-        } else {
-            const field = input("");
-            field.value = saved?.text ?? decl.text ?? "";
-            field.oninput = () => onChange({ name: decl.name, text: field.value });
-            row.control.append(field);
-        }
-        return [row.row];
-    }
-
-    private scriptParamRow(alias: string, name: string): { row: HTMLElement; control: HTMLElement } {
-        const row = document.createElement("div");
-        row.className = "lse-param";
-        const aliasEl = document.createElement("span");
-        aliasEl.className = "lse-param-alias";
-        aliasEl.textContent = alias;
-        aliasEl.title = alias;
-        const nameEl = document.createElement("span");
-        nameEl.className = "lse-param-name";
-        nameEl.textContent = name;
-        nameEl.title = name;
-        const control = document.createElement("div");
-        control.className = "lse-param-ctrl";
-        row.append(aliasEl, nameEl, control);
-        return { row, control };
-    }
-
-    private scriptNumber(decl: ScriptDecl, current: number, onChange: (value: number) => void): HTMLElement {
-        const field = document.createElement("input");
-        field.type = "number";
-        field.step = "any";
-        field.value = String(current);
-        const commit = (): void => {
-            const parsed = Number(field.value);
-            if (!Number.isFinite(parsed)) return;
-            onChange(parsed);
-        };
-        field.oninput = commit;
-        field.onchange = commit;
-        if (decl.min == null || decl.max == null) return field;
-        const bar = document.createElement("input");
-        bar.type = "range";
-        bar.min = String(decl.min);
-        bar.max = String(decl.max);
-        bar.step = String((decl.max - decl.min) / 1000);
-        bar.value = String(Math.min(decl.max, Math.max(decl.min, current)));
-        bar.oninput = () => {
-            field.value = bar.value;
-            commit();
-        };
-        const box = document.createElement("div");
-        box.className = "lse-num";
-        box.append(field, bar);
-        return box;
-    }
-
-    private scriptCode(source: string, onCommit: (source: string) => void, url: string, onUrl: (url: string) => void): HTMLElement {
-        const remote = Boolean(url.trim());
-        const area = document.createElement("textarea");
-        area.className = "lse-code";
-        area.spellcheck = false;
-        area.value = source;
-        area.readOnly = remote || this.locked;
-        const count = hint(`${area.value.length} / ${MAX_SCRIPT}`);
-        const commit = (): void => {
-            if (remote || this.locked) return;
-            if (area.value.length > MAX_SCRIPT) area.value = area.value.slice(0, MAX_SCRIPT);
-            count.textContent = `${area.value.length} / ${MAX_SCRIPT}`;
-            onCommit(area.value);
-        };
-        area.oninput = () => {
-            count.textContent = `${area.value.length} / ${MAX_SCRIPT}`;
-        };
-        area.onchange = commit;
-        const actions = document.createElement("div");
-        actions.className = "lse-seg";
-        actions.append(
-            button(t("ui.apply"), commit, "primary"),
-            button(t("ui.clear"), () => {
-                area.value = "";
-                commit();
-            }),
-        );
-        const guide = button(t("ui.guide"), () => {
-            if (!openScriptGuide()) this.message(t("ui.popupBlocked"));
-        });
-        const wrap = document.createElement("div");
-        wrap.className = "lse-facing";
-        if (!source.trim()) {
-            const field = input(t("ui.scriptUrlHint"));
-            field.type = "url";
-            field.value = url;
-            field.onchange = () => onUrl(field.value);
-            wrap.append(labeled(t("ui.shaderUrl"), field));
-        }
-        wrap.append(guide, area, count, actions);
-        if (remote) wrap.append(hint(t("ui.scriptUrlReadonly")));
-        return wrap;
     }
 
     private facingField(node: SceneNode): HTMLElement {
@@ -2768,10 +2637,6 @@ function liveNumber(text: string, integer: boolean): number | null {
 
 function declSig(source: string, reserved: ReadonlySet<string>): string {
     return shaderDecls(source, reserved).map((decl) => `${decl.kind}:${decl.name}:${decl.label}:${decl.min ?? ""}:${decl.max ?? ""}`).join(",");
-}
-
-function scriptSig(source: string): string {
-    return scriptDecls(source).map((decl) => `${decl.kind}:${decl.name}:${decl.label}:${decl.length ?? ""}:${decl.min ?? ""}:${decl.max ?? ""}`).join(",");
 }
 
 function numberRow(decl: ShaderDecl, current: number, commit: () => void): { box: HTMLElement; field: HTMLInputElement } {

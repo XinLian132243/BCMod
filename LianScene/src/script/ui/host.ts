@@ -1,0 +1,269 @@
+import { cssUrls, ensureStyle, scopedCss } from "./css";
+import { refreshImages, sizeImages } from "./images";
+import { placeWindow, type ViewBox } from "./layout";
+import type { LiveWindow, PanelDrag } from "./live";
+import { paintTree } from "./render";
+import {
+    MAX_UI_TEXT,
+    MAX_UI_WINDOWS,
+    applyPatch,
+    clip,
+    findNode,
+    parsePanel,
+    plain,
+    walk,
+    type ScriptUiHost,
+    type UiNode,
+} from "./schema";
+import { mountWindow } from "./window";
+
+export {
+    MAX_UI_CSS,
+    MAX_UI_DEPTH,
+    MAX_UI_KEY,
+    MAX_UI_NODES,
+    MAX_UI_TEXT,
+    MAX_UI_WINDOWS,
+    parsePanel,
+    type ScriptUiHost,
+    type UiNode,
+    type UiWindow,
+} from "./schema";
+
+/** 脚本界面。宿主按校验后的树画 DOM，不执行脚本交来的函数。 */
+export class ScriptUi {
+    private readonly layer = document.createElement("div");
+    private readonly windows = new Map<string, LiveWindow>();
+    private readonly drafts = new Map<string, string>();
+    private order = 0;
+    private pointer = 0;
+    private view: ViewBox | null = null;
+    private drag: PanelDrag | null = null;
+    private clickGuard = 0;
+
+    constructor(private readonly host: ScriptUiHost) {
+        ensureStyle();
+        this.layer.className = "lsu-layer";
+        document.body.append(this.layer);
+        const mark = () => {
+            this.clickGuard = performance.now();
+        };
+        this.layer.addEventListener("pointerdown", mark, true);
+        this.layer.addEventListener("pointerup", mark, true);
+    }
+
+    setTrust(handler: () => void): void {
+        this.host.onTrust = handler;
+    }
+
+    keys(): string[] {
+        return [...this.windows.keys()];
+    }
+
+    has(): boolean {
+        return this.windows.size > 0;
+    }
+
+    owns(node: Node): boolean {
+        return this.layer.contains(node);
+    }
+
+    /** 刚点过脚本界面时，挡住随后落到场景上的那一次点击。 */
+    holdsClick(): boolean {
+        if (performance.now() - this.clickGuard > 400) return false;
+        this.clickGuard = 0;
+        return true;
+    }
+
+    shown(key?: string, entityId?: string): boolean {
+        if (key) return this.windows.has(key);
+        if (!entityId) return this.windows.size > 0;
+        for (const item of this.windows.values()) {
+            if (item.entityId === entityId) return true;
+        }
+        return false;
+    }
+
+    hits(x: number, y: number): boolean {
+        const found = document.elementFromPoint(x, y);
+        return Boolean(found && this.layer.contains(found));
+    }
+
+    show(raw: unknown, entityId: string, fallbackKey: string): void {
+        const tree = parsePanel(raw, fallbackKey);
+        if (!tree) return;
+        const key = tree.key || fallbackKey;
+        tree.key = key;
+        const current = this.windows.get(key);
+        if (!current && this.windows.size >= MAX_UI_WINDOWS) {
+            const oldest = [...this.windows.values()].sort((a, b) => a.order - b.order)[0];
+            if (oldest) this.close(oldest.key);
+        }
+        this.order += 1;
+        if (current) {
+            current.entityId = entityId;
+            this.sync(current, tree);
+            this.raise(current);
+            return;
+        }
+        const live = this.mount(key, entityId, tree);
+        this.windows.set(key, live);
+        this.layer.append(live.root);
+        this.sync(live, tree);
+        this.raise(live);
+    }
+
+    /** 只改已经打开的界面。关掉后不会重新打开。 */
+    update(raw: unknown, entityId: string, fallbackKey: string): void {
+        const tree = parsePanel(raw, fallbackKey);
+        if (!tree) return;
+        const key = tree.key || fallbackKey;
+        tree.key = key;
+        const current = this.windows.get(key);
+        if (!current) return;
+        current.entityId = entityId;
+        this.sync(current, tree);
+    }
+
+    close(key?: string, entityId?: string): void {
+        if (key) {
+            this.drop(key);
+            return;
+        }
+        if (!entityId) {
+            for (const item of [...this.windows.keys()]) this.drop(item);
+            return;
+        }
+        for (const item of [...this.windows.values()]) {
+            if (item.entityId === entityId) this.drop(item.key);
+        }
+    }
+
+    closeTop(): boolean {
+        const top = [...this.windows.values()].sort((a, b) => b.order - a.order)[0];
+        if (!top) return false;
+        this.drop(top.key);
+        return true;
+    }
+
+    patch(id: string, fields: unknown, key: string | undefined, entityId: string): void {
+        const cleanId = clip(id, 32);
+        if (!cleanId) return;
+        const record = plain(fields);
+        if (!record) return;
+        const targets = key
+            ? [this.windows.get(key)].filter((item): item is LiveWindow => Boolean(item))
+            : [...this.windows.values()].filter((item) => item.entityId === entityId);
+        for (const live of targets) {
+            const node = findNode(live.tree, cleanId);
+            if (!node) continue;
+            applyPatch(node, record);
+            this.sync(live, live.tree);
+        }
+    }
+
+    entityOf(key: string): string {
+        return this.windows.get(key)?.entityId ?? "";
+    }
+
+    place(rect: DOMRect | null, visible: boolean): void {
+        if (!visible || !rect) {
+            this.layer.style.display = "none";
+            return;
+        }
+        this.layer.style.display = "block";
+        const left = rect.left;
+        const top = rect.top;
+        const width = rect.width / 2;
+        const height = rect.height;
+        this.view = { left, top, width, height };
+        for (const live of this.windows.values()) {
+            placeWindow(live, this.view);
+            sizeImages(live.root);
+        }
+        this.refreshImages();
+        for (const live of this.windows.values()) sizeImages(live.root);
+    }
+
+    hide(): void {
+        this.close();
+        this.layer.style.display = "none";
+        this.drafts.clear();
+    }
+
+    private drop(key: string): void {
+        const live = this.windows.get(key);
+        if (!live) return;
+        live.root.remove();
+        live.style.remove();
+        this.windows.delete(key);
+        if (this.drag?.key === key) this.drag = null;
+        for (const draft of [...this.drafts.keys()]) {
+            if (draft.startsWith(`${key}\0`)) this.drafts.delete(draft);
+        }
+    }
+
+    private raise(live: LiveWindow): void {
+        this.order += 1;
+        live.order = this.order;
+        live.root.style.zIndex = String(100000 + live.order);
+    }
+
+    private mount(key: string, entityId: string, tree: UiNode): LiveWindow {
+        return mountWindow(
+            key,
+            entityId,
+            tree,
+            this.order,
+            (item) => this.drop(item),
+            (live) => this.raise(live),
+            () => this.drag,
+            (drag) => {
+                this.drag = drag;
+            },
+            () => this.view,
+            () => this.pointer,
+            (id) => {
+                this.pointer = id;
+            },
+        );
+    }
+
+    private sync(live: LiveWindow, tree: UiNode): void {
+        const painted = paintTree(live, tree, {
+            host: this.host,
+            drafts: this.drafts,
+            commitInput: (item, node, input) => this.commitInput(item, node, input),
+        });
+        if (!painted) return;
+        live.style.textContent = scopedCss(tree.css ?? "", live.key);
+        this.collectUrls(tree);
+        sizeImages(live.root);
+    }
+
+    private commitInput(live: LiveWindow, node: UiNode, input: HTMLInputElement): void {
+        if (!node.id) return;
+        const value = input.value.slice(0, MAX_UI_TEXT);
+        this.drafts.set(`${live.key}\0${node.id}`, value);
+        node.value = value;
+        this.host.onEvent(live.key, node.id, value);
+    }
+
+    private refreshImages(): void {
+        for (const live of this.windows.values()) refreshImages(live.root, this.host);
+    }
+
+    private collectUrls(tree: UiNode): void {
+        const urls: string[] = [];
+        walk(tree, (node) => {
+            if (node.url) urls.push(node.url);
+            if (node.asset) {
+                const url = this.host.assetUrl(node.asset);
+                if (url) urls.push(url);
+            }
+            if (node.css) urls.push(...cssUrls(node.css));
+        });
+        if (tree.css) urls.push(...cssUrls(tree.css));
+        this.host.remember(urls);
+    }
+}
