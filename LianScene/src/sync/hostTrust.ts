@@ -15,6 +15,8 @@ export const DEFAULT_TRUST_HOSTS = [
 const STORE_KEY = "LianScene";
 const MAX_HOSTS = 40;
 const MAX_HOST_LEN = 80;
+const MAX_ROOMS = 40;
+const ROOM_NAME = /^[\x20-\x7E]{1,20}$/;
 
 /** 这些后缀本身不能当一级域名，信任时要再往下取一段。 */
 const PUBLIC_SUFFIX = new Set([
@@ -39,6 +41,8 @@ let seeded = false;
 
 interface TrustBag {
     hosts?: unknown;
+    rooms?: unknown;
+    autoAllowStaff?: unknown;
     [key: string]: unknown;
 }
 
@@ -86,12 +90,29 @@ function emit(): void {
     for (const listener of listeners) listener();
 }
 
-function writeHosts(hosts: string[]): void {
+function writeBag(patch: TrustBag): void {
     const settings = playerSettings();
     if (!settings) return;
     const prev = readBag();
-    settings[STORE_KEY] = { ...(prev ?? {}), hosts: [...hosts] };
+    settings[STORE_KEY] = { ...(prev ?? {}), ...patch };
     syncStore();
+}
+
+function writeHosts(hosts: string[]): void {
+    writeBag({ hosts: [...hosts] });
+}
+
+function sanitizeRooms(list: unknown): string[] {
+    if (!Array.isArray(list)) return [];
+    const rooms: string[] = [];
+    for (const item of list) {
+        if (typeof item !== "string") continue;
+        const name = item.trim();
+        if (!ROOM_NAME.test(name) || rooms.includes(name)) continue;
+        rooms.push(name);
+        if (rooms.length >= MAX_ROOMS) break;
+    }
+    return rooms;
 }
 
 /** 第一次进游戏时把默认名单写进插件存储。之后以玩家改过的名单为准。 */
@@ -141,6 +162,45 @@ export function parseHostInput(raw: string): string {
     }
     const host = firstLevelDomain(text.replace(/^\*\./, "").replace(/^\./, ""));
     return validHost(host) ? host : "";
+}
+
+/** 房间名白名单。只有名单里的房间，或设置允许的房管/白名单房间，才跑功能脚本。 */
+export function allowedRooms(): string[] {
+    ensureTrustStore();
+    return sanitizeRooms(readBag()?.rooms);
+}
+
+export function parseRoomInput(raw: string): string {
+    const name = raw.trim();
+    return ROOM_NAME.test(name) ? name : "";
+}
+
+export function addAllowedRoom(name: string): boolean {
+    const clean = parseRoomInput(name);
+    if (!clean) return false;
+    const rooms = allowedRooms();
+    if (rooms.includes(clean)) return true;
+    if (rooms.length >= MAX_ROOMS) return false;
+    writeBag({ rooms: [...rooms, clean] });
+    emit();
+    return true;
+}
+
+export function removeAllowedRoom(name: string): void {
+    const clean = name.trim();
+    writeBag({ rooms: allowedRooms().filter((item) => item !== clean) });
+    emit();
+}
+
+/** 打开后，当前玩家是房管或房间白名单时，功能脚本不用再问。没改过时默认打开。 */
+export function autoAllowStaffRooms(): boolean {
+    ensureTrustStore();
+    return readBag()?.autoAllowStaff !== false;
+}
+
+export function setAutoAllowStaffRooms(on: boolean): void {
+    writeBag({ autoAllowStaff: on === true });
+    emit();
 }
 
 export function addTrustedHost(host: string): boolean {

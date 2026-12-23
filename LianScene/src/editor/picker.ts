@@ -367,7 +367,8 @@ export function ensurePickerStyle(): void {
 .lsp-preview{flex:1;min-height:120px;border-radius:10px;background:#0c0c10 center/contain no-repeat;display:grid;place-items:center;color:#6f6a63;overflow:hidden}
 .lsp-preview img{max-width:100%;max-height:100%;object-fit:contain}
 .lsp-note{margin:0;color:#a8a39a;font-size:12px}
-.lsp-foot{display:flex;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid rgba(255,255,255,.06);background:#131316}
+.lsp-foot{display:flex;align-items:center;gap:8px;min-height:52px;padding:10px 14px;border-top:1px solid rgba(255,255,255,.06);background:#131316}
+.lsp-foot .lsp-tab,.lsp-foot .lsp-use{box-sizing:border-box;height:32px;padding:0 14px;display:inline-flex;align-items:center;justify-content:center}
 .lsp-picked{flex:1;min-width:0;color:#c8c2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lsp-wrap{width:108px;flex:0 0 auto;border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:7px 8px;background:#070709;color:#f7f4ee;font:inherit}
 .lsp-use{border:0;border-radius:8px;padding:8px 14px;background:#e7b15a;color:#241c10;font:inherit;font-weight:650;cursor:pointer}

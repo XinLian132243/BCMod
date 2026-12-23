@@ -1,6 +1,7 @@
 import { t } from "../locale";
 import { trustDomain } from "../sync/hostTrust";
-import { askTrust, openTrustSettings } from "./trustDialog";
+import { askTrust } from "./trustDialog";
+import { openSettingsPanel } from "./preferenceScreen";
 
 export interface DockPerson {
     member: number;
@@ -33,13 +34,17 @@ export interface DockState {
 }
 
 const DOCK_STYLE = `
-.lse-dock{position:fixed;z-index:100000;display:flex;flex-direction:row;align-items:flex-end;gap:8px;color:#ece8e1;font:13px/1.4 "Segoe UI",sans-serif}
+.lse-dock{position:fixed;z-index:100000;display:flex;flex-direction:row;align-items:center;gap:6px;color:#ece8e1;font:13px/1.4 "Segoe UI",sans-serif}
 .lse-dock *{box-sizing:border-box}
-.lse-icons{display:flex;flex-direction:column;gap:6px}
-.lse-icon{position:relative;width:36px;height:36px;padding:0;border:1px solid rgba(255,255,255,.14);border-radius:9px;background:rgba(22,22,26,.9);color:#ece8e1;display:grid;place-items:center;cursor:pointer}
-.lse-icon:hover{background:#2a2a31}
-.lse-icon.on{background:#7ee0d6;color:#102422;border-color:transparent}
-.lse-icon svg{width:18px;height:18px;display:block}
+.lse-rail{position:relative;display:flex;flex-direction:column;align-items:flex-end}
+.lse-handle{position:relative;width:14px;height:32px;padding:0;border:1px solid rgba(255,255,255,.16);border-right:0;border-radius:7px 0 0 7px;background:rgba(22,22,26,.92);display:grid;place-items:center;cursor:pointer}
+.lse-handle:hover{background:#2a2a31}
+.lse-handle.on{background:#7ee0d6;border-color:transparent}
+.lse-handle svg{width:8px;height:11px;display:block;fill:#ece8e1}
+.lse-handle.on svg{fill:#102422}
+.lse-act{flex:1;min-width:0;min-height:30px;padding:4px 6px;border:1px solid rgba(255,255,255,.16);border-radius:8px;background:rgba(22,22,26,.94);color:#ece8e1;font:12px/1.3 inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap}
+.lse-act:hover{background:#2a2a31;border-color:rgba(255,255,255,.28)}
+.lse-act svg{width:14px;height:14px;flex:0 0 auto;display:block}
 .lse-sheet{display:flex;flex-direction:column;width:232px;min-height:0;overflow:hidden;background:#16161a;color:#ece8e1;border:1px solid rgba(255,255,255,.1);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
 .lse-tabs{display:flex;align-items:center;gap:4px;flex:0 0 auto;padding:6px;background:#16161a}
 .lse-tab{position:relative;margin:0;padding:6px 10px;border:1px solid rgba(255,255,255,.16);border-radius:8px;background:#3a3a44;color:#ddd8d0;font:inherit;cursor:pointer;white-space:nowrap}
@@ -49,15 +54,17 @@ const DOCK_STYLE = `
 .lse-gear:hover{background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.28)}
 .lse-gear svg{width:16px;height:16px;display:block}
 .lse-dot{position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:#e23b3b;box-shadow:0 0 0 2px #16161a;pointer-events:none}
-.lse-icon .lse-dot{top:2px;right:2px}
+.lse-handle .lse-dot{top:4px;right:2px}
 .lse-asset{display:flex;align-items:center;gap:6px;padding:4px 2px;border-radius:7px}
 .lse-asset-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lse-asset-state{flex:0 0 auto;color:#9a958c;font-size:12px}
 .lse-asset.bad .lse-asset-state{color:#ff7a7a}
 .lse-retry{flex:0 0 auto;padding:2px 6px;border:0;border-radius:5px;background:#c43838;color:#fff;font:12px/1.4 inherit;cursor:pointer}
 .lse-trust{flex:0 0 auto;padding:2px 6px;border:0;border-radius:5px;background:#e7b15a;color:#241c10;font:12px/1.4 inherit;cursor:pointer}
-.lse-roster{display:grid;grid-auto-flow:column;align-content:start;gap:0 8px;width:100%;height:312px;box-sizing:border-box;overflow:hidden;padding:6px}
-.lse-assets{display:flex;flex-direction:column;gap:2px;width:100%;height:312px;box-sizing:border-box;overflow:auto;padding:6px}
+.lse-dock .lse-panes{flex:0 0 312px;height:312px;min-height:312px;max-height:312px;overflow:hidden}
+.lse-dock .lse-roster{display:grid;grid-auto-flow:column;align-content:start;gap:0 8px;width:100%;height:312px;min-height:312px;max-height:312px;box-sizing:border-box;overflow:hidden;padding:6px}
+.lse-dock .lse-asset-list{display:flex;flex-direction:column;gap:2px;width:100%;height:312px;min-height:312px;max-height:312px;box-sizing:border-box;overflow:auto;padding:6px}
+.lse-foot{display:flex;flex-direction:row;gap:6px;padding:6px;border-top:1px solid rgba(255,255,255,.06)}
 .lse-person{display:flex;align-items:center;gap:4px;height:30px;min-width:0;border-radius:7px}
 .lse-person.lse-hot{background:rgba(255,255,255,.1)}
 .lse-person-name{flex:1;min-width:0;padding:5px 6px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -71,71 +78,70 @@ function icon(path: string): string {
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
 }
 
-const ICON_SCENE = icon(`<rect x="4" y="4" width="16" height="12" rx="1"/><path d="M8 20h8M12 16v4"/>`);
-const ICON_CLASSIC = icon(`<path d="M5 7h14M5 12h14M5 17h14"/>`);
-const ICON_EDIT = icon(`<path d="M4 20h4l11-11-4-4L4 16v4z"/><path d="M13 7l4 4"/>`);
-const ICON_LIST = icon(`<path d="M9 7h11M9 12h11M9 17h11"/><path d="M5 7h.01M5 12h.01M5 17h.01"/>`);
 const ICON_INFO = icon(`<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/>`);
 const ICON_CHAT = icon(`<path d="M6 17l-2 3V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6z"/>`);
 const ICON_GEAR = icon(`<circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>`);
+const ICON_CLASSIC = icon(`<path d="M5 7h14M5 12h14M5 17h14"/>`);
+const ICON_EDIT = icon(`<path d="M4 20h4l11-11-4-4L4 16v4z"/><path d="M13 7l4 4"/>`);
+const ICON_HANDLE = `<svg viewBox="0 0 12 16" aria-hidden="true"><path d="M9.2 2.4 2.8 8l6.4 5.6z"/></svg>`;
 
 export class PlayDock {
     readonly root = document.createElement("div");
-    private readonly icons = document.createElement("div");
     private readonly sheet = document.createElement("div");
     private readonly tabs = document.createElement("div");
+    private readonly body = document.createElement("div");
     private readonly roster = document.createElement("div");
     private readonly assets = document.createElement("div");
+    private readonly foot = document.createElement("div");
+    private readonly rail = document.createElement("div");
     private readonly assetTab: HTMLButtonElement;
     private readonly playerTab: HTMLButtonElement;
     private readonly gear = document.createElement("button");
-    private readonly toggle = document.createElement("button");
+    private readonly handle = document.createElement("button");
+    private readonly back = document.createElement("button");
     private readonly edit = document.createElement("button");
-    private readonly expand = document.createElement("button");
     private readonly panes = new Map<string, HTMLElement>([["players", this.roster]]);
     private open = false;
     private listShown = false;
+    private lineup = true;
+    private admin = false;
     private assetKey = "";
-    private sceneIcon = "";
     private readonly rows = new Map<number, HTMLDivElement>();
     private activeTab = "players";
     private hot: number | null = null;
     private columns = 1;
     private relatch = true;
     private dockRight = "";
-    private dockBottom = "";
+    private dockTop = "";
     private dockMaxH = "";
 
     constructor(private readonly actions: DockActions) {
         ensureDockStyle();
         this.root.className = "lse-dock";
         this.root.style.display = "none";
-        this.icons.className = "lse-icons";
         this.sheet.className = "lse-sheet";
         this.sheet.style.display = "none";
         this.tabs.className = "lse-tabs";
+        this.body.className = "lse-panes";
         this.roster.className = "lse-roster";
-        this.assets.className = "lse-assets";
+        this.assets.className = "lse-asset-list";
         this.assets.style.display = "none";
-        this.toggle.className = "lse-icon";
-        this.edit.className = "lse-icon";
-        this.expand.className = "lse-icon";
-        this.toggle.type = "button";
+        this.foot.className = "lse-foot";
+        this.rail.className = "lse-rail";
+        this.handle.className = "lse-handle";
+        this.handle.type = "button";
+        this.handle.innerHTML = ICON_HANDLE;
+        this.handle.title = t("dock.expand");
+        this.back.type = "button";
+        this.back.className = "lse-act";
         this.edit.type = "button";
-        this.expand.type = "button";
-        this.edit.innerHTML = ICON_EDIT;
-        this.expand.innerHTML = ICON_LIST;
-        this.edit.title = t("ui.edit");
-        this.expand.title = t("dock.playersTitle");
-        this.press(this.toggle, () => this.actions.sceneButton());
-        this.press(this.edit, () => this.actions.toggleEdit());
-        this.press(this.expand, () => {
-            this.open = !this.open;
-            this.expand.classList.toggle("on", this.open);
-            setDisplay(this.sheet, this.open ? "flex" : "none");
-            if (this.open) this.relatch = true;
-            else this.setHot(null);
+        this.edit.className = "lse-act";
+        this.press(this.handle, () => {
+            if (this.lineup) this.actions.sceneButton();
+            else this.setOpen(!this.open);
         });
+        this.press(this.back, () => this.actions.sceneButton());
+        this.press(this.edit, () => this.actions.toggleEdit());
         this.roster.addEventListener("pointerleave", (event) => {
             const next = event.relatedTarget;
             if (next instanceof Node && this.roster.contains(next)) return;
@@ -147,59 +153,50 @@ export class PlayDock {
         this.gear.className = "lse-gear";
         this.gear.innerHTML = ICON_GEAR;
         this.gear.title = t("dock.settings");
-        this.press(this.gear, () => openTrustSettings(() => this.actions.trustChanged()));
+        this.press(this.gear, () => openSettingsPanel());
         this.tabs.append(this.gear);
         this.panes.set("assets", this.assets);
-        this.sheet.append(this.tabs, this.roster, this.assets);
-        this.icons.append(this.expand, this.toggle, this.edit);
-        this.root.append(this.sheet, this.icons);
+        this.foot.append(this.back, this.edit);
+        this.body.append(this.roster, this.assets);
+        this.sheet.append(this.tabs, this.body, this.foot);
+        this.rail.append(this.handle);
+        this.root.append(this.sheet, this.rail);
         document.body.append(this.root);
     }
 
     setState(state: DockState): void {
-        const show = !state.editing && (state.admin || state.scene);
+        const show = !state.editing && state.scene;
         setDisplay(this.root, show ? "flex" : "none");
-        const lineup = state.classic || !state.scene;
-        const sceneButton = lineup ? state.scene || state.admin : true;
-        setDisplay(this.edit, !lineup && state.admin ? "" : "none");
-        setDisplay(this.toggle, sceneButton ? "" : "none");
-        const icon = lineup ? ICON_SCENE : ICON_CLASSIC;
-        const title = lineup ? (state.scene ? t("ui.showScene") : t("ui.createScene")) : t("ui.classic");
-        if (icon !== this.sceneIcon) {
-            this.sceneIcon = icon;
-            this.toggle.innerHTML = icon;
-        }
-        if (this.toggle.title !== title) this.toggle.title = title;
-        this.edit.title = t("ui.edit");
-        this.expand.title = t("dock.playersTitle");
+        this.admin = state.admin;
+        this.lineup = state.classic || !state.scene;
+        this.paintAct(this.back, ICON_CLASSIC, t("dock.backClassic"));
+        this.paintAct(this.edit, ICON_EDIT, t("dock.editScene"));
         this.playerTab.textContent = t("dock.players");
         this.gear.title = t("dock.settings");
-        const list = !lineup && !state.editing;
-        setDisplay(this.expand, list ? "" : "none");
+        setDisplay(this.edit, this.admin ? "" : "none");
+        const list = !this.lineup && !state.editing;
         if (list !== this.listShown) {
             this.listShown = list;
-            if (!list) {
-                this.open = false;
-                this.expand.classList.remove("on");
-                setDisplay(this.sheet, "none");
-                this.relatch = true;
-                this.setHot(null);
-            }
+            this.relatch = true;
+            if (!list) this.setHot(null);
         }
+        this.paintOpen();
     }
 
     place(rect: DOMRect | null): void {
         if (!rect || this.root.style.display === "none") return;
-        const right = `${Math.max(8, Math.round(window.innerWidth - (rect.left + rect.width / 2 - 10)))}px`;
-        const bottom = `${Math.max(8, Math.round(window.innerHeight - (rect.bottom - 10)))}px`;
+        const viewRight = rect.left + rect.width / 2;
+        const right = `${Math.max(0, Math.round(window.innerWidth - viewRight))}px`;
+        const top = `${Math.round(rect.top + rect.height / 2)}px`;
         const maxH = `${Math.round(Math.max(160, rect.height - 24))}px`;
-        if (right !== this.dockRight || bottom !== this.dockBottom) {
+        if (right !== this.dockRight || top !== this.dockTop) {
             this.dockRight = right;
-            this.dockBottom = bottom;
+            this.dockTop = top;
             this.root.style.right = right;
-            this.root.style.bottom = bottom;
+            this.root.style.top = top;
             this.root.style.left = "auto";
-            this.root.style.top = "auto";
+            this.root.style.bottom = "auto";
+            this.root.style.transform = "translateY(-50%)";
         }
         if (maxH !== this.dockMaxH) {
             this.dockMaxH = maxH;
@@ -239,7 +236,7 @@ export class PlayDock {
         if (this.assetTab.textContent !== label) this.assetTab.textContent = label;
         this.assetTab.classList.toggle("bad", failed);
         this.markDot(this.assetTab, waiting);
-        this.markDot(this.expand, waiting);
+        this.markDot(this.handle, waiting);
         const key = items.map((item) => `${item.state}|${item.label}|${item.url}`).join(";");
         if (key === this.assetKey) return;
         this.assetKey = key;
@@ -390,10 +387,44 @@ export class PlayDock {
                 this.tabs.children[index].classList.toggle("on", this.tabs.children[index] === tab);
             }
             for (const [paneId, pane] of this.panes) setDisplay(pane, paneId === id ? "" : "none");
-            if (id !== "players") this.setHot(null);
+            if (id !== "players") {
+                this.setHot(null);
+                if (this.sheet.style.width !== "232px") this.sheet.style.width = "232px";
+            }
         });
         this.tabs.append(tab);
         return tab;
+    }
+
+    private setOpen(open: boolean): void {
+        this.open = open;
+        if (this.open) this.relatch = true;
+        else this.setHot(null);
+        this.paintOpen();
+    }
+
+    /** 场景里点三角展开名单。原版点三角直接回到扩展场景。 */
+    private paintOpen(): void {
+        const list = this.listShown;
+        if (!list && this.open) {
+            this.open = false;
+            this.setHot(null);
+        }
+        setDisplay(this.sheet, this.open && list ? "flex" : "none");
+        this.handle.classList.toggle("on", this.open && list);
+        const title = this.lineup ? t("dock.openScene") : this.open ? t("dock.collapse") : t("dock.expand");
+        if (this.handle.title !== title) this.handle.title = title;
+    }
+
+    private paintAct(button: HTMLButtonElement, mark: string, label: string): void {
+        if (button.dataset.label === label) return;
+        button.dataset.label = label;
+        button.replaceChildren();
+        button.insertAdjacentHTML("beforeend", mark);
+        const text = document.createElement("span");
+        text.textContent = label;
+        button.append(text);
+        button.title = label;
     }
 }
 

@@ -3,7 +3,7 @@ import { SPAWN_ID } from "./panel";
 import { EditHistory, snapshotOf, type EditSnapshot } from "./history";
 import type { JsonLibrary } from "../download/jsonLibrary";
 import type { TextLibrary } from "../download/textLibrary";
-import { bindSceneAssets, nameBoundAsset, readAssetName } from "../document/assets";
+import { bindSceneAssets, nameAsset, nameBoundAsset, readAssetName } from "../document/assets";
 import { packRoomBook, slotOf, cloneBook } from "../document/book";
 import { cloneScene, moveNodeInScene, newLight, newMesh, newNode, newPost, newText, nextNodeName, sceneKey, spawnTransform } from "../document/nodes";
 import { keptScriptMaps } from "../document/scripts";
@@ -131,6 +131,11 @@ export class SceneEditSession {
         this.showCurrent();
     }
 
+    /** 新建空场景时直接进入背景模式。 */
+    beginBackdropSetup(): void {
+        this.setSceneMode("2d");
+    }
+
     close(): void {
         this.history.clear();
         this.strokeKey = null;
@@ -237,7 +242,7 @@ export class SceneEditSession {
             bindNodeShader: edit((id, url, source, name) => this.bindNodeShader(id, url, source, name)),
             bindEnvShader: edit((url, source, name) => this.bindEnvShader(url, source, name)),
             setShaderMaps: edit((id, maps) => this.setShaderMaps(id, maps)),
-            bindNodeScript: edit((id, url, source, name) => this.bindNodeScript(id, url, source, name)),
+            bindNodeScript: edit((id, url, source, name, assetId) => this.bindNodeScript(id, url, source, name, assetId)),
             setScriptMaps: edit((id, maps) => this.setScriptMaps(id, maps)),
             setAssetScript: edit((id, source) => this.setAssetScript(id, source)),
             setAssetScriptUrl: edit((id, url) => this.setAssetScriptUrl(id, url)),
@@ -416,7 +421,7 @@ export class SceneEditSession {
         this.showCurrent();
         this.syncUi();
         this.ui.message(clean ? t("msg.sceneUrlAdded") : t("msg.sceneAdded"));
-        if (!clean) this.ui.showModeStep();
+        if (!clean) this.setSceneMode("2d");
         else this.ui.finishSetup();
     }
 
@@ -811,11 +816,7 @@ export class SceneEditSession {
         if (!isInlineSourceKind(kind) && !nextUrl) return "";
         if (isInlineSourceKind(kind) && !nextUrl && !nextSource.trim()) return "";
         const list = this.draft.assets ? [...this.draft.assets] : [];
-        const found = list.find((item) => {
-            if (item.kind !== kind) return false;
-            if (nextUrl) return Boolean(item.url && sameAsset(item.url, nextUrl));
-            return Boolean(nextSource && item.source === nextSource);
-        });
+        const found = nextUrl ? list.find((item) => item.kind === kind && Boolean(item.url && sameAsset(item.url, nextUrl))) : undefined;
         this.checkpoint(null);
         if (found) {
             const clean = readAssetName(name);
@@ -1084,19 +1085,25 @@ export class SceneEditSession {
         this.world.invalidate();
     }
 
-    private bindNodeShader(id: string, url: string, source: string, name?: string): void {
+    private bindNodeShader(id: string, url: string, source: string, name?: string, assetId?: string): void {
         const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node || !shadable(node.kind)) return;
+        if (!node || !shadable(node.kind) || !this.draft) return;
         const nextUrl = url.trim().slice(0, MAX_SHADER_URL);
         const text = source.slice(0, MAX_ENV_SHADER);
         this.checkpoint(null);
+        this.commitAssets();
+        const linked = this.linkShader(assetId, nextUrl, text);
+        if (linked) node.shaderRef = linked;
+        else delete node.shaderRef;
         if (nextUrl) {
             node.shaderUrl = nextUrl;
             delete node.shader;
+        } else if (text.trim()) {
+            delete node.shaderUrl;
+            node.shader = text;
         } else {
             delete node.shaderUrl;
-            if (text.trim()) node.shader = text;
-            else delete node.shader;
+            delete node.shader;
         }
         if (!nextUrl) {
             let params = keptParams(text, node.maps, reservedFor(node.kind));
@@ -1106,22 +1113,29 @@ export class SceneEditSession {
             else delete node.maps;
         }
         this.assetsDirty = true;
+        this.commitAssets();
         this.world.invalidate();
-        if (name) this.namePickedAsset("shader", nextUrl, nextUrl ? "" : text, name);
+        if (name && node.shaderRef) this.nameAsset(node.shaderRef, name);
     }
 
-    private bindEnvShader(url: string, source: string, name?: string): void {
+    private bindEnvShader(url: string, source: string, name?: string, assetId?: string): void {
         if (!this.draft) return;
         const nextUrl = url.trim().slice(0, MAX_SHADER_URL);
         const text = source.slice(0, MAX_ENV_SHADER);
         this.checkpoint(null);
+        this.commitAssets();
+        const linked = this.linkShader(assetId, nextUrl, text);
+        if (linked) this.draft.envRef = linked;
+        else delete this.draft.envRef;
         if (nextUrl) {
             this.draft.envUrl = nextUrl;
             delete this.draft.env;
+        } else if (text.trim()) {
+            delete this.draft.envUrl;
+            this.draft.env = text;
         } else {
             delete this.draft.envUrl;
-            if (text.trim()) this.draft.env = text;
-            else delete this.draft.env;
+            delete this.draft.env;
         }
         if (!nextUrl) {
             const envMaps = assignParams(keptParams(text, this.draft.envMaps, ENV_RESERVED));
@@ -1129,8 +1143,34 @@ export class SceneEditSession {
             else delete this.draft.envMaps;
         }
         this.assetsDirty = true;
+        this.commitAssets();
         this.world.invalidate();
-        if (name) this.namePickedAsset("shader", nextUrl, nextUrl ? "" : text, name);
+        if (name && this.draft.envRef) this.nameAsset(this.draft.envRef, name);
+    }
+
+    /** 选已有着色器用原来的 GUID。新建内嵌源码时另开一条，不按正文合并。 */
+    private linkShader(assetId: string | undefined, url: string, source: string): string | undefined {
+        if (!this.draft) return undefined;
+        const list = this.draft.assets ? [...this.draft.assets] : [];
+        const found = assetId
+            ? list.find((item) => item.id === assetId && item.kind === "shader")
+            : url ? list.find((item) => item.kind === "shader" && item.url && sameAsset(item.url, url)) : undefined;
+        if (found) {
+            this.draft.assets = list;
+            return found.id;
+        }
+        if (!url && !source.trim()) return undefined;
+        const asset: SceneAsset = { id: newGuid(), kind: "shader" };
+        if (url) asset.url = url;
+        else asset.source = source;
+        list.push(asset);
+        this.draft.assets = list;
+        return asset.id;
+    }
+
+    private nameAsset(id: string, name: string): void {
+        if (!this.draft) return;
+        nameAsset(this.draft, id, name);
     }
 
     private setShaderMaps(id: string, maps: ShaderParam[]): void {
@@ -1152,7 +1192,7 @@ export class SceneEditSession {
         this.world.invalidate();
     }
 
-    private bindNodeScript(id: string, url: string, source: string, name?: string): void {
+    private bindNodeScript(id: string, url: string, source: string, name?: string, assetId?: string): void {
         const node = this.draft?.nodes.find((item) => item.id === id);
         if (!node || !isEntityKind(node.kind) || !this.draft) return;
         const nextUrl = url.trim().slice(0, MAX_SCRIPT_URL);
@@ -1160,7 +1200,7 @@ export class SceneEditSession {
         this.checkpoint(null);
         this.commitAssets();
         const list = this.draft.assets ? [...this.draft.assets] : [];
-        if (!nextUrl && !text.trim()) {
+        if (!assetId && !nextUrl && !text.trim()) {
             delete node.script;
             delete node.scriptSource;
             delete node.scriptMaps;
@@ -1168,11 +1208,9 @@ export class SceneEditSession {
             this.commitAssets();
             return;
         }
-        const found = list.find((item) => {
-            if (item.kind !== "script") return false;
-            if (nextUrl) return Boolean(item.url && sameAsset(item.url, nextUrl));
-            return Boolean(text.trim() && item.source === text);
-        });
+        const found = assetId
+            ? list.find((item) => item.id === assetId && item.kind === "script")
+            : nextUrl ? list.find((item) => item.kind === "script" && item.url && sameAsset(item.url, nextUrl)) : undefined;
         const asset = found ?? { id: newGuid(), kind: "script" as const };
         if (!found) {
             if (nextUrl) asset.url = nextUrl;
@@ -1181,15 +1219,15 @@ export class SceneEditSession {
         }
         this.draft.assets = list;
         node.script = asset.id;
-        if (nextUrl) delete node.scriptSource;
-        else node.scriptSource = text;
-        const kept = keptScriptMaps(nextUrl ? (asset.source ?? "") : text, node.scriptMaps);
+        if (asset.url) delete node.scriptSource;
+        else node.scriptSource = asset.source ?? text;
+        const kept = keptScriptMaps(node.scriptSource ?? "", node.scriptMaps);
         if (kept.length) node.scriptMaps = kept;
         else delete node.scriptMaps;
         this.assetsDirty = true;
         this.commitAssets();
         this.world.invalidate();
-        if (name) this.namePickedAsset("script", nextUrl, nextUrl ? "" : text, name);
+        if (name && !found) this.nameAsset(asset.id, name);
     }
 
     private setScriptMaps(id: string, maps: ScriptParam[]): void {

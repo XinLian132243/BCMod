@@ -2,11 +2,12 @@ import { sceneText } from "../document/codec";
 import { descendantOf } from "../document/nodes";
 import { roomUpdateBytes } from "../sync/packet";
 import { BACKDROP_FRAGMENT } from "../scene/roomBox";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isRoomKind, MAX_ENV_SHADER, MAX_ROOM_PACKET_BYTES, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type SceneSlot, type ScriptParam, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isRoomKind, MAX_ENV_SHADER, MAX_ROOM_PACKET_BYTES, MAX_SCRIPT, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type SceneSlot, type ScriptParam, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
 import { nextNodeName } from "../document/nodes";
 import { onlineAsset } from "../assetUrl";
 import { addTrustedHost, previewUrl, trustDomain } from "../sync/hostTrust";
 import { askTrust } from "./trustDialog";
+import { askConfirm, dismissConfirm } from "./confirmDialog";
 import { dismissPicker, imageCaption, pickImage, type ImageRef } from "./picker";
 import { assetCaption, assetSlot, dismissAssetPicker, findAsset, libraryScripts, libraryShaders, nextAssetName, pickModel, pickScript, pickShader, shaderCaption, type ShaderPickOptions } from "./assetPicker";
 import { scriptDecls, type ScriptDecl } from "../document/scripts";
@@ -106,10 +107,10 @@ export interface EditorActions {
     addSheet(url: string): void;
     setShader(id: string, source: string): void;
     setShaderUrl(id: string, url: string): void;
-    bindNodeShader(id: string, url: string, source: string, name?: string): void;
-    bindEnvShader(url: string, source: string, name?: string): void;
+    bindNodeShader(id: string, url: string, source: string, name?: string, assetId?: string): void;
+    bindEnvShader(url: string, source: string, name?: string, assetId?: string): void;
     setShaderMaps(id: string, maps: ShaderParam[]): void;
-    bindNodeScript(id: string, url: string, source: string, name?: string): void;
+    bindNodeScript(id: string, url: string, source: string, name?: string, assetId?: string): void;
     setScriptMaps(id: string, maps: ScriptParam[]): void;
     setAssetScript(id: string, source: string): void;
     setAssetScriptUrl(id: string, url: string): void;
@@ -165,7 +166,7 @@ const STYLE = `
 .lse{position:fixed;left:12px;top:12px;z-index:100000;width:max-content;max-height:calc(100vh - 24px);display:flex;flex-direction:column;gap:0;box-sizing:border-box;color:#ece8e1;background:#16161a;border:1px solid rgba(255,255,255,.08);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.35);font:13px/1.4 "Segoe UI",sans-serif;overflow:hidden}
 .lse.lse-on{width:min(720px,calc(100vw - 24px))}
 .lse *{box-sizing:border-box}
-.lse-head{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:6px 8px;background:#1d1d22;border-bottom:1px solid rgba(255,255,255,.06);cursor:grab;user-select:none;touch-action:none}
+.lse-head{height:40px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:0 8px;background:#1d1d22;border-bottom:1px solid rgba(255,255,255,.06);cursor:grab;user-select:none;touch-action:none}
 .lse-head:active{cursor:grabbing}
 .lse-title{font-size:12px;font-weight:650;letter-spacing:.08em;color:#a8a39a;justify-self:start}
 .lse-head-left{display:flex;align-items:center;gap:6px;justify-self:start;min-width:0}
@@ -174,19 +175,12 @@ const STYLE = `
 .lse-usage.over{color:#ff7a7a}
 .lse-head-center{display:flex;justify-content:center;align-items:center}
 .lse-head-actions{display:flex;gap:6px;justify-self:end}
-.lse-confirm-back{position:fixed;inset:0;z-index:110000;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.55)}
-.lse-confirm{width:min(420px,100%);display:flex;flex-direction:column;gap:12px;padding:16px;background:#16161a;border:1px solid rgba(255,255,255,.08);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.45);color:#ece8e1}
-.lse-confirm-list{margin:0;padding:0 0 0 18px;max-height:220px;overflow:auto;color:#c8c2b8}
-.lse-confirm h2{margin:0;font-size:14px;font-weight:650}
-.lse-confirm p{margin:0;color:#c8c2b8}
-.lse-confirm-row{display:flex;justify-content:flex-end;gap:8px}
-.lse-confirm-danger{color:#ff7a7a;font-weight:650}
 .lse-btn{border:1px solid rgba(255,255,255,.18);border-radius:7px;padding:5px 10px;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .lse-btn:hover{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.28)}
 .lse-btn-primary{background:#e7b15a;color:#241c10;font-weight:650;border-color:transparent}
 .lse-btn-primary:hover{background:#f0c27a;border-color:transparent}
 .lse-btn.on{background:#7ee0d6;color:#102422;border-color:transparent}
-.lse-btn-danger{color:#f0b4ae;padding:2px 7px;border-color:rgba(240,180,174,.35)}
+.lse-btn-danger{color:#f0b4ae;border-color:rgba(240,180,174,.35)}
 .lse-btn-danger:hover{background:rgba(220,80,70,.18);border-color:rgba(240,180,174,.55)}
 .lse-body{display:none;min-height:0;flex:1}
 .lse-on .lse-body{display:flex}
@@ -257,7 +251,7 @@ const STYLE = `
 .lse-axis{display:flex;align-items:center;gap:4px}
 .lse-axis i{width:12px;font-style:normal;font-size:11px;font-weight:700}
 .lse-axis.x i{color:#f0918a}.lse-axis.y i{color:#8ed39a}.lse-axis.z i{color:#8eb7ff}
-.lse-seg{display:flex;gap:4px}
+.lse-seg{display:flex;align-items:center;gap:6px;min-height:30px}
 .lse-check{display:flex;align-items:center;gap:8px;color:#c8c2b8}
 .lse-check input{width:auto}
 .lse-choice{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,255,255,.1);border-radius:8px;background:#101013;color:inherit;font:inherit;cursor:pointer}
@@ -316,7 +310,7 @@ const STYLE = `
 .lse-lib-add .lse-lib-frame{background:transparent;color:#c8c2b8;font-size:32px;line-height:1}
 .lse-lib-kinds{display:flex;flex-direction:column;gap:6px}
 .lse-lib-detail{flex:0 0 auto;max-height:46%;overflow:auto;padding:10px;border-top:1px solid rgba(255,255,255,.06);display:flex;flex-direction:column;gap:8px}
-.lse-lib-actions{display:flex;gap:6px;align-items:center}
+.lse-lib-actions{display:flex;gap:6px;align-items:center;min-height:30px}
 .lse-lib-drop{margin-left:auto}
 .lse-lib-frame{height:84px;border-radius:6px;display:grid;place-items:center;background:#0c0c10;overflow:hidden;color:#a8a39a;font-size:12px}
 .lse-lib-frame img{width:100%;height:100%;object-fit:contain}
@@ -1666,7 +1660,7 @@ export class EditorPanel {
         const look = this.shaderProfile("env");
         return section(
             t("ui.envShader"),
-            this.shaderSlot(scene.envUrl ?? "", scene.env ?? "", { ...look, sample: ENV_SAMPLE }, (url, source, name) => this.actions.bindEnvShader(url, source, name)),
+            this.shaderSlot(scene.envUrl ?? "", scene.env ?? "", scene.envRef, { ...look, sample: ENV_SAMPLE }, (url, source, name, assetId) => this.actions.bindEnvShader(url, source, name, assetId)),
             this.shaderParams(scene.env ?? "", ENV_RESERVED, () => this.scene?.envMaps ?? [], (maps) => this.actions.setEnvMaps(maps)),
         );
     }
@@ -2031,11 +2025,13 @@ export class EditorPanel {
     private shaderSlot(
         url: string,
         source: string,
-        options: Omit<ShaderPickOptions, "currentUrl" | "currentSource" | "library">,
-        onPick: (url: string, source: string, name?: string) => void,
+        assetId: string | undefined,
+        options: Omit<ShaderPickOptions, "currentId" | "currentUrl" | "currentSource" | "library">,
+        onPick: (url: string, source: string, name?: string, assetId?: string) => void,
     ): HTMLElement {
-        const filled = Boolean(url.trim() || source.trim());
-        const asset = findAsset(this.scene?.assets, "shader", url, source);
+        const filled = Boolean(assetId || url.trim() || source.trim());
+        const asset = this.scene?.assets?.find((item) => item.id === assetId && item.kind === "shader")
+            ?? findAsset(this.scene?.assets, "shader", url, source);
         return assetSlot({
             filled,
             title: filled ? assetCaption(asset, shaderCaption(url, source)) : t("ui.addShader"),
@@ -2045,12 +2041,13 @@ export class EditorPanel {
             onOpen: () => {
                 void pickShader({
                     ...options,
+                    currentId: asset?.id,
                     currentUrl: url,
                     currentSource: source,
                     library: this.shaderLibrary(),
                 }).then((next) => {
                     if (!next) return;
-                    onPick(next.url ?? "", next.source ?? "", next.created ? next.name : undefined);
+                    onPick(next.url ?? "", next.source ?? "", next.created ? next.name : undefined, next.created ? undefined : next.id);
                 });
             },
             onClear: () => onPick("", ""),
@@ -2127,7 +2124,7 @@ export class EditorPanel {
             const look = this.shaderProfile("post");
             return section(
                 kindLabel(node.kind),
-                this.shaderSlot(node.shaderUrl ?? "", node.shader ?? "", { ...look, sample: postFragment() }, (url, source, name) => this.actions.bindNodeShader(node.id, url, source, name)),
+                this.shaderSlot(node.shaderUrl ?? "", node.shader ?? "", node.shaderRef, { ...look, sample: postFragment() }, (url, source, name, assetId) => this.actions.bindNodeShader(node.id, url, source, name, assetId)),
                 this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => node.maps ?? [], (maps) => this.actions.setShaderMaps(node.id, maps)),
             );
         }
@@ -2164,12 +2161,13 @@ export class EditorPanel {
             frameText: node.script ? t("ui.assetScript") : undefined,
             onOpen: () => {
                 void pickScript({
+                    currentId: node.script,
                     currentUrl: url,
                     currentSource: source,
                     library: this.scriptLibrary(),
                 }).then((picked) => {
                     if (!picked) return;
-                    this.actions.bindNodeScript(node.id, picked.url ?? "", picked.source ?? "", picked.created ? picked.name : undefined);
+                    this.actions.bindNodeScript(node.id, picked.url ?? "", picked.source ?? "", picked.created ? picked.name : undefined, picked.created ? undefined : picked.id);
                 });
             },
             onClear: () => this.actions.bindNodeScript(node.id, "", ""),
@@ -2288,14 +2286,26 @@ export class EditorPanel {
         area.spellcheck = false;
         area.value = source;
         area.readOnly = remote || this.locked;
+        const count = hint(`${area.value.length} / ${MAX_SCRIPT}`);
         const commit = (): void => {
             if (remote || this.locked) return;
+            if (area.value.length > MAX_SCRIPT) area.value = area.value.slice(0, MAX_SCRIPT);
+            count.textContent = `${area.value.length} / ${MAX_SCRIPT}`;
             onCommit(area.value);
+        };
+        area.oninput = () => {
+            count.textContent = `${area.value.length} / ${MAX_SCRIPT}`;
         };
         area.onchange = commit;
         const actions = document.createElement("div");
         actions.className = "lse-seg";
-        actions.append(button(t("ui.apply"), commit, "primary"));
+        actions.append(
+            button(t("ui.apply"), commit, "primary"),
+            button(t("ui.clear"), () => {
+                area.value = "";
+                commit();
+            }),
+        );
         const guide = button(t("ui.guide"), () => {
             if (!openScriptGuide()) this.message(t("ui.popupBlocked"));
         });
@@ -2308,7 +2318,7 @@ export class EditorPanel {
             field.onchange = () => onUrl(field.value);
             wrap.append(labeled(t("ui.shaderUrl"), field));
         }
-        wrap.append(guide, area, actions);
+        wrap.append(guide, area, count, actions);
         if (remote) wrap.append(hint(t("ui.scriptUrlReadonly")));
         return wrap;
     }
@@ -2415,8 +2425,9 @@ export class EditorPanel {
             fields.push(this.shaderSlot(
                 node.shaderUrl ?? "",
                 node.shader ?? "",
+                node.shaderRef,
                 { ...look, sample: room ? BACKDROP_FRAGMENT : OBJECT_SAMPLE },
-                (url, source, name) => this.actions.bindNodeShader(node.id, url, source, name),
+                (url, source, name, assetId) => this.actions.bindNodeShader(node.id, url, source, name, assetId),
             ));
             fields.push(this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => node.maps ?? [], (maps) => this.actions.setShaderMaps(node.id, maps)));
             return fields;
@@ -2699,76 +2710,39 @@ function input(placeholder: string): HTMLInputElement {
     return el;
 }
 
-let confirmOpen: { close: () => void } | null = null;
-
-function dismissConfirm(): void {
-    confirmOpen?.close();
-}
-
 function askDropAsset(refs: string[], onConfirm: () => void): void {
-    askConfirm(t("ui.dropAsset"), t("ui.dropAssetBody"), t("ui.delete"), onConfirm, refs);
+    void askConfirm({
+        title: t("ui.dropAsset"),
+        body: t("ui.dropAssetBody"),
+        okText: t("ui.delete"),
+        lines: refs,
+        danger: true,
+    }).then((ok) => {
+        if (ok) onConfirm();
+    });
 }
 
 function askDropLibraryAsset(refs: string[], onConfirm: () => void): void {
-    askConfirm(
-        t("ui.dropLibraryAsset"),
-        refs.length ? t("ui.dropLibraryAssetBody") : t("ui.dropLibraryAssetNone"),
-        t("ui.delete"),
-        onConfirm,
-        refs,
-    );
+    void askConfirm({
+        title: t("ui.dropLibraryAsset"),
+        body: refs.length ? t("ui.dropLibraryAssetBody") : t("ui.dropLibraryAssetNone"),
+        okText: t("ui.delete"),
+        lines: refs,
+        danger: true,
+    }).then((ok) => {
+        if (ok) onConfirm();
+    });
 }
 
 function askDeleteScene(onConfirm: () => void): void {
-    askConfirm(t("ui.deleteScene"), t("ui.deleteBody"), t("ui.delete"), onConfirm);
-}
-
-function askConfirm(titleText: string, body: string, okText: string, onConfirm: () => void, refs: string[] = []): void {
-    dismissConfirm();
-    const back = document.createElement("div");
-    back.className = "lse-confirm-back";
-    const box = document.createElement("div");
-    box.className = "lse-confirm";
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    const title = document.createElement("h2");
-    title.textContent = titleText;
-    const note = document.createElement("p");
-    note.textContent = body;
-    const list = document.createElement("ul");
-    list.className = "lse-confirm-list";
-    for (const line of refs) {
-        const item = document.createElement("li");
-        item.textContent = line;
-        list.append(item);
-    }
-    const row = document.createElement("div");
-    row.className = "lse-confirm-row";
-    const close = (): void => {
-        back.remove();
-        document.removeEventListener("keydown", onKey);
-        if (confirmOpen?.close === close) confirmOpen = null;
-    };
-    const onKey = (event: KeyboardEvent): void => {
-        if (event.key === "Escape") close();
-    };
-    const cancel = button(t("ui.cancel"), close);
-    const ok = button(okText, () => {
-        close();
-        onConfirm();
-    }, "danger");
-    ok.classList.add("lse-confirm-danger");
-    row.append(cancel, ok);
-    box.append(title, note);
-    if (refs.length > 0) box.append(list);
-    box.append(row);
-    back.append(box);
-    back.addEventListener("pointerdown", (event) => {
-        if (event.target === back) close();
+    void askConfirm({
+        title: t("ui.deleteScene"),
+        body: t("ui.deleteBody"),
+        okText: t("ui.delete"),
+        danger: true,
+    }).then((ok) => {
+        if (ok) onConfirm();
     });
-    document.addEventListener("keydown", onKey);
-    document.body.append(back);
-    confirmOpen = { close };
 }
 
 function button(text: string, onClick: () => void, variant: "ghost" | "primary" | "danger" = "ghost"): HTMLButtonElement {

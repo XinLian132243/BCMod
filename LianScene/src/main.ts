@@ -1,6 +1,8 @@
 import "bondage-club-mod-sdk";
 import { SceneApp } from "./app";
 import { install } from "./hooks";
+import { registerPreferenceScreen } from "./editor/preferenceScreen";
+import { ensureTrustStore } from "./sync/hostTrust";
 import { t } from "./locale";
 
 const startupKey = "__LianSceneStartup";
@@ -9,6 +11,7 @@ function ready(): boolean {
     return typeof ChatRoomCharacterViewDraw === "function"
         && typeof ChatRoomCharacterViewClick === "function"
         && typeof DrawCharacter === "function"
+        && typeof ChatAdminLoad === "function"
         && typeof bcModSdk !== "undefined";
 }
 
@@ -29,6 +32,8 @@ async function boot(): Promise<void> {
             fullName: t("mod.name"),
             version: "0.1.0",
         }, { allowReplace: true });
+        ensureTrustStore();
+        registerPreferenceScreen();
         install(new SceneApp(), mod);
         console.log(t("mod.started"));
     })();

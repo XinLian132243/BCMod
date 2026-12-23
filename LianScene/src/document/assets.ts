@@ -69,7 +69,33 @@ function reuseAsset(
     if (kept?.name) asset.name = kept.name;
     if (url) asset.url = url;
     if (kind === "image") asset.wrap = kept?.wrap ?? "repeat";
-    if (kind === "shader" && source && !url) asset.source = source;
+    if (isInlineSourceKind(kind) && source && !url) asset.source = source;
+    assets.push(asset);
+    return asset;
+}
+
+function cloneAsset(kept: SceneAsset): SceneAsset {
+    const asset: SceneAsset = { id: kept.id, kind: kept.kind };
+    if (kept.name) asset.name = kept.name;
+    if (kept.url) asset.url = kept.url;
+    if (kept.kind === "image") asset.wrap = kept.wrap ?? "repeat";
+    if (isInlineSourceKind(kept.kind) && kept.source && !kept.url) asset.source = kept.source;
+    return asset;
+}
+
+function keepById(assets: SceneAsset[], previous: SceneAsset[], id: string | undefined, kind: SceneAsset["kind"]): SceneAsset | undefined {
+    if (!id) return undefined;
+    const live = assets.find((item) => item.id === id && item.kind === kind);
+    if (live) return live;
+    const kept = previous.find((item) => item.id === id && item.kind === kind);
+    if (!kept) return undefined;
+    const asset = cloneAsset(kept);
+    assets.push(asset);
+    return asset;
+}
+
+function createInline(assets: SceneAsset[], kind: "shader" | "script", source: string): SceneAsset {
+    const asset: SceneAsset = { id: newGuid(), kind, source };
     assets.push(asset);
     return asset;
 }
@@ -87,6 +113,13 @@ export function nameBoundAsset(scene: SceneData, kind: AssetKind, url: string, s
         if (url) return Boolean(item.url && sameAsset(item.url, url));
         return Boolean(source && item.source === source);
     });
+    if (asset) asset.name = clean;
+}
+
+export function nameAsset(scene: SceneData, id: string, name: string): void {
+    const clean = readAssetName(name);
+    if (!clean) return;
+    const asset = (scene.assets ?? []).find((item) => item.id === id);
     if (asset) asset.name = clean;
 }
 
@@ -163,16 +196,33 @@ function hydrateParams(params: ShaderParam[] | undefined, assets: SceneAsset[]):
 export function bindSceneAssets(scene: SceneData): SceneData {
     const previous = scene.assets ?? [];
     const assets: SceneAsset[] = [];
-    if (scene.envUrl?.trim() || scene.env?.trim()) {
-        scene.envRef = reuseAsset(assets, "shader", scene.envUrl?.trim() ?? "", scene.envUrl ? undefined : scene.env, previous).id;
+    if (scene.envRef || scene.envUrl?.trim() || scene.env?.trim()) {
+        const kept = keepById(assets, previous, scene.envRef, "shader");
+        if (kept) {
+            const url = scene.envUrl?.trim() ?? "";
+            if (url) {
+                kept.url = url;
+                delete kept.source;
+            } else if (scene.env?.trim()) {
+                kept.source = scene.env;
+                delete kept.url;
+            }
+            scene.envRef = kept.id;
+        } else if (scene.envUrl?.trim()) {
+            scene.envRef = reuseAsset(assets, "shader", scene.envUrl.trim(), undefined, previous).id;
+        } else if (scene.env?.trim()) {
+            scene.envRef = createInline(assets, "shader", scene.env).id;
+        } else delete scene.envRef;
     } else delete scene.envRef;
     scene.envMaps = packParams(scene.envMaps, assets, previous);
     hydrateParams(scene.envMaps, assets);
     for (const node of scene.nodes) bindNode(node, assets, previous);
     for (const kept of previous) {
+        if (assets.some((item) => item.id === kept.id)) continue;
         if (!isInlineSourceKind(kept.kind) && !kept.url) continue;
         if (isInlineSourceKind(kept.kind) && !kept.url && !kept.source) continue;
-        reuseAsset(assets, kept.kind, kept.url?.trim() ?? "", isInlineSourceKind(kept.kind) && !kept.url ? kept.source : undefined, previous);
+        if (kept.url) reuseAsset(assets, kept.kind, kept.url.trim(), undefined, previous);
+        else assets.push(cloneAsset(kept));
     }
     for (const asset of assets) {
         if (asset.kind !== "image" || !asset.url) continue;
@@ -191,14 +241,32 @@ function bindNode(node: SceneNode, assets: SceneAsset[], previous: SceneAsset[])
     const far = node.farUrl?.trim() ?? "";
     if (far) node.far = reuseAsset(assets, "image", far, undefined, previous).id;
     else delete node.far;
-    if (node.shaderUrl?.trim() || node.shader?.trim()) {
-        node.shaderRef = reuseAsset(assets, "shader", node.shaderUrl?.trim() ?? "", node.shaderUrl ? undefined : node.shader, previous).id;
+    const shaderUrl = node.shaderUrl?.trim() ?? "";
+    const shaderSource = node.shader?.trim() ?? "";
+    if (node.shaderRef || shaderUrl || shaderSource) {
+        const kept = keepById(assets, previous, node.shaderRef, "shader");
+        if (kept) {
+            if (shaderUrl) {
+                kept.url = shaderUrl;
+                delete kept.source;
+            } else if (shaderSource) {
+                kept.source = shaderSource;
+                delete kept.url;
+            }
+            node.shaderRef = kept.id;
+        } else if (shaderUrl) {
+            node.shaderRef = reuseAsset(assets, "shader", shaderUrl, undefined, previous).id;
+        } else if (shaderSource) {
+            node.shaderRef = createInline(assets, "shader", shaderSource).id;
+        } else delete node.shaderRef;
     } else delete node.shaderRef;
     if (node.script) {
-        const kept = previous.find((item) => item.id === node.script && item.kind === "script")
-            ?? assets.find((item) => item.id === node.script && item.kind === "script");
-        if (kept) node.script = reuseAsset(assets, "script", kept.url?.trim() ?? "", kept.url ? undefined : kept.source, previous).id;
-        else delete node.script;
+        const kept = keepById(assets, previous, node.script, "script");
+        if (kept) {
+            if (kept.url) delete node.scriptSource;
+            else if (node.scriptSource?.trim()) kept.source = node.scriptSource;
+            node.script = kept.id;
+        } else delete node.script;
     }
     node.maps = packParams(node.maps, assets, previous);
     hydrateParams(node.maps, assets);

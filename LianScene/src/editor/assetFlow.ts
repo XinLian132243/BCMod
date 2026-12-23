@@ -43,6 +43,7 @@ export interface PickedModel {
 }
 
 export interface PickedShader {
+    id?: string;
     url?: string;
     source?: string;
     name?: string;
@@ -50,6 +51,7 @@ export interface PickedShader {
 }
 
 export interface ShaderPickOptions {
+    currentId?: string;
     currentUrl?: string;
     currentSource?: string;
     library: SceneAsset[];
@@ -299,7 +301,9 @@ export function pickShader(options: ShaderPickOptions): Promise<PickedShader | n
     const shaders = options.library.filter((item) => item.kind === "shader");
     let tab: ShaderTab = options.startCreate || !shaders.length ? "create" : "library";
     let createMode: ShaderCreate = options.currentUrl ? "url" : "inline";
-    let selected: SceneAsset | null = shaders.find((item) => (options.currentUrl && item.url === options.currentUrl) || (!options.currentUrl && item.source === options.currentSource)) ?? null;
+    let selected: SceneAsset | null = shaders.find((item) => options.currentId && item.id === options.currentId)
+        ?? shaders.find((item) => (options.currentUrl && item.url === options.currentUrl) || (!options.currentUrl && !options.currentId && item.source === options.currentSource))
+        ?? null;
     let checked = "";
     let paint = (): void => undefined;
     let paintCheck = (): void => undefined;
@@ -442,9 +446,13 @@ export function pickShader(options: ShaderPickOptions): Promise<PickedShader | n
         function confirm(): void {
             if (tab === "library") {
                 if (!selected) return;
-                finish(selected.url
-                    ? { url: selected.url, name: selected.name, created: false }
-                    : { source: selected.source ?? "", name: selected.name, created: false });
+                finish({
+                    id: selected.id,
+                    url: selected.url,
+                    source: selected.source,
+                    name: selected.name,
+                    created: false,
+                });
                 return;
             }
             const name = createdName();
@@ -615,6 +623,7 @@ export function libraryScripts(assets: SceneAsset[] | undefined, resolve: (asset
 }
 
 export interface PickedScript {
+    id?: string;
     url?: string;
     source?: string;
     name?: string;
@@ -622,6 +631,7 @@ export interface PickedScript {
 }
 
 export interface ScriptPickOptions {
+    currentId?: string;
     currentUrl?: string;
     currentSource?: string;
     library: SceneAsset[];
@@ -635,7 +645,9 @@ export function pickScript(options: ScriptPickOptions): Promise<PickedScript | n
     const scripts = options.library.filter((item) => item.kind === "script");
     let tab: "library" | "create" = options.startCreate || !scripts.length ? "create" : "library";
     let createMode: "inline" | "url" = options.currentUrl ? "url" : "inline";
-    let selected: SceneAsset | null = scripts.find((item) => (options.currentUrl && item.url === options.currentUrl) || (!options.currentUrl && item.source === options.currentSource)) ?? null;
+    let selected: SceneAsset | null = scripts.find((item) => options.currentId && item.id === options.currentId)
+        ?? scripts.find((item) => (options.currentUrl && item.url === options.currentUrl) || (!options.currentUrl && !options.currentId && item.source === options.currentSource))
+        ?? null;
     let checked = "";
     let paint = (): void => undefined;
     let paintCheck = (): void => undefined;
@@ -774,9 +786,13 @@ export function pickScript(options: ScriptPickOptions): Promise<PickedScript | n
         async function confirm(): Promise<void> {
             if (tab === "library") {
                 if (!selected) return;
-                finish(selected.url
-                    ? { url: selected.url, name: selected.name, created: false }
-                    : { source: selected.source ?? "", name: selected.name, created: false });
+                finish({
+                    id: selected.id,
+                    url: selected.url,
+                    source: selected.source,
+                    name: selected.name,
+                    created: false,
+                });
                 return;
             }
             const name = createdName();

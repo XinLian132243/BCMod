@@ -20,7 +20,12 @@ import { emptyBook, MAX_ROOM_PACKET_BYTES, type RoomBook, type SceneData } from 
 import { t } from "./locale";
 import { mayDownload, onTrustChange, trustDomain } from "./sync/hostTrust";
 import { askTrust } from "./editor/trustDialog";
+import { askConfirm, dismissConfirm } from "./editor/confirmDialog";
+import { closeSettingsPanel } from "./editor/preferenceScreen";
+import { allowCurrentRoom, clearRoomVisit, denyCurrentRoomVisit, roomScriptsAllowed, roomScriptsNeedAsk, sceneHasScripts } from "./sync/roomAllow";
+import { ensureTrustStore } from "./sync/hostTrust";
 import { PersonMenu } from "./editor/personMenu";
+import { hideRoomCreateButton, syncRoomCreateButton } from "./editor/roomCreateButton";
 
 let suppressBody = false;
 let hiddenFootName: string | null = null;
@@ -164,6 +169,7 @@ export class SceneApp {
     private lastSend = 0;
     private wasMoving = false;
     private waitingSave = false;
+    private askingRoom = false;
     /** 上次真正打开并建好的房间哈希。玩家只记这个，不在本地重算。 */
     private openedHash = "";
     private watchStamp = "";
@@ -236,6 +242,7 @@ export class SceneApp {
         this.play = new ScriptPlay(this.world, {
             viewScene: () => this.viewScene(),
             playReady: () => this.playReady(),
+            scriptsAllowed: () => roomScriptsAllowed(),
             playingFlat: () => this.playingFlat(),
             roomPictureVisible: () => this.roomPictureVisible(),
             selfPose: () => this.playingFlat() ? this.flatSelf() : { x: this.world.local.x, y: 0, z: this.world.local.z },
@@ -277,13 +284,20 @@ export class SceneApp {
         return scene !== null && this.flat.paintBackground(scene, this.editing, bounds, opts);
     }
 
-    /** 没场景数据时左侧仍走原版，但管理员要能看见编辑入口。 */
+    /** 没场景数据时左侧仍走原版。创建入口在房间设置里。 */
     refreshChrome(): void {
         if (typeof CurrentScreen === "undefined" || CurrentScreen !== "ChatRoom") {
             this.portraitsLive = false;
+            if (CurrentScreen === "ChatAdmin") {
+                this.dock.hide();
+                syncRoomCreateButton(() => this.createFromAdmin());
+                return;
+            }
+            hideRoomCreateButton();
             this.leaveRoom();
             return;
         }
+        hideRoomCreateButton();
         if (!this.roomPictureVisible()) {
             this.portraitsLive = false;
             this.hovered = null;
@@ -389,6 +403,7 @@ export class SceneApp {
         }
         this.world.render(!this.editing);
         this.sendMotion();
+        this.maybeAskRoomScripts(scene);
         this.play.tick(scene);
         suppressBody = true;
         try {
@@ -427,6 +442,7 @@ export class SceneApp {
         const hoverId = node && scriptPointer(node.scriptSource ?? "") ? node.id : null;
         this.flat.paintHover(scene, hoverId, hoverId && node ? this.world.entityOutlineCanvas(node) : null);
         this.world.gradeGame(scene);
+        this.maybeAskRoomScripts(scene);
         this.play.tick(scene);
         this.play.paintToast();
         this.play.paint();
@@ -635,8 +651,7 @@ export class SceneApp {
             this.session.open(book, !existing);
             this.world.invalidate();
             if (!existing) {
-                this.panel.beginSetup();
-                this.panel.message(t("msg.pickMode"));
+                this.session.beginBackdropSetup();
             } else {
                 const draft = this.draft;
                 if (draft && !draft.mode) draft.mode = "free";
@@ -656,13 +671,24 @@ export class SceneApp {
         }
     }
 
-    /** 横排时只留这个按钮。没有场景时，管理员点它直接进入创建。 */
-    private onSceneButton(): void {
-        if (readRoomBook() === null) {
-            if (!ChatRoomPlayerIsAdmin() || this.editing) return;
+    /** 房间设置里的创建按钮：先回到房间，再进入背景模式的创建界面。 */
+    createFromAdmin(): void {
+        hideRoomCreateButton();
+        if (typeof ChatAdminExit === "function") ChatAdminExit();
+        const enter = (): void => {
+            if (CurrentScreen !== "ChatRoom") {
+                requestAnimationFrame(enter);
+                return;
+            }
+            if (!ChatRoomPlayerIsAdmin() || this.editing || readRoomBook() !== null) return;
             this.toggleEdit();
-            return;
-        }
+        };
+        enter();
+    }
+
+    /** 横排时点三角回到扩展场景。 */
+    private onSceneButton(): void {
+        if (readRoomBook() === null) return;
         this.classic = !this.classic;
         if (this.classic) this.editing = false;
         this.hovered = null;
@@ -756,6 +782,28 @@ export class SceneApp {
         this.play.clearMenu();
         this.play.hide();
         this.play.hideToast();
+        this.askingRoom = false;
+        hideRoomCreateButton();
+        dismissConfirm();
+        closeSettingsPanel();
+        clearRoomVisit();
+    }
+
+    /** 房间有功能脚本、又还没允许时，问一次要不要跑。 */
+    private maybeAskRoomScripts(scene: SceneData): void {
+        if (!this.playReady() || this.askingRoom || !sceneHasScripts(scene) || !roomScriptsNeedAsk()) return;
+        this.askingRoom = true;
+        const room = ChatRoomData?.Name ?? "";
+        void askConfirm({
+            title: t("pref.askTitle"),
+            body: t("pref.askBody", { room }),
+            okText: t("pref.allow"),
+        }).then((ok) => {
+            this.askingRoom = false;
+            if ((ChatRoomData?.Name ?? "") !== room) return;
+            if (ok) allowCurrentRoom();
+            else denyCurrentRoomVisit();
+        });
     }
 
     private anchor(scene: SceneData): void {

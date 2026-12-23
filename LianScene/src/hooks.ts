@@ -1,4 +1,5 @@
 import { drawingSuppressed, footNameHidden, markPortraitStale, SceneApp } from "./app";
+import { hideRoomCreateButton, syncRoomCreateButton } from "./editor/roomCreateButton";
 import { readHiddenIngress } from "./sync/hidden";
 
 declare global {
@@ -76,4 +77,17 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
         app.onRoomUpdateResponse(args[0]);
         return result;
     });
+    if (typeof ChatAdminLoad === "function") {
+        mod.hookFunction("ChatAdminLoad", 10, (args, next) => {
+            const result = next(args);
+            void Promise.resolve(result).then(() => syncRoomCreateButton(() => app.createFromAdmin()));
+            return result;
+        });
+    }
+    if (typeof ChatAdminUnload === "function") {
+        mod.hookFunction("ChatAdminUnload", 10, (args, next) => {
+            hideRoomCreateButton();
+            return next(args);
+        });
+    }
 }

@@ -10,6 +10,7 @@ import type { SceneWorld } from "./world";
 export interface ScriptPlayHost {
     viewScene(): SceneData | null;
     playReady(): boolean;
+    scriptsAllowed(): boolean;
     playingFlat(): boolean;
     roomPictureVisible(): boolean;
     selfPose(): { x: number; y: number; z: number };
