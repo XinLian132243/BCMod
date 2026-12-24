@@ -1,8 +1,6 @@
 import type { CharacterLianScene } from "../types";
-import { isRecord, num } from "../document/json";
-import { readData, readLianScene, writeLocalData, writeLocalPose } from "./pose";
-
-const HOLD_KEY = "LianSceneMapHold";
+import { readLianScene, writeSceneLocal } from "./characterMap";
+import { onMapPublished, publishCharacterMap } from "./mapPublish";
 
 interface MapHold {
     member: number;
@@ -10,10 +8,16 @@ interface MapHold {
     scene: CharacterLianScene;
 }
 
+/** 进房或重连后先等这一小段，避开登录和进房那一阵连发。 */
+const RESTORE_SEND_DELAY_MS = 1200;
+
 let memoryHold: MapHold | null = null;
 let visitRoom = "";
-let published = false;
 let selfReady = false;
+/** 这一次连接里，已经向这个房间广播过恢复数据。 */
+let broadcastRoom = "";
+let pendingTimer = 0;
+let pendingScene: CharacterLianScene | null = null;
 
 function currentRoom(): string {
     const name = typeof ChatRoomData !== "undefined" ? ChatRoomData?.Name : "";
@@ -28,56 +32,68 @@ function connected(): boolean {
     return typeof ServerIsConnected !== "undefined" && ServerIsConnected;
 }
 
-function cleanScene(value: unknown): CharacterLianScene | null {
-    if (!isRecord(value)) return null;
-    const next: CharacterLianScene = {
-        x: num(value.x, 0),
-        y: 0,
-        z: num(value.z, 0),
-        yaw: num(value.yaw, 0),
-    };
-    const data = readData(value.data);
-    if (data) next.data = data;
-    return next;
-}
-
-function readStoredHold(): MapHold | null {
-    try {
-        const raw = localStorage.getItem(HOLD_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw) as unknown;
-        if (!isRecord(parsed)) return null;
-        const member = typeof parsed.member === "number" ? parsed.member : 0;
-        const room = typeof parsed.room === "string" ? parsed.room.trim() : "";
-        const scene = cleanScene(parsed.scene);
-        if (!member || !room || !scene) return null;
-        return { member, room, scene };
-    } catch {
-        return null;
-    }
-}
-
 function writeHold(hold: MapHold | null): void {
     memoryHold = hold;
-    try {
-        if (!hold) localStorage.removeItem(HOLD_KEY);
-        else localStorage.setItem(HOLD_KEY, JSON.stringify(hold));
-    } catch {
-        // 本地存档失败时仍保留内存快照，同页重连还能恢复。
-    }
 }
 
 function loadHold(): MapHold | null {
-    if (memoryHold) return memoryHold;
-    memoryHold = readStoredHold();
     return memoryHold;
 }
 
-function republish(scene: CharacterLianScene): void {
-    writeLocalPose(scene);
-    if (scene.data) writeLocalData(scene.data);
-    else writeLocalData(undefined);
+function cancelPending(): void {
+    if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingTimer = 0;
+    }
+    pendingScene = null;
 }
+
+function noteDisconnected(): void {
+    broadcastRoom = "";
+    cancelPending();
+}
+
+function markBroadcast(room: string): void {
+    if (!room) return;
+    broadcastRoom = room;
+    cancelPending();
+}
+
+function flushBroadcast(): void {
+    pendingTimer = 0;
+    const scene = pendingScene;
+    pendingScene = null;
+    if (!connected()) return;
+    const room = currentRoom();
+    if (!room || room !== visitRoom || broadcastRoom === room) return;
+    const current = readLianScene(Player.MapData) ?? scene;
+    if (!current) {
+        broadcastRoom = room;
+        return;
+    }
+    writeSceneLocal(current);
+    publishCharacterMap();
+}
+
+function scheduleBroadcast(scene: CharacterLianScene): void {
+    const room = currentRoom();
+    if (!room || broadcastRoom === room) return;
+    pendingScene = scene;
+    if (pendingTimer) return;
+    pendingTimer = window.setTimeout(flushBroadcast, RESTORE_SEND_DELAY_MS);
+}
+
+function restoreLocal(scene: CharacterLianScene): void {
+    writeSceneLocal(scene);
+    rememberLocalScene();
+    selfReady = true;
+    scheduleBroadcast(scene);
+}
+
+onMapPublished(() => {
+    const room = currentRoom();
+    if (room) markBroadcast(room);
+});
 
 /** 记下当前房间里本机的 LianScene，供同房重连恢复。 */
 export function rememberLocalScene(): void {
@@ -92,13 +108,17 @@ export function rememberLocalScene(): void {
 export function clearLocalSceneHold(): void {
     writeHold(null);
     visitRoom = "";
-    published = false;
     selfReady = false;
+    broadcastRoom = "";
+    cancelPending();
 }
 
 /** 不在房间里时决定是否清快照。掉线和 Relog 保留，方便回到同一房间。 */
 export function syncLocalSceneHold(): void {
-    if (!connected()) return;
+    if (!connected()) {
+        noteDisconnected();
+        return;
+    }
     if (currentRoom()) {
         ensureLocalScene();
         return;
@@ -108,24 +128,27 @@ export function syncLocalSceneHold(): void {
     clearLocalSceneHold();
 }
 
-/** 本机这一次进房后，MapData 是否已经恢复并重播过。 */
+/** 本机这一次进房后，MapData 是否已经恢复。广播可以稍后再发。 */
 export function localSceneReady(): boolean {
     return selfReady;
 }
 
-/** 离开当前房间画面时结束这一次进房。掉线时保留快照，下次同房再恢复重播。 */
+/** 离开当前房间画面时结束这一次进房。掉线时保留快照，下次同房再恢复。 */
 export function pauseLocalSceneVisit(): void {
     visitRoom = "";
-    published = false;
     selfReady = false;
+    cancelPending();
 }
 
 /**
- * 同房重连时写回并重播 LianScene。
+ * 同房重连时先写回本机 LianScene，再延后只广播一次。
  * 离房、换房后没有快照，保持清空。
  */
 export function ensureLocalScene(): void {
-    if (!connected()) return;
+    if (!connected()) {
+        noteDisconnected();
+        return;
+    }
     const room = currentRoom();
     if (!room) {
         const screen = typeof CurrentScreen === "string" ? CurrentScreen : "";
@@ -139,27 +162,22 @@ export function ensureLocalScene(): void {
         const hold = loadHold();
         if (hold && (hold.room !== room || hold.member !== member)) clearLocalSceneHold();
         visitRoom = room;
-        published = false;
         selfReady = false;
+    }
+    if (selfReady) {
+        rememberLocalScene();
+        return;
     }
     const current = readLianScene(Player.MapData);
     if (current) {
-        rememberLocalScene();
-        if (!published) {
-            republish(current);
-            published = true;
-        }
-        selfReady = true;
+        restoreLocal(current);
         return;
     }
     const hold = loadHold();
     if (hold && hold.member === member && hold.room === room) {
-        republish(hold.scene);
-        rememberLocalScene();
-        published = true;
-        selfReady = true;
+        restoreLocal(hold.scene);
         return;
     }
-    published = true;
     selfReady = true;
+    if (broadcastRoom !== room) broadcastRoom = room;
 }

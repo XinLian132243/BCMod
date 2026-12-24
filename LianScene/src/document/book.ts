@@ -5,9 +5,12 @@ import {
     MAX_SCENE_URL,
     MAX_SCENES,
     newSceneId,
+    SHARE_KINDS,
     type RoomBook,
     type SceneData,
     type SceneSlot,
+    type ShareKind,
+    type ShareRevoke,
 } from "../types";
 import { packScene, unpackScene } from "./codec";
 import { isRecord, slotName, slotUrl } from "./json";
@@ -55,7 +58,31 @@ export function parseRoomBook(value: unknown): RoomBook | null {
     const main = typeof value.main === "string" && scenes.some((slot) => slot.id === value.main) ? value.main : scenes[0]!.id;
     const book: RoomBook = { v: 1, main, scenes };
     if (typeof value.hash === "string" && value.hash.trim()) book.hash = value.hash.trim().slice(0, 32);
+    const perm = value.sharePerm;
+    if (perm === "admin" || perm === "anyone" || perm === "whitelist") book.sharePerm = perm;
+    if (Array.isArray(value.shareKinds)) {
+        book.shareKinds = value.shareKinds.filter((item): item is ShareKind => SHARE_KINDS.includes(item as ShareKind));
+    }
+    if (value.shareLibrary === false) book.shareLibrary = false;
+    if (value.shareScripts === false) book.shareScripts = false;
+    const revoked = parseRevoked(value.shareRevoked);
+    if (revoked.length) book.shareRevoked = revoked;
     return book;
+}
+
+function parseRevoked(value: unknown): ShareRevoke[] {
+    if (!Array.isArray(value)) return [];
+    const list: ShareRevoke[] = [];
+    for (const item of value) {
+        if (!isRecord(item) || typeof item.member !== "number" || !Number.isFinite(item.member)) continue;
+        const row: ShareRevoke = { member: Math.floor(item.member) };
+        if (Array.isArray(item.assets)) row.assets = item.assets.filter((id): id is string => typeof id === "string").map((id) => id.trim()).filter(Boolean).slice(0, 16);
+        if (Array.isArray(item.nodes)) row.nodes = item.nodes.filter((id): id is string => typeof id === "string").map((id) => id.trim()).filter(Boolean).slice(0, 16);
+        if ((row.assets?.length ?? 0) + (row.nodes?.length ?? 0) === 0) continue;
+        list.push(row);
+        if (list.length >= 32) break;
+    }
+    return list;
 }
 
 export function slotOf(book: RoomBook, id: string | null | undefined): SceneSlot | null {
@@ -84,6 +111,11 @@ export function packRoomBook(book: RoomBook): RoomBook {
     const main = scenes.some((slot) => slot.id === book.main) ? book.main : scenes[0]?.id ?? book.main;
     const packed: RoomBook = { v: 1, main, scenes };
     if (book.hash) packed.hash = book.hash;
+    if (book.sharePerm && book.sharePerm !== "whitelist") packed.sharePerm = book.sharePerm;
+    if (book.shareKinds && book.shareKinds.length !== SHARE_KINDS.length) packed.shareKinds = [...book.shareKinds];
+    if (book.shareLibrary === false) packed.shareLibrary = false;
+    if (book.shareScripts === false) packed.shareScripts = false;
+    if (book.shareRevoked?.length) packed.shareRevoked = book.shareRevoked.map((item) => ({ ...item, assets: item.assets ? [...item.assets] : undefined, nodes: item.nodes ? [...item.nodes] : undefined }));
     return packed;
 }
 

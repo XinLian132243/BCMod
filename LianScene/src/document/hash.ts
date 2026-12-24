@@ -1,4 +1,4 @@
-import type { RoomBook, SceneData, SceneSlot } from "../types";
+import type { OwnedNode, RoomBook, SceneAsset, SceneData, SceneSlot } from "../types";
 import { resolveScripts } from "./scripts";
 import { resolveShaders } from "./shaders";
 
@@ -41,4 +41,9 @@ export function fullBookHash(
         };
     });
     return hashText(stableText({ main: book.main, scenes }));
+}
+
+/** 分享库保存时的内容哈希。只在本机保存时计算，收到别人的包时沿用对方带来的哈希。 */
+export function shareBagHash(assets: SceneAsset[], share: OwnedNode[]): string {
+    return hashText(stableText({ assets, share }));
 }

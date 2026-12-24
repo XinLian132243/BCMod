@@ -2,7 +2,7 @@ import { sceneText } from "../document/codec";
 import { descendantOf } from "../document/nodes";
 import { roomUpdateBytes } from "../sync/packet";
 import { BACKDROP_FRAGMENT } from "../scene/roomBox";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isRoomKind, MAX_ENV_SHADER, MAX_ROOM_PACKET_BYTES, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type SceneSlot, type ScriptParam, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isRoomKind, MAX_ENV_SHADER, MAX_ROOM_PACKET_BYTES, MAX_SHARE_PACKET_BYTES, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type SceneSlot, type ScriptParam, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
 import { nextNodeName } from "../document/nodes";
 import { onlineAsset } from "../assetUrl";
 import { addTrustedHost, previewUrl, trustDomain } from "../sync/hostTrust";
@@ -116,6 +116,10 @@ export interface EditorActions {
     addText(text: string): void;
     addPost(): void;
     setTextLook(id: string, look: TextLook): void;
+    setSharePerm(perm: import("../types").SharePerm): void;
+    setShareKind(kind: import("../types").ShareKind, on: boolean): void;
+    setShareLibrary(on: boolean): void;
+    setShareScripts(on: boolean): void;
     undo(): void;
     redo(): void;
     retryAsset(url: string): void;
@@ -337,6 +341,7 @@ export class EditorPanel {
     private readonly title = document.createElement("span");
     private readonly titleLabel = document.createTextNode("");
     private addBtn: HTMLButtonElement | null = null;
+    private addSceneBtn: HTMLButtonElement | null = null;
     private readonly libraryBtn = document.createElement("button");
     private readonly library = document.createElement("div");
     private readonly libraryBar = document.createElement("div");
@@ -381,6 +386,8 @@ export class EditorPanel {
     private book: RoomBook | null = null;
     private currentId: string | null = null;
     private locked = false;
+    private personal = false;
+    private shareUsed = 0;
     private usageDirty = true;
     private usageDue = 0;
 
@@ -515,8 +522,12 @@ export class EditorPanel {
         this.redoBtn.textContent = t("ui.redo");
         this.transfer.textContent = t("ui.transfer");
         this.removeScene.textContent = t("ui.deleteScene");
-        this.titleLabel.textContent = t("ui.scene");
+        this.titleLabel.textContent = this.personal ? t("ui.myObjects") : t("ui.scene");
         if (this.addBtn) this.addBtn.textContent = t("ui.addNode");
+        if (this.addSceneBtn) {
+            this.addSceneBtn.textContent = t("ui.newScene");
+            this.addSceneBtn.style.display = this.personal ? "none" : "";
+        }
         this.libraryBtn.textContent = t("ui.assetLibrary");
         this.libraryTitle.textContent = t("ui.assetLibrary");
         this.libraryTabButtons.get("all")!.textContent = t("ui.assetAll");
@@ -530,6 +541,14 @@ export class EditorPanel {
         this.toolButtons.get("scale")!.textContent = t("ui.scale");
     }
 
+    setPersonal(personal: boolean): void {
+        if (this.personal === personal) return;
+        this.personal = personal;
+        this.listKey = "";
+        this.inspectorKey = "";
+        this.paintChrome();
+    }
+
     setEditing(editing: boolean, admin: boolean): void {
         this.editing = editing;
         this.root.style.display = editing ? "" : "none";
@@ -539,10 +558,11 @@ export class EditorPanel {
             this.usageDue = performance.now() + 1000;
         }
         this.edit.textContent = editing ? t("ui.leaveEdit") : t("ui.edit");
-        this.edit.style.display = admin ? "" : "none";
+        this.edit.style.display = admin || this.personal ? "" : "none";
         this.save.style.display = editing ? "" : "none";
-        this.more.style.display = editing ? "" : "none";
-        this.libraryBtn.style.display = editing ? "" : "none";
+        this.more.style.display = editing && !this.personal ? "" : "none";
+        this.libraryBtn.style.display = editing && (!this.personal || this.book?.shareLibrary !== false) ? "" : "none";
+        if (this.addSceneBtn) this.addSceneBtn.style.display = this.personal ? "none" : "";
         this.root.classList.toggle("lse-on", editing);
         if (!editing) {
             this.usage.textContent = "";
@@ -1014,13 +1034,14 @@ export class EditorPanel {
         const now = performance.now();
         if (!this.usageDue) this.usageDue = now + 1000;
         if (now < this.usageDue) return;
-        const used = roomUpdateBytes(book);
+        const used = this.personal ? this.shareUsed : roomUpdateBytes(book);
+        const max = this.personal ? MAX_SHARE_PACKET_BYTES : MAX_ROOM_PACKET_BYTES;
         const kb = used / 1000;
         const shown = kb >= 10 ? kb.toFixed(0) : kb.toFixed(1);
-        const text = `${shown} / ${MAX_ROOM_PACKET_BYTES / 1000} KB`;
+        const text = `${shown} / ${max / 1000} KB`;
         if (this.usage.textContent !== text) this.usage.textContent = text;
-        this.usage.classList.toggle("over", used > MAX_ROOM_PACKET_BYTES);
-        this.usage.title = t("ui.packet", { used, max: MAX_ROOM_PACKET_BYTES });
+        this.usage.classList.toggle("over", used > max);
+        this.usage.title = t(this.personal ? "ui.sharePacket" : "ui.packet", { used, max });
         this.usageDirty = false;
         this.usageDue = 0;
     }
@@ -1065,10 +1086,12 @@ export class EditorPanel {
         }
     }
 
-    sync(book: RoomBook | null, scene: SceneData | null, currentId: string | null, selected: string | null): void {
+    sync(book: RoomBook | null, scene: SceneData | null, currentId: string | null, selected: string | null, shareUsed = 0): void {
         this.book = book;
         this.currentId = currentId;
         this.scene = scene;
+        if (shareUsed !== this.shareUsed) this.usageDirty = true;
+        this.shareUsed = shareUsed;
         if (!this.editing || !book || !scene) return;
         const currentSlot = book.scenes.find((item) => item.id === currentId);
         this.locked = Boolean(currentSlot?.url);
@@ -1142,6 +1165,7 @@ export class EditorPanel {
             if (this.book && this.scene) this.renderInspector(this.scene, null);
         });
         addScene.classList.add("lse-keep");
+        this.addSceneBtn = addScene;
         this.addMenu.className = "lse-menu";
         this.fillAddMenu();
         wrap.append(add, addScene, this.addMenu);
@@ -1153,6 +1177,8 @@ export class EditorPanel {
         this.addMenu.replaceChildren();
         for (const kind of ADD_KIND_IDS) {
             if (!canAdd(profile.id, kind)) continue;
+            if (this.personal && kind !== "image" && kind !== "model" && kind !== "mesh" && kind !== "text" && kind !== "post") continue;
+            if (this.personal && this.book?.shareKinds && !this.book.shareKinds.includes(kind)) continue;
             const item = document.createElement("button");
             item.type = "button";
             item.className = "lse-menu-item";
@@ -1262,6 +1288,10 @@ export class EditorPanel {
         this.list.replaceChildren();
         const book = this.book;
         if (!book) return;
+        if (this.personal) {
+            this.renderPersonalNodes(scene, selected);
+            return;
+        }
         book.scenes.forEach((slot, index) => {
             const current = slot.id === this.currentId;
             const open = current && !this.collapsed.has(slot.id);
@@ -1301,6 +1331,20 @@ export class EditorPanel {
             this.list.appendChild(empty);
         }
         for (const item of flatten(scene.nodes, null, 1, this.collapsed)) {
+            this.list.append(this.nodeRow(item, selected));
+        }
+    }
+
+    private renderPersonalNodes(scene: SceneData, selected: string | null): void {
+        const mineNodes = scene.nodes.filter((node) => node.id.startsWith("mine:"));
+        if (mineNodes.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "lse-empty";
+            empty.textContent = t("ui.noMine");
+            this.list.appendChild(empty);
+            return;
+        }
+        for (const item of flatten(mineNodes, null, 0, this.collapsed)) {
             this.list.append(this.nodeRow(item, selected));
         }
     }
@@ -1378,7 +1422,7 @@ export class EditorPanel {
             if (item.kind === "slot") this.actions.selectScene(item.id);
             else this.actions.select(item.id);
         };
-        if (item.id !== SPAWN_ID && item.kind !== "slot" && !this.locked) {
+        if (item.id !== SPAWN_ID && item.kind !== "slot" && !this.locked && !item.id.startsWith("share:") && !item.id.startsWith("local:")) {
             main.addEventListener("pointerdown", (event) => {
                 if (event.button !== 0) return;
                 this.press = { id: item.id, x: event.clientX, y: event.clientY };
@@ -1394,7 +1438,7 @@ export class EditorPanel {
                 else this.actions.removeSceneSlot(item.id);
                 return;
             }
-            if (this.locked) {
+            if (this.locked && !item.id.startsWith("share:")) {
                 this.message(t("msg.urlSceneReadonly"));
                 return;
             }
@@ -1495,7 +1539,8 @@ export class EditorPanel {
         this.liveInputs.clear();
         this.inspector.replaceChildren();
         if (!selected) {
-            if (this.setupStep) this.inspector.append(this.setupForm());
+            if (this.personal) this.inspector.append(hint(t("ui.personalEditHint")));
+            else if (this.setupStep) this.inspector.append(this.setupForm());
             else this.inspector.append(this.bookSettings());
             return;
         }
@@ -1522,8 +1567,16 @@ export class EditorPanel {
             this.inspector.append(hint(t("ui.nodeGone")));
             return;
         }
+        if (this.personal && !selected.startsWith("mine:")) {
+            this.inspector.append(hint(t("msg.roomNodeReadonly")));
+            return;
+        }
+        if (!this.personal && (selected.startsWith("share:") || selected.startsWith("local:"))) {
+            this.inspector.append(hint(t("msg.shareNodeReadonly")));
+            return;
+        }
         this.inspector.append(this.transformSection(node), this.detailSection(node));
-        if (isEntityKind(node.kind)) this.inspector.append(this.functionSection(node));
+        if (isEntityKind(node.kind) && (!this.personal || this.book?.shareScripts !== false)) this.inspector.append(this.functionSection(node));
     }
 
     private setupForm(): HTMLElement {
@@ -1544,8 +1597,46 @@ export class EditorPanel {
                 fields.push(button(`${name} · ${mark}`, () => this.actions.selectScene(slot.id), slot.id === this.currentId ? "primary" : "ghost"));
             }
         }
-        wrap.append(section(t("ui.roomScenes"), ...fields), this.newSceneForm());
+        wrap.append(section(t("ui.roomScenes"), ...fields), this.shareSettings(), this.newSceneForm());
         return wrap;
+    }
+
+    private shareSettings(): HTMLElement {
+        const book = this.book;
+        const perm = book?.sharePerm === "admin" || book?.sharePerm === "anyone" ? book.sharePerm : "whitelist";
+        const kinds = book?.shareKinds ?? ["image", "model", "mesh", "text", "post"];
+        const permPick = choice({
+            whitelist: t("ui.shareWhitelist"),
+            admin: t("ui.shareAdmin"),
+            anyone: t("ui.shareAnyone"),
+        }, perm);
+        permPick.classList.add("lse-keep");
+        permPick.onchange = () => this.actions.setSharePerm(permPick.value as "whitelist" | "admin" | "anyone");
+        const kindFields = (["image", "model", "mesh", "text", "post"] as const).map((kind) => {
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.checked = kinds.includes(kind);
+            box.classList.add("lse-keep");
+            box.onchange = () => this.actions.setShareKind(kind, box.checked);
+            return labeled(kindLabel(kind), box);
+        });
+        const library = document.createElement("input");
+        library.type = "checkbox";
+        library.checked = book?.shareLibrary !== false;
+        library.classList.add("lse-keep");
+        library.onchange = () => this.actions.setShareLibrary(library.checked);
+        const scripts = document.createElement("input");
+        scripts.type = "checkbox";
+        scripts.checked = book?.shareScripts !== false;
+        scripts.classList.add("lse-keep");
+        scripts.onchange = () => this.actions.setShareScripts(scripts.checked);
+        return section(
+            t("ui.shareSettings"),
+            labeled(t("ui.sharePerm"), permPick),
+            ...kindFields,
+            labeled(t("ui.shareLibrary"), library),
+            labeled(t("ui.shareScripts"), scripts),
+        );
     }
 
     private newSceneForm(): HTMLElement {

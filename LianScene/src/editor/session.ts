@@ -6,6 +6,7 @@ import type { TextLibrary } from "../download/textLibrary";
 import { bindSceneAssets, nameAsset, nameBoundAsset, readAssetName } from "../document/assets";
 import { packRoomBook, slotOf, cloneBook } from "../document/book";
 import { cloneScene, moveNodeInScene, newLight, newMesh, newNode, newPost, newText, nextNodeName, sceneKey, spawnTransform } from "../document/nodes";
+import { mergeRoomEditScene, parseOwnedId } from "../document/mergeScene";
 import { keptScriptMaps } from "../document/scripts";
 import { ShaderResolveCache } from "../document/shaders";
 import { readPose, writeLocalPose } from "../sync/pose";
@@ -249,6 +250,10 @@ export class SceneEditSession {
             addText: edit((text) => this.addText(text)),
             addPost: edit(() => this.addPost()),
             setTextLook: edit((id, look) => this.setTextLook(id, look)),
+            setSharePerm: (perm) => this.setSharePerm(perm),
+            setShareKind: (kind, on) => this.setShareKind(kind, on),
+            setShareLibrary: (on) => this.setShareLibrary(on),
+            setShareScripts: (on) => this.setShareScripts(on),
             undo: () => this.undo(),
             redo: () => this.redo(),
             retryAsset: () => undefined,
@@ -354,7 +359,8 @@ export class SceneEditSession {
     private shown(): SceneData | null {
         const scene = this.draft;
         this.commitAssets();
-        return scene ? this.shaderView.resolve(scene, (url) => this.texts.current(url), `${this.revision}|${this.texts.revision}`) : null;
+        if (!scene || !this.book) return null;
+        return this.shaderView.resolve(mergeRoomEditScene(scene, this.book), (url) => this.texts.current(url), `${this.revision}|${this.texts.revision}`);
     }
 
     private markTouched(): void {
@@ -423,6 +429,36 @@ export class SceneEditSession {
         this.ui.message(clean ? t("msg.sceneUrlAdded") : t("msg.sceneAdded"));
         if (!clean) this.setSceneMode("2d");
         else this.ui.finishSetup();
+    }
+
+    private setSharePerm(perm: import("../types").SharePerm): void {
+        if (!this.book) return;
+        this.checkpoint(null);
+        this.book.sharePerm = perm;
+        this.syncUi();
+    }
+
+    private setShareKind(kind: import("../types").ShareKind, on: boolean): void {
+        if (!this.book) return;
+        this.checkpoint(null);
+        const current = this.book.shareKinds ?? ["image", "model", "mesh", "text", "post"];
+        const next = on ? [...new Set([...current, kind])] : current.filter((item) => item !== kind);
+        this.book.shareKinds = next;
+        this.syncUi();
+    }
+
+    private setShareLibrary(on: boolean): void {
+        if (!this.book) return;
+        this.checkpoint(null);
+        this.book.shareLibrary = on;
+        this.syncUi();
+    }
+
+    private setShareScripts(on: boolean): void {
+        if (!this.book) return;
+        this.checkpoint(null);
+        this.book.shareScripts = on;
+        this.syncUi();
     }
 
     private setMainScene(id: string): void {
@@ -606,6 +642,10 @@ export class SceneEditSession {
         this.ui.markUsageDirty();
     }
 
+    applyGizmoPublic(id: string, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number }, scale: { x: number; y: number; z: number }): void {
+        this.applyGizmo(id, position, rotation, scale);
+    }
+
     select(id: string | null): void {
         if (id && this.book?.scenes.some((slot) => slot.id === id) && id !== this.currentId) {
             this.selectScene(id);
@@ -616,7 +656,8 @@ export class SceneEditSession {
             this.world.select(null);
             return;
         }
-        this.world.setLocked(this.urlLocked());
+        const owned = id ? parseOwnedId(id) : null;
+        this.world.setLocked(this.urlLocked() || owned?.scope === "share" || owned?.scope === "local");
         if (id === SPAWN_ID && !this.draft?.spawn) {
             const shown = this.world.groundEntrance();
             if (shown) this.world.applySpawn(shown);
@@ -1316,14 +1357,8 @@ export class SceneEditSession {
             return;
         }
         this.checkpoint(null);
-        const node = newNode(kind, url, role);
+        const node = newNode(kind, url, role, this.draft.mode);
         this.nameNode(node);
-        if (modeOf(this.draft.mode).flatEdit && kind === "image") {
-            node.position = { x: 0.5, y: 0.5, z: 0 };
-            node.scale = { x: 0.25, y: 0.25, z: 1 };
-            node.role = "prop";
-        }
-        if (this.draft.mode === "fixed" && kind === "image") node.facing = "camera";
         this.draft.nodes.push(node);
         this.select(node.id);
         this.world.invalidate();
@@ -1430,7 +1465,7 @@ export class SceneEditSession {
             return;
         }
         this.checkpoint(null);
-        const node = newMesh(shape, role);
+        const node = newMesh(shape, role, this.draft.mode);
         this.nameNode(node);
         this.draft.nodes.push(node);
         this.select(node.id);
@@ -1646,15 +1681,9 @@ export class SceneEditSession {
             return;
         }
         this.checkpoint(null);
-        const node = newText();
+        const node = newText(this.draft.mode);
         this.nameNode(node);
         node.textStyle = normalizeTextLook({ ...(node.textStyle ?? {}), text });
-        if (modeOf(this.draft.mode).flatEdit) {
-            node.position = { x: 0.5, y: 0.5, z: 0 };
-            node.rotation = { x: 0, y: 0, z: 0 };
-            node.scale = { x: 0.46, y: 0.16, z: 1 };
-            node.facing = "plane";
-        }
         this.draft.nodes.push(node);
         this.select(node.id);
         this.world.invalidate();

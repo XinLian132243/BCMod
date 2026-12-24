@@ -8,6 +8,8 @@ import { nearInside } from "./near";
 import { memberDiff, roomMembers } from "./presence";
 import { createRunHost } from "./runHost";
 import { nowMs, ScriptToast } from "./toast";
+import { dropLocalOwnedBy } from "../../sync/localBag";
+import { releaseGonePlayerData } from "../host/dataOwners";
 
 export interface ScriptPlayHost {
     viewScene(): SceneData | null;
@@ -32,6 +34,7 @@ export class ScriptPlay {
     private readonly allowMessage = createReceiveGate();
     private readonly toast = new ScriptToast();
     private knownMembers: Set<number> | null = null;
+    private liveIds = new Set<string>();
     private menu: { nodeId: string; items: ScriptMenuItem[] } | null = null;
     private onTrust: () => void = () => undefined;
 
@@ -56,6 +59,7 @@ export class ScriptPlay {
         this.ui.hide();
         this.locals.clear();
         this.knownMembers = null;
+        this.liveIds.clear();
     }
 
     hideToast(): void {
@@ -100,6 +104,7 @@ export class ScriptPlay {
         if (!this.host.playReady() || !scriptVmReady()) return;
         const pose = this.host.selfPose();
         this.syncMembers(scene);
+        this.dropMissing(scene);
         for (const node of scene.nodes) {
             if (!isEntityKind(node.kind) || !node.scriptSource?.trim()) continue;
             const source = node.scriptSource;
@@ -160,6 +165,24 @@ export class ScriptPlay {
                 if (scene && current) this.runNode(scene, current, "onMenu", item.entry, item.label);
             },
         })));
+    }
+
+    private dropMissing(scene: SceneData): void {
+        const next = new Set(scene.nodes.map((node) => node.id));
+        const gone = new Set<string>();
+        for (const id of this.liveIds) {
+            if (next.has(id)) continue;
+            gone.add(id);
+            this.ui.close(undefined, id);
+            this.locals.delete(id);
+            this.nearInside.delete(id);
+            if (this.menu?.nodeId === id) {
+                this.menu = null;
+                this.host.hidePersonMenu();
+            }
+        }
+        if (gone.size) dropLocalOwnedBy(gone);
+        this.liveIds = next;
     }
 
     private syncMembers(scene: SceneData): void {

@@ -1,4 +1,5 @@
 export { applyPlayerData, readLocalValue, readPlayerData, writeLocalValue } from "./data";
+export { clearDataOwners, releaseGonePlayerData } from "./dataOwners";
 export { buildSnapshot } from "./snapshot";
 export {
     emptyEvent,

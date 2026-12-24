@@ -853,7 +853,11 @@ export class SceneWorld {
                 farUrl: node.farUrl ?? "",
             })),
         });
-        if (!(reuse && this.builtKey) && key !== this.builtKey) {
+        const dragging = this.transformDragging || this.transform.dragging;
+        const draggingId = dragging
+            ? (this.transform.object?.userData.nodeId as string | undefined)
+            : undefined;
+        if (!draggingId && !(reuse && this.builtKey) && key !== this.builtKey) {
             this.builtKey = key;
             this.images.resetWaiters();
             const generation = ++this.loadGeneration;
@@ -880,7 +884,7 @@ export class SceneWorld {
         for (const node of data.nodes) {
             if (node.kind === "skybox") this.scene.backgroundRotation.set(0, node.rotation.y, 0);
             const obj = this.nodes.get(node.id);
-            if (!obj) continue;
+            if (!obj || node.id === draggingId) continue;
             this.applyLook(node, obj);
             this.syncShader(node, obj);
             const marker = obj.userData.marker as Object3D | undefined;
@@ -908,7 +912,7 @@ export class SceneWorld {
             this.marker.visible = false;
             if (this.transform.object === this.marker) this.transform.detach();
         }
-        if (editing) this.select(this.selectedId);
+        if (editing && !draggingId) this.select(this.selectedId);
         this.syncFloorGrid();
         this.applyEditOcclusion();
     }
@@ -1113,9 +1117,14 @@ export class SceneWorld {
         this.spawnLines.geometry = this.spawnUnitEdge;
     }
 
+    /** 按下时如果已经点在句柄上，先记下，避免固定视角松手后又去点选。 */
+    noteGizmoPointer(): void {
+        if (this.transform.dragging || this.transform.axis) this.gizmoDragged = true;
+    }
+
     /** 刚用控件拖完时，这次松手不要再去点选别的物体。 */
     takeGizmoClick(): boolean {
-        if (!this.gizmoDragged) return false;
+        if (!this.gizmoDragged && !this.transform.dragging) return false;
         this.gizmoDragged = false;
         return true;
     }

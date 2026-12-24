@@ -1,6 +1,7 @@
 import { cloneBook, packRoomBook, parseRoomBook } from "../document/book";
 import { MAX_ROOM_PACKET_BYTES, type RoomBook } from "../types";
 import { roomUpdateBytes } from "./packet";
+import { sendRoomAdmin } from "./transport";
 
 let roomRaw: unknown;
 let roomBook: RoomBook | null = null;
@@ -56,5 +57,5 @@ function sendRoomSettings(): void {
     if (!ChatRoomData) return;
     const room = ChatRoomGetSettings(ChatRoomData);
     // 服务器拒绝「对自己」的管理操作。官方保存房间时发的是 Player.ID（玩家固定为 0），不能发自己的会员号。
-    ServerSend("ChatRoomAdmin", { MemberNumber: Player.ID, Action: "Update", Room: room });
+    sendRoomAdmin(room);
 }

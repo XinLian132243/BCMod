@@ -92,13 +92,17 @@ let tickCount = 0; // 内部计数
 
 `LSPlayer.setPose({ x, z, yaw })`：把当前玩家放到该点。
 
-`LSPlayer.getData(key)`、`LSPlayer.setData(key, value)`、`LSPlayer.deleteData(key)`：读写当前玩家 `MapData.LianScene.data`。没有该项时 `getData` 返回 `null`。这份数据会同步给房间里的其他人。
+`LSPlayer.getData(key)`、`LSPlayer.setData(key, value)`、`LSPlayer.deleteData(key)`：读写当前玩家 `MapData.LianScene.data`。没有该项时 `getData` 返回 `null`。这份数据会同步给房间里的其他人。节点从场景里消失后，只有它写过的键会清掉；别的还在场的节点也写过同一键时，这项留下。
 
 `LSPlayer.getLocal(key)`、`LSPlayer.setLocal(key, value)`、`LSPlayer.deleteLocal(key)`：只存在本机，按当前实体分开。离开游玩或离开房间后清空。别人读不到，也不进存档。适合记界面开关这类不必同步的状态。
 
+`LSScene.addLocalAsset(asset)`、`LSScene.updateLocalAsset(id, patch)`、`LSScene.removeLocalAsset(id)`、`LSScene.localAssets()`：本机个人资产。只存在本机，不同步。
+
+`LSScene.addLocal(node)`、`LSScene.updateLocal(id, patch)`、`LSScene.removeLocal(id)`、`LSScene.localList()`：本机个人节点，种类和分享节点相同，也可以是后处理。只存在本机。生成它的实体消失后，这些本地节点一起去掉。
+
 `LSUi.toast(text)`：本地浮层提示，只有自己看得到。
 
-`LSUi.show(tree)`：打开一块本地界面。`tree.key` 相同就更新同一块，不会先关掉再打开。不同 key 可以同时开，最多 4 块。没写 key 时用当前实体。拖标题栏可以移动这块界面，关掉再打开会回到脚本写的位置。节点类型是 `panel`、`row`、`col`、`grid`、`text`、`button`、`input`、`slider`、`check`、`image`、`spacer`。`grid` 用 `cols` 指定列数，默认 2，最多 8。按钮、输入、滑条、勾选要有 `id`。图片可写场景资产 `asset` 或 `url`。网址走下载和白名单。可写 `color`、`background`、`font`、`fontSize`，面板可带一段 `css`。CSS 只作用在这块面板里。节点可写 `grow`：`0` 表示不拉伸，大于 `0` 表示按比例分配剩余空间。`wide`、`high` 是像素宽高。`w`、`h` 仍是相对面板的比例。
+`LSUi.show(tree)`：打开一块本地界面。窗口只属于当前实体。同一实体里 `tree.key` 相同就更新同一块，不会先关掉再打开。不同实体可以用相同 key。不同 key 可以同时开，最多 4 块。没写 key 时用当前实体。实体从场景里消失后，它的窗口会立刻关掉。拖标题栏可以移动这块界面，关掉再打开会回到脚本写的位置。节点类型是 `panel`、`row`、`col`、`grid`、`text`、`button`、`input`、`slider`、`check`、`image`、`spacer`。`grid` 用 `cols` 指定列数，默认 2，最多 8。按钮、输入、滑条、勾选要有 `id`。图片可写场景资产 `asset` 或 `url`。网址走下载和白名单。可写 `color`、`background`、`font`、`fontSize`，面板可带一段 `css`。CSS 只作用在这块面板里。节点可写 `grow`：`0` 表示不拉伸，大于 `0` 表示按比例分配剩余空间。`wide`、`high` 是像素宽高。`w`、`h` 仍是相对面板的比例。
 
 `LSUi.update(tree)`：只改已经打开的同一块界面。结构不变时只改文字、颜色、显隐和数值，窗口和按钮都留着。界面已经关掉时什么也不做，不会重新打开。脚本写了 `uiTree()` 时，开着的界面由宿主刷新。没有 `uiTree()` 时，频繁刷新用 `update`，不要在 `onTick` 里反复 `show`。
 

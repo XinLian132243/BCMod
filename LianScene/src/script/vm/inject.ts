@@ -10,6 +10,7 @@ export function inject(
     budget: ReturnType<typeof createSendBudget>,
 ): void {
     setJson(vm, "LSScene", host.snapshot.scene);
+    bindSceneLocals(vm, host);
     setJson(vm, "LSEvent", host.snapshot.event);
     const characters = host.snapshot.characters;
     bind(vm, "LSCharacter", {
@@ -56,6 +57,39 @@ export function inject(
         sendMessage: (member, params) => budget.message(Number(member), params),
         sendMessageAll: (params) => budget.messageAll(params),
     });
+}
+
+function bindSceneLocals(vm: QuickJSContext, host: ScriptRunHost): void {
+    const object = vm.getProp(vm.global, "LSScene");
+    const methods: Record<string, (...args: unknown[]) => unknown> = {
+        addLocalAsset: (asset) => host.addLocalAsset(asset),
+        updateLocalAsset: (id, patch) => host.updateLocalAsset(String(id ?? ""), patch),
+        removeLocalAsset: (id) => host.removeLocalAsset(String(id ?? "")),
+        localAssets: () => host.localAssets(),
+        addLocal: (node) => host.addLocal(node),
+        updateLocal: (id, patch) => host.updateLocal(String(id ?? ""), patch),
+        removeLocal: (id) => host.removeLocal(String(id ?? "")),
+        localList: () => host.localList(),
+    };
+    for (const [key, fn] of Object.entries(methods)) {
+        const handle = vm.newFunction(key, (...args) => {
+            const values = args.map((arg) => vm.dump(arg));
+            const result = fn(...values);
+            if (result === undefined) return vm.undefined;
+            if (result === null) return vm.null;
+            if (typeof result === "boolean") return result ? vm.true : vm.false;
+            if (typeof result === "number") return vm.newNumber(result);
+            if (typeof result === "string") return vm.newString(result);
+            try {
+                return vm.unwrapResult(vm.evalCode(`(${JSON.stringify(result)})`));
+            } catch {
+                return vm.undefined;
+            }
+        });
+        vm.setProp(object, key, handle);
+        handle.dispose();
+    }
+    object.dispose();
 }
 
 function findCharacter(characters: ScriptCharacter[], member: unknown): ScriptCharacter | null {

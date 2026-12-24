@@ -3,6 +3,9 @@ import { hideRoomCreateButton, syncRoomCreateButton } from "./editor/roomCreateB
 import { markMapDataReady, clearDataReady } from "./sync/dataReady";
 import { readHiddenIngress } from "./sync/hidden";
 import { clearLocalSceneHold } from "./sync/mapRestore";
+import { clearShareMemory } from "./sync/ownedNodes";
+import { clearShareLayer } from "./document/mergeScene";
+import { clearDataOwners } from "./script/host/dataOwners";
 
 declare global {
     function ChatRoomCharacterViewRightClick(event: PointerEvent): void;
@@ -72,12 +75,16 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
         const result = next(args);
         if (incoming.walk) app.receiveWalk(incoming.walk);
         if (incoming.message) app.receiveSceneMessage(incoming.message);
+        if (incoming.revoke) app.receiveShareRevoke(incoming.revoke);
         return result;
     });
     if (typeof ChatRoomLeave === "function") {
         mod.hookFunction("ChatRoomLeave", 5, (args, next) => {
             clearLocalSceneHold();
             clearDataReady();
+            clearShareMemory();
+            clearShareLayer();
+            clearDataOwners();
             return next(args);
         });
     }

@@ -1,3 +1,4 @@
+import { sendHiddenPacket } from "./hiddenOut";
 import { cleanJsonValue } from "./jsonValue";
 
 /** 聊天室 Hidden 消息的专用 Content。BC 的 Type 不能另开一种。 */
@@ -39,8 +40,7 @@ export function readSceneMessage(data: ServerChatRoomMessage | undefined, self: 
 }
 
 function sendHidden(target: number, params: unknown): boolean {
-    if (typeof ServerSend !== "function" || !Player || typeof Player.MemberNumber !== "number") return false;
-    if (typeof ServerPlayerIsInChatRoom === "function" && !ServerPlayerIsInChatRoom()) return false;
+    if (!Player || typeof Player.MemberNumber !== "number") return false;
     const text = packPayload(params);
     if (text == null) return false;
     const packet: ServerChatRoomMessage = {
@@ -52,8 +52,7 @@ function sendHidden(target: number, params: unknown): boolean {
         ],
     };
     if (target) packet.Target = target;
-    ServerSend("ChatRoomChat", packet);
-    return true;
+    return sendHiddenPacket(packet);
 }
 
 /** 每秒最多收下这么多条 LianScene 专用消息。 */

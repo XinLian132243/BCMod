@@ -359,6 +359,11 @@ export function openSettingsPanel(): void {
     showPanel(false);
 }
 
+/** 从游戏设置菜单打开时，离开聊天室画面也不能把这一层关掉。 */
+export function settingsHeldByPreference(): boolean {
+    return fromPreference && back != null;
+}
+
 /** 关掉设置。从游戏设置进来时，同时退回扩展组件列表。 */
 export function closeSettingsPanel(): void {
     if (!back) return;

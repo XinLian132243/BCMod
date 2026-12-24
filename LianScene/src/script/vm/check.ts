@@ -55,5 +55,13 @@ function stubHost(): ScriptRunHost {
         setData: () => undefined,
         deleteData: () => undefined,
         getData: () => null,
+        addLocalAsset: () => null,
+        updateLocalAsset: () => false,
+        removeLocalAsset: () => undefined,
+        localAssets: () => [],
+        addLocal: () => null,
+        updateLocal: () => false,
+        removeLocal: () => undefined,
+        localList: () => [],
     };
 }

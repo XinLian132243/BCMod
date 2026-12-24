@@ -3,24 +3,11 @@ import { messages, type MessageKey } from "./text";
 
 export type { MessageKey };
 
-function savedLanguage(): string {
-    try {
-        const saved = localStorage.getItem("BondageClubLanguage");
-        return saved?.trim() ?? "";
-    } catch {
-        return "";
-    }
-}
-
-/**
- * 游戏语言。Translation.js 一开始是 EN，要等页面 load 之后的 TranslationLoad 才改成存档语言。
- * 插件可能在那之前就画界面，所以 EN 且存档里已有语言时，先用存档。
- */
+/** 游戏当前语言。只看已经生效的 TranslationLanguage。 */
 function gameLanguage(): string {
     const live = (globalThis as { TranslationLanguage?: unknown }).TranslationLanguage;
     const code = typeof live === "string" ? live.trim() : "";
-    if (code && code !== "EN") return code;
-    return savedLanguage() || code || "EN";
+    return code || "CN";
 }
 
 /** 游戏语言是简体或繁体时用中文，其余语言用英文。 */

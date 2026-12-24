@@ -1,4 +1,5 @@
 import { sendSceneMessage, sendSceneMessageAll } from "./message";
+import { sendRoomChat } from "./transport";
 
 /** 脚本代发的公屏 Action / Activity，以及 Hidden 专用消息。发送者固定为当前玩家。 */
 
@@ -21,8 +22,8 @@ export function sendRoomActivity(text: string): boolean {
 
 function sendBeep(type: "Action" | "Activity", text: string): boolean {
     const body = clipChat(text);
-    if (!body || typeof ServerSend !== "function" || !Player) return false;
-    ServerSend("ChatRoomChat", {
+    if (!body || !Player) return false;
+    return sendRoomChat({
         Content: "Beep",
         Type: type,
         Dictionary: [
@@ -30,7 +31,6 @@ function sendBeep(type: "Action" | "Activity", text: string): boolean {
             { SourceCharacter: Player.MemberNumber },
         ],
     });
-    return true;
 }
 
 export function createSendBudget(): {

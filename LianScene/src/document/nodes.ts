@@ -1,7 +1,7 @@
 import { farWallCorners } from "../scene/roomBox";
 import { postFragment, POST_DEFAULTS } from "../scene/postPass";
 import { defaultTextLook } from "../scene/textPlate";
-import { sceneModeOf } from "../scene/modes";
+import { modeOf, sceneModeOf } from "../scene/modes";
 import {
     DEFAULT_ROOM_SCALE,
     defaultCorners,
@@ -20,7 +20,7 @@ import {
     type Vec3,
 } from "../types";
 
-export function newNode(kind: NodeKind, url: string, role: NodeRole): SceneNode {
+export function newNode(kind: NodeKind, url: string, role: NodeRole, mode?: SceneMode): SceneNode {
     const node: SceneNode = {
         id: newGuid(),
         kind,
@@ -51,11 +51,12 @@ export function newNode(kind: NodeKind, url: string, role: NodeRole): SceneNode 
         node.distance = 0;
         node.angle = Math.PI / 6;
     }
+    applyModeDefaults(node, mode);
     return node;
 }
 
-export function newMesh(shape: MeshShape, role: NodeRole): SceneNode {
-    const node = newNode("mesh", "", role);
+export function newMesh(shape: MeshShape, role: NodeRole, mode?: SceneMode): SceneNode {
+    const node = newNode("mesh", "", role, mode);
     node.shape = shape;
     node.position.y = 0.5;
     return node;
@@ -69,12 +70,31 @@ export function newPost(): SceneNode {
     return node;
 }
 
-export function newText(): SceneNode {
+export function newText(mode?: SceneMode): SceneNode {
     const node = newNode("text", "", "prop");
     node.position.y = 1.1;
     node.scale = { x: 1.8, y: 0.7, z: 1 };
     node.facing = "camera";
+    applyModeDefaults(node, mode);
     return node;
+}
+
+/** 按场景模式补新建节点的位置、大小和朝向。固定视角的图片默认面向相机。 */
+function applyModeDefaults(node: SceneNode, mode?: SceneMode): void {
+    if (!mode) return;
+    const profile = modeOf(mode);
+    if (profile.flatEdit && node.kind === "image") {
+        node.position = { x: 0.5, y: 0.5, z: 0 };
+        node.scale = { x: 0.25, y: 0.25, z: 1 };
+        node.role = "prop";
+    }
+    if (profile.flatEdit && node.kind === "text") {
+        node.position = { x: 0.5, y: 0.5, z: 0 };
+        node.rotation = { x: 0, y: 0, z: 0 };
+        node.scale = { x: 0.46, y: 0.16, z: 1 };
+        node.facing = "plane";
+    }
+    if (mode === "fixed" && node.kind === "image") node.facing = "camera";
 }
 
 export function newLight(light: LightType): SceneNode {

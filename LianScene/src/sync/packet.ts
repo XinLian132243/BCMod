@@ -17,3 +17,9 @@ export function roomUpdateBytes(book: RoomBook): number {
     }]);
     return sceneBytes.encode(`42${packet}`).length;
 }
+
+/** 这次角色 MapData 更新会发出去多少字节。分享库按压缩后的真实长度计算。 */
+export function shareUpdateBytes(map: unknown): number {
+    const packet = JSON.stringify(["ChatRoomCharacterMapDataUpdate", map]);
+    return sceneBytes.encode(`42${packet}`).length;
+}

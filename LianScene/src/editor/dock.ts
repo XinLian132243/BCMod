@@ -18,6 +18,17 @@ export interface DockActions {
     retryAsset(url: string): void;
     trustAsset(url: string): void;
     trustChanged(): void;
+    togglePersonal(): void;
+    removeShare(id: string): void;
+    adminDropShare(member: number, id: string): void;
+}
+
+export interface DockShare {
+    id: string;
+    name: string;
+    detail: string;
+    member: number;
+    mine: boolean;
 }
 
 export interface DockAsset {
@@ -31,6 +42,7 @@ export interface DockState {
     classic: boolean;
     scene: boolean;
     editing: boolean;
+    personal: boolean;
 }
 
 const DOCK_STYLE = `
@@ -60,6 +72,10 @@ const DOCK_STYLE = `
 .lse-asset-state{flex:0 0 auto;color:#9a958c;font-size:12px}
 .lse-asset.bad .lse-asset-state{color:#ff7a7a}
 .lse-retry{flex:0 0 auto;padding:2px 6px;border:0;border-radius:5px;background:#c43838;color:#fff;font:12px/1.4 inherit;cursor:pointer}
+.lse-add-item{display:flex;align-items:center;width:100%;min-height:28px;margin:0 0 4px;padding:4px 8px;border:1px dashed rgba(255,255,255,.22);border-radius:7px;background:transparent;color:#ece8e1;font:12px/1.3 inherit;cursor:pointer;text-align:left}
+.lse-add-item:hover{background:rgba(255,255,255,.06);border-color:rgba(126,224,214,.55)}
+.lse-drop{flex:0 0 auto;width:22px;height:22px;padding:0;border:0;border-radius:5px;background:transparent;color:#f0b4ae;font:16px/1 inherit;cursor:pointer}
+.lse-drop:hover{background:rgba(220,80,70,.18);color:#fff}
 .lse-trust{flex:0 0 auto;padding:2px 6px;border:0;border-radius:5px;background:#e7b15a;color:#241c10;font:12px/1.4 inherit;cursor:pointer}
 .lse-dock .lse-panes{flex:0 0 312px;height:312px;min-height:312px;max-height:312px;overflow:hidden}
 .lse-dock .lse-roster{display:grid;grid-auto-flow:column;align-content:start;gap:0 8px;width:100%;height:312px;min-height:312px;max-height:312px;box-sizing:border-box;overflow:hidden;padding:6px}
@@ -92,10 +108,12 @@ export class PlayDock {
     private readonly body = document.createElement("div");
     private readonly roster = document.createElement("div");
     private readonly assets = document.createElement("div");
+    private readonly personal = document.createElement("div");
     private readonly foot = document.createElement("div");
     private readonly rail = document.createElement("div");
     private readonly assetTab: HTMLButtonElement;
     private readonly playerTab: HTMLButtonElement;
+    private personalTab: HTMLButtonElement | null = null;
     private readonly gear = document.createElement("button");
     private readonly handle = document.createElement("button");
     private readonly back = document.createElement("button");
@@ -126,6 +144,8 @@ export class PlayDock {
         this.roster.className = "lse-roster";
         this.assets.className = "lse-asset-list";
         this.assets.style.display = "none";
+        this.personal.className = "lse-asset-list";
+        this.personal.style.display = "none";
         this.foot.className = "lse-foot";
         this.rail.className = "lse-rail";
         this.handle.className = "lse-handle";
@@ -149,6 +169,7 @@ export class PlayDock {
         });
         this.playerTab = this.addTab("players", t("dock.players"));
         this.assetTab = this.addTab("assets", t("dock.assets"));
+        this.personalTab = this.addTab("personal", t("dock.personal"));
         this.gear.type = "button";
         this.gear.className = "lse-gear";
         this.gear.innerHTML = ICON_GEAR;
@@ -156,8 +177,9 @@ export class PlayDock {
         this.press(this.gear, () => openSettingsPanel());
         this.tabs.append(this.gear);
         this.panes.set("assets", this.assets);
+        this.panes.set("personal", this.personal);
         this.foot.append(this.back, this.edit);
-        this.body.append(this.roster, this.assets);
+        this.body.append(this.roster, this.assets, this.personal);
         this.sheet.append(this.tabs, this.body, this.foot);
         this.rail.append(this.handle);
         this.root.append(this.sheet, this.rail);
@@ -172,6 +194,10 @@ export class PlayDock {
         this.paintAct(this.back, ICON_CLASSIC, t("dock.backClassic"));
         this.paintAct(this.edit, ICON_EDIT, t("dock.editScene"));
         this.playerTab.textContent = t("dock.players");
+        if (this.personalTab) {
+            this.personalTab.textContent = t("dock.personal");
+            setDisplay(this.personalTab, state.personal ? "" : "none");
+        }
         this.gear.title = t("dock.settings");
         setDisplay(this.edit, this.admin ? "" : "none");
         const list = !this.lineup && !state.editing;
@@ -283,6 +309,55 @@ export class PlayDock {
             }
             this.assets.append(row);
         }
+    }
+
+    syncPersonal(items: DockShare[], admin: boolean): void {
+        if (this.sheet.style.display === "none" || this.activeTab !== "personal") return;
+        this.personal.replaceChildren();
+        const add = document.createElement("button");
+        add.type = "button";
+        add.className = "lse-add-item";
+        add.textContent = t("dock.personalEdit");
+        this.press(add, () => this.actions.togglePersonal());
+        this.personal.append(add);
+        const mine = items.filter((item) => item.mine);
+        if (mine.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "lse-asset-state";
+            empty.textContent = t("dock.personalEmpty");
+            this.personal.append(empty);
+        }
+        for (const item of mine) this.personal.append(this.shareRow(item, false));
+        if (!admin) return;
+        const others = items.filter((item) => !item.mine);
+        if (!others.length) return;
+        const head = document.createElement("div");
+        head.className = "lse-asset-state";
+        head.textContent = t("dock.otherShare");
+        this.personal.append(head);
+        for (const item of others) this.personal.append(this.shareRow(item, true));
+    }
+
+    private shareRow(item: DockShare, adminDrop: boolean): HTMLElement {
+        const row = document.createElement("div");
+        row.className = "lse-asset";
+        const name = document.createElement("span");
+        name.className = "lse-asset-name";
+        name.textContent = item.name;
+        name.title = item.detail;
+        row.append(name);
+        const drop = document.createElement("button");
+        drop.type = "button";
+        drop.className = "lse-drop";
+        drop.textContent = "×";
+        drop.title = t("ui.delete");
+        drop.setAttribute("aria-label", t("ui.delete"));
+        this.press(drop, () => {
+            if (adminDrop) this.actions.adminDropShare(item.member, item.id);
+            else this.actions.removeShare(item.id);
+        });
+        row.append(drop);
+        return row;
     }
 
     hide(): void {

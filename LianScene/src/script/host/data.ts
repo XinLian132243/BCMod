@@ -1,13 +1,16 @@
 import { rememberLocalScene } from "../../sync/mapRestore";
 import { readData, readLianScene, writeLocalData } from "../../sync/pose";
+import { notePlayerDataDelete, notePlayerDataWrite } from "./dataOwners";
 
-export function applyPlayerData(key: string, value: unknown, remove: boolean): void {
+export function applyPlayerData(key: string, value: unknown, remove: boolean, nodeId = ""): void {
     const name = key.trim().slice(0, 32);
     if (!name) return;
     const current = { ...(readLianScene(Player.MapData)?.data ?? {}) };
     if (remove) delete current[name];
     else current[name] = value;
     writeLocalData(current);
+    if (remove) notePlayerDataDelete(name);
+    else notePlayerDataWrite(nodeId, name);
     rememberLocalScene();
 }
 

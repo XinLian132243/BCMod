@@ -76,12 +76,17 @@ export class ScriptUi {
     }
 
     shown(key?: string, entityId?: string): boolean {
-        if (key) return this.windows.has(key);
+        if (key && entityId) return this.windows.has(this.liveKey(entityId, key));
+        if (key) return [...this.windows.values()].some((item) => item.key === key || item.key.endsWith(`\0${key}`));
         if (!entityId) return this.windows.size > 0;
         for (const item of this.windows.values()) {
             if (item.entityId === entityId) return true;
         }
         return false;
+    }
+
+    private liveKey(entityId: string, key: string): string {
+        return `${entityId}\0${key}`;
     }
 
     hits(x: number, y: number): boolean {
@@ -94,10 +99,11 @@ export class ScriptUi {
         if (!tree) return;
         const key = tree.key || fallbackKey;
         tree.key = key;
-        const current = this.windows.get(key);
+        const liveId = this.liveKey(entityId, key);
+        const current = this.windows.get(liveId);
         if (!current && this.windows.size >= MAX_UI_WINDOWS) {
             const oldest = [...this.windows.values()].sort((a, b) => a.order - b.order)[0];
-            if (oldest) this.close(oldest.key);
+            if (oldest) this.drop(oldest.key);
         }
         this.order += 1;
         if (current) {
@@ -106,8 +112,8 @@ export class ScriptUi {
             this.raise(current);
             return;
         }
-        const live = this.mount(key, entityId, tree);
-        this.windows.set(key, live);
+        const live = this.mount(liveId, entityId, tree);
+        this.windows.set(liveId, live);
         this.layer.append(live.root);
         this.sync(live, tree);
         this.raise(live);
@@ -119,15 +125,20 @@ export class ScriptUi {
         if (!tree) return;
         const key = tree.key || fallbackKey;
         tree.key = key;
-        const current = this.windows.get(key);
-        if (!current) return;
-        current.entityId = entityId;
+        const current = this.windows.get(this.liveKey(entityId, key));
+        if (!current || current.entityId !== entityId) return;
         this.sync(current, tree);
     }
 
     close(key?: string, entityId?: string): void {
+        if (key && entityId) {
+            this.drop(this.liveKey(entityId, key));
+            return;
+        }
         if (key) {
-            this.drop(key);
+            for (const item of [...this.windows.values()]) {
+                if (item.key === key || item.key.endsWith(`\0${key}`)) this.drop(item.key);
+            }
             return;
         }
         if (!entityId) {
@@ -152,7 +163,7 @@ export class ScriptUi {
         const record = plain(fields);
         if (!record) return;
         const targets = key
-            ? [this.windows.get(key)].filter((item): item is LiveWindow => Boolean(item))
+            ? [this.windows.get(this.liveKey(entityId, key))].filter((item): item is LiveWindow => Boolean(item && item.entityId === entityId))
             : [...this.windows.values()].filter((item) => item.entityId === entityId);
         for (const live of targets) {
             const node = findNode(live.tree, cleanId);
@@ -163,7 +174,7 @@ export class ScriptUi {
     }
 
     entityOf(key: string): string {
-        return this.windows.get(key)?.entityId ?? "";
+        return this.windows.get(key)?.entityId ?? [...this.windows.values()].find((item) => item.key === key)?.entityId ?? "";
     }
 
     place(rect: DOMRect | null, visible: boolean): void {

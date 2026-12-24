@@ -2,6 +2,16 @@ import type { SceneData, SceneNode } from "../../types";
 import type { SceneMessage } from "../../sync/message";
 import type { SceneWorld } from "../../scene/world";
 import { applyPlayerData, readPlayerData } from "../host/data";
+import {
+    scriptAddLocal,
+    scriptAddLocalAsset,
+    scriptLocalAssets,
+    scriptLocalList,
+    scriptRemoveLocal,
+    scriptRemoveLocalAsset,
+    scriptUpdateLocal,
+    scriptUpdateLocalAsset,
+} from "../host/localApi";
 import { buildSnapshot } from "../host/snapshot";
 import type { ScriptRunHost } from "../host/types";
 import type { ScriptUi } from "../ui/host";
@@ -60,8 +70,16 @@ export function createRunHost(
         shownUi: (key) => bag.ui.shown(key || undefined, key ? undefined : node.id),
         localBag: () => bag.localBag(node.id),
         setLocalBag: (next) => bag.setLocalBag(node.id, next),
-        setData: (key, value) => applyPlayerData(key, value, false),
-        deleteData: (key) => applyPlayerData(key, null, true),
+        setData: (key, value) => applyPlayerData(key, value, false, node.id),
+        deleteData: (key) => applyPlayerData(key, null, true, node.id),
         getData: (key) => readPlayerData(key),
+        addLocalAsset: (asset) => scriptAddLocalAsset(asset),
+        updateLocalAsset: (id, patch) => scriptUpdateLocalAsset(id, patch),
+        removeLocalAsset: (id) => scriptRemoveLocalAsset(id),
+        localAssets: () => scriptLocalAssets(),
+        addLocal: (item) => scriptAddLocal(item, node.id),
+        updateLocal: (id, patch) => scriptUpdateLocal(id, patch),
+        removeLocal: (id) => scriptRemoveLocal(id),
+        localList: () => scriptLocalList(),
     };
 }

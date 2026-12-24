@@ -185,9 +185,60 @@ export interface ScenePose {
     yaw: number;
 }
 
-/** 角色 MapData.LianScene。姿态和自定义 data 写在一起。 */
+export type SharePerm = "whitelist" | "admin" | "anyone";
+export type ShareKind = "image" | "model" | "mesh" | "text" | "post";
+
+export const SHARE_KINDS: ShareKind[] = ["image", "model", "mesh", "text", "post"];
+export const MAX_SHARE_NODES = 16;
+export const MAX_SHARE_ASSETS = 16;
+/** 分享库解开后的 JSON 上限。超长直接忽略。 */
+export const MAX_SHARE_JSON = 96_000;
+/**
+ * 一次 `ChatRoomCharacterMapDataUpdate` 整包上限。
+ * 分享库按压缩后的长度计算。走路也会重发这份 MapData，所以比房间整包更严。
+ */
+export const MAX_SHARE_PACKET_BYTES = 24_000;
+export const MAX_LOCAL_NODES = 16;
+export const MAX_LOCAL_ASSETS = 16;
+
+/** 房管撤销的分享项。合成时名单上的项直接忽略。 */
+export interface ShareRevoke {
+    member: number;
+    assets?: string[];
+    nodes?: string[];
+}
+
+/** 玩家分享或脚本本地的一条节点。 */
+export interface OwnedNode {
+    id: string;
+    sceneId: string;
+    name?: string;
+    kind: ShareKind;
+    asset?: string;
+    position: Vec3;
+    rotation: Vec3;
+    scale: Vec3;
+    facing?: ImageFacing;
+    role?: NodeRole;
+    shape?: MeshShape;
+    material?: MeshMaterial;
+    materialType?: MaterialType;
+    shaderRef?: string;
+    textStyle?: TextLook;
+    maps?: ShaderParam[];
+    script?: string;
+    scriptMaps?: ScriptParam[];
+}
+
+/** 角色 MapData.LianScene。姿态、脚本 data 和分享库写在一起。分享库保存时收成 pack。 */
 export interface CharacterLianScene extends ScenePose {
     data?: Record<string, unknown>;
+    /** 压缩后的分享库。有这项时以它为准。 */
+    pack?: string;
+    /** 解开后的分享库哈希。 */
+    hash?: string;
+    assets?: SceneAsset[];
+    share?: OwnedNode[];
 }
 
 /** 入口。朝向是 rotation.y。 */
@@ -270,6 +321,16 @@ export interface RoomBook {
     scenes: SceneSlot[];
     /** 解开后的完整内容哈希。网址场景算的是下载后的正文，不是地址本身。 */
     hash?: string;
+    /** 谁可以添加分享节点。缺省是房间白名单。 */
+    sharePerm?: SharePerm;
+    /** 允许的分享节点类型。缺省全部允许。 */
+    shareKinds?: ShareKind[];
+    /** 是否允许个人资产库。缺省允许。 */
+    shareLibrary?: boolean;
+    /** 是否允许分享节点挂脚本。缺省允许。 */
+    shareScripts?: boolean;
+    /** 房管撤销的分享项。 */
+    shareRevoked?: ShareRevoke[];
 }
 
 export const MAX_SCENES = 16;
@@ -343,6 +404,10 @@ export function defaultMaterial(): MeshMaterial {
 /** 图片默认不染色，受光时偏哑光，避免把原图变成金属。 */
 export function defaultImageMaterial(): MeshMaterial {
     return { color: "#ffffff", roughness: 1, metalness: 0, emissive: "#000000" };
+}
+
+export function isShareKind(kind: string): kind is ShareKind {
+    return kind === "image" || kind === "model" || kind === "mesh" || kind === "text" || kind === "post";
 }
 
 export function emptyScene(): SceneData {

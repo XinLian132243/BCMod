@@ -66,6 +66,14 @@ export interface ScriptRunHost {
     setData: (key: string, value: unknown) => void;
     deleteData: (key: string) => void;
     getData: (key: string) => unknown;
+    addLocalAsset: (asset: unknown) => unknown;
+    updateLocalAsset: (id: string, patch: unknown) => boolean;
+    removeLocalAsset: (id: string) => void;
+    localAssets: () => unknown;
+    addLocal: (node: unknown) => unknown;
+    updateLocal: (id: string, patch: unknown) => boolean;
+    removeLocal: (id: string) => void;
+    localList: () => unknown;
 }
 
 export interface ScriptUiCall {

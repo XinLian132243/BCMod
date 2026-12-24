@@ -1,4 +1,4 @@
-import { readLianScene } from "./pose";
+import { readLianScene } from "./characterMap";
 import { localSceneReady } from "./mapRestore";
 
 /** 进房后若一直没有 LianScene，等到这个时间再视为数据已就绪。 */
@@ -68,6 +68,17 @@ export function markMapDataReady(member: number): void {
 export function characterDataReady(member: number): boolean {
     if (!Number.isFinite(member) || member <= 0) return false;
     return seen.get(member)?.ready === true;
+}
+
+/** 本机和房间里其他人都已就绪后，合成场景里的分享节点才算齐。 */
+export function roomShareReady(): boolean {
+    if (!localSceneReady()) return false;
+    if (typeof ChatRoomCharacter === "undefined") return false;
+    for (const character of ChatRoomCharacter) {
+        if (character.MemberNumber == null || character.IsPlayer()) continue;
+        if (!characterDataReady(character.MemberNumber)) return false;
+    }
+    return true;
 }
 
 export function clearDataReady(): void {
