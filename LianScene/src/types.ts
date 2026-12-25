@@ -388,6 +388,14 @@ export const MAX_SCRIPT_ARRAY = 16;
 export const MAX_SCRIPT_URL = 500;
 /** 当前玩家 LianScene.data 最多这么多项。 */
 export const MAX_SCRIPT_DATA = 32;
+/** 脚本数据、本机 local、Hidden 参数里单个字符串的上限。 */
+export const MAX_SCRIPT_TEXT = 4000;
+/** 一条 LianScene Hidden 消息 JSON 正文上限。脚本消息仍按聊天 Content 的 2000。 */
+export const MAX_SCRIPT_MESSAGE = 2000;
+/** 一项大数据同步正文上限。宿主按协议包上限分段，不走脚本消息的 2000。 */
+export const MAX_SCRIPT_BIG = 16000;
+/** 大数据每一段在首次发送之后最多再重试这么多次。 */
+export const MAX_BIG_RETRY = 4;
 
 export function isEntityKind(kind: NodeKind): boolean {
     return kind === "image" || kind === "model" || kind === "mesh" || kind === "text";

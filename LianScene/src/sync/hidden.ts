@@ -1,4 +1,4 @@
-import { readSceneMessage, type SceneMessage } from "./message";
+import { readSceneMessage, type SceneMessage } from "./envelope";
 import { readWalk } from "./walk";
 import { readShareRevoke, type ShareRevokeNotice } from "./shareNotice";
 

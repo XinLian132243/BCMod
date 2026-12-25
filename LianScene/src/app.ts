@@ -18,7 +18,8 @@ import { ensureLocalScene, pauseLocalSceneVisit, syncLocalSceneHold } from "./sy
 import { clearDataOwners, releaseGonePlayerData } from "./script/host/dataOwners";
 import { readPose, writeLocalPose } from "./sync/pose";
 import { requestWalk } from "./sync/walk";
-import type { SceneMessage } from "./sync/message";
+import type { SceneMessage } from "./sync/envelope";
+import { clearNet, pumpNet, receiveSceneMessage as enqueueIncoming } from "./sync/net";
 import { emptyBook, MAX_ROOM_PACKET_BYTES, type RoomBook, type SceneData } from "./types";
 import { clearShareLayer, mergePlayScene, mergeRoomEditScene, parseOwnedId, readSelfShare } from "./document/mergeScene";
 import { clearLocalShare, clearShareMemory, cloneShareBag, incomingShareBag, writeLocalShare } from "./sync/ownedNodes";
@@ -605,7 +606,12 @@ export class SceneApp {
 
     /** 只处理 ChatRoomMessageProcessHidden 送来的 LianScene 消息。公屏 Action / Activity 不进 onMessage。 */
     receiveSceneMessage(message: SceneMessage): void {
-        this.play.receive(message);
+        enqueueIncoming(message);
+    }
+
+    /** 先交出收到的消息，再按剩余额度发送。后台帧也要跑，否则 Hidden 会停在队列里。 */
+    pumpMessages(): void {
+        pumpNet((message) => this.play.receive(message));
     }
 
     private onPersonAction(member: number, action: "open" | "move" | "info" | "whisper"): void {
@@ -996,6 +1002,7 @@ export class SceneApp {
         clearShareMemory();
         clearShareLayer();
         clearDataOwners();
+        clearNet();
         pauseLocalSceneVisit();
         this.askingRoom = false;
         hideRoomCreateButton();
@@ -1015,7 +1022,7 @@ export class SceneApp {
             okText: t("pref.allow"),
         }).then((ok) => {
             this.askingRoom = false;
-            if ((ChatRoomData?.Name ?? "") !== room) return;
+            if (!this.playReady() || (ChatRoomData?.Name ?? "") !== room) return;
             if (ok) allowCurrentRoom();
             else denyCurrentRoomVisit();
         });

@@ -13,6 +13,7 @@ export interface LiveWindow {
     dragX: number | null;
     dragY: number | null;
     paintKey: string;
+    canvases: Map<string, HTMLCanvasElement>;
 }
 
 export interface PanelDrag {

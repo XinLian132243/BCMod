@@ -22,7 +22,7 @@ export interface ScriptDecl {
 }
 
 const RESERVED = new Set([
-    "onNear", "onClick", "onMenu", "onTick", "onUi", "onMessage", "onPlayerJoin", "onPlayerLeave", "menuItems", "uiTree",
+    "onNear", "onClick", "onMenu", "onTick", "onUi", "onMessage", "onBigData", "onPlayerJoin", "onPlayerLeave", "menuItems", "uiTree",
     "LSScene", "LSCharacter", "LSPlayer", "LSChatRoom", "LSUi", "LSEvent",
 ]);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;

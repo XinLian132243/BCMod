@@ -550,6 +550,7 @@ export class EditorPanel {
     }
 
     setEditing(editing: boolean, admin: boolean): void {
+        const leaving = this.editing && !editing;
         this.editing = editing;
         this.root.style.display = editing ? "" : "none";
         if (editing) {
@@ -570,7 +571,7 @@ export class EditorPanel {
             this.usageDirty = true;
             this.usageDue = 0;
             this.moreMenu.style.display = "none";
-            dismissConfirm();
+            if (leaving) dismissConfirm();
             this.listKey = "";
             this.inspectorKey = "";
             this.assetKey = "";

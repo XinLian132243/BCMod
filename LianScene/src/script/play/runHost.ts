@@ -1,5 +1,6 @@
 import type { SceneData, SceneNode } from "../../types";
-import type { SceneMessage } from "../../sync/message";
+import type { BigDataHub } from "../../sync/bigData";
+import type { SceneMessage } from "../../sync/envelope";
 import type { SceneWorld } from "../../scene/world";
 import { applyPlayerData, readPlayerData } from "../host/data";
 import {
@@ -24,6 +25,7 @@ export interface RunHostBag {
     toast(text: string): void;
     localBag(entityId: string): Record<string, unknown>;
     setLocalBag(entityId: string, bag: Record<string, unknown>): void;
+    bigData: BigDataHub;
 }
 
 export function createRunHost(
@@ -68,11 +70,19 @@ export function createRunHost(
         closeUi: (key) => bag.ui.close(key || undefined, key ? undefined : node.id),
         patchUi: (id, fields, key) => bag.ui.patch(id, fields, key || undefined, node.id),
         shownUi: (key) => bag.ui.shown(key || undefined, key ? undefined : node.id),
+        lineUi: (id, x1, y1, x2, y2, color) => bag.ui.line(node.id, id, x1, y1, x2, y2, color),
+        clearCanvas: (id) => bag.ui.clearCanvas(node.id, id),
+        confirmUi: (id, text, alert) => bag.ui.confirm(node.id, ui?.key ?? "", id, text, alert),
         localBag: () => bag.localBag(node.id),
         setLocalBag: (next) => bag.setLocalBag(node.id, next),
         setData: (key, value) => applyPlayerData(key, value, false, node.id),
         deleteData: (key) => applyPlayerData(key, null, true, node.id),
         getData: (key) => readPlayerData(key),
+        setBigData: (key, text) => bag.bigData.set(node.id, key, text),
+        getBigData: (key) => bag.bigData.own(node.id, key),
+        getMemberBigData: (member, key) => bag.bigData.get(node.id, member, key),
+        requestBigData: (member, key) => bag.bigData.request(node.id, member, key, nowMs()),
+        deleteBigData: (key) => bag.bigData.deleteKey(node.id, key),
         addLocalAsset: (asset) => scriptAddLocalAsset(asset),
         updateLocalAsset: (id, patch) => scriptUpdateLocalAsset(id, patch),
         removeLocalAsset: (id) => scriptRemoveLocalAsset(id),

@@ -40,7 +40,6 @@ export function fitCanvas(canvas: HTMLCanvasElement): void {
     canvas.style.maxHeight = "100%";
     canvas.style.width = "auto";
     canvas.style.height = "auto";
-    canvas.style.objectFit = "contain";
 }
 
 export function refreshImages(root: HTMLElement, host: ScriptUiHost): void {
@@ -65,17 +64,16 @@ export function sizeImages(root: HTMLElement): void {
         const h = frame.dataset.h ? Number(frame.dataset.h) : NaN;
         const sizedW = Number.isFinite(w) && w > 0;
         const sizedH = Number.isFinite(h) && h > 0;
-        frame.style.flex = "0 0 auto";
-        frame.style.alignSelf = "flex-start";
         frame.style.minWidth = "0";
         frame.style.minHeight = "0";
         frame.style.maxWidth = "100%";
-        frame.style.width = sizedW ? `${Math.max(24, Math.round(w * boxW))}px` : "";
-        frame.style.height = sizedH ? `${Math.max(24, Math.round(h * boxH))}px` : "";
-        frame.style.maxHeight = sizedH ? "" : `${capH}px`;
+        if (sizedW) frame.style.width = `${Math.max(24, Math.round(w * boxW))}px`;
+        if (sizedH) frame.style.height = `${Math.max(24, Math.round(h * boxH))}px`;
+        const capped = !sizedH && !frame.style.height;
+        frame.style.maxHeight = capped ? `${capH}px` : "";
         const canvas = frame.querySelector("canvas");
         if (!(canvas instanceof HTMLCanvasElement)) continue;
         fitCanvas(canvas);
-        if (!sizedH) canvas.style.maxHeight = `${capH}px`;
+        if (capped) canvas.style.maxHeight = `${capH}px`;
     }
 }

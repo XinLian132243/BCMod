@@ -1,4 +1,5 @@
 import { isRecord } from "../document/json";
+import { MAX_SCRIPT_TEXT } from "../types";
 
 const DANGEROUS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -13,9 +14,9 @@ export interface JsonCleanOptions {
 
 /** 把脚本能带的值收成可同步的 JSON。超出层数、长度或危险键的部分丢掉。 */
 export function cleanJsonValue(value: unknown, depth: number, options: JsonCleanOptions = {}): unknown {
-    const maxItems = options.maxItems ?? 16;
+    const maxItems = options.maxItems ?? 32;
     const maxDepth = options.maxDepth ?? 4;
-    const maxText = options.maxText ?? 200;
+    const maxText = options.maxText ?? MAX_SCRIPT_TEXT;
     const maxName = options.maxName ?? 32;
     const blockDangerous = options.blockDangerous !== false;
     if (value == null) return null;

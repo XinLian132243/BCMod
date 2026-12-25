@@ -6,6 +6,7 @@ import { clearLocalSceneHold } from "./sync/mapRestore";
 import { clearShareMemory } from "./sync/ownedNodes";
 import { clearShareLayer } from "./document/mergeScene";
 import { clearDataOwners } from "./script/host/dataOwners";
+import { clearNet, noteServerSend } from "./sync/net";
 
 declare global {
     function ChatRoomCharacterViewRightClick(event: PointerEvent): void;
@@ -13,10 +14,26 @@ declare global {
 
 export function install(app: SceneApp, mod: ModSDKModAPI): void {
     mod.hookFunction("DrawProcess", 10, (args, next) => {
+        app.pumpMessages();
         const result = next(args);
         app.refreshChrome();
+        app.pumpMessages();
         return result;
     });
+    if (typeof GameRunBackground === "function") {
+        mod.hookFunction("GameRunBackground", 10, (args, next) => {
+            const result = next(args);
+            app.pumpMessages();
+            return result;
+        });
+    }
+    if (typeof ServerSend === "function") {
+        mod.hookFunction("ServerSend", 10, (args, next) => {
+            const result = next(args);
+            noteServerSend();
+            return result;
+        });
+    }
     mod.hookFunction("DrawRoomBackground", 10, (args, next) => {
         if (app.paintFlatBackground(args[1], args[2])) return;
         return next(args);
@@ -85,6 +102,7 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
             clearShareMemory();
             clearShareLayer();
             clearDataOwners();
+            clearNet();
             return next(args);
         });
     }

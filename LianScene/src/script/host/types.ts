@@ -8,6 +8,7 @@ export interface ScriptCharacter {
     member: number;
     name: string;
     nickname: string;
+    labelColor: string;
     gender: string;
     x: number;
     y: number;
@@ -61,11 +62,19 @@ export interface ScriptRunHost {
     closeUi: (key: string) => void;
     patchUi: (id: string, fields: unknown, key: string) => void;
     shownUi: (key: string) => boolean;
+    lineUi: (id: string, x1: number, y1: number, x2: number, y2: number, color: string) => void;
+    clearCanvas: (id: string) => void;
+    confirmUi: (id: string, text: string, alert: boolean) => void;
     localBag: () => Record<string, unknown>;
     setLocalBag: (bag: Record<string, unknown>) => void;
     setData: (key: string, value: unknown) => void;
     deleteData: (key: string) => void;
     getData: (key: string) => unknown;
+    setBigData: (key: string, text: string) => boolean;
+    getBigData: (key: string) => string;
+    getMemberBigData: (member: number, key: string) => string;
+    requestBigData: (member: number, key: string) => boolean;
+    deleteBigData: (key: string) => void;
     addLocalAsset: (asset: unknown) => unknown;
     updateLocalAsset: (id: string, patch: unknown) => boolean;
     removeLocalAsset: (id: string) => void;
@@ -84,6 +93,12 @@ export interface ScriptUiCall {
 export interface ScriptMessageCall {
     from: number;
     params: unknown;
+}
+
+export interface ScriptBigDataCall {
+    from: number;
+    key: string;
+    text: string;
 }
 
 export function emptyEvent(): ScriptEvent {

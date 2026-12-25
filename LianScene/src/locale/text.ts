@@ -280,6 +280,7 @@ export const messages = {
     "ui.emptyText": { zh: "空", en: "Empty" },
     "ui.deleteBody": { zh: "会清掉插件写在这个房间里的全部场景，然后回到横排。", en: "This clears every scene this plugin stored in the room, then returns to the classic lineup." },
     "ui.cancel": { zh: "取消", en: "Cancel" },
+    "ui.ok": { zh: "确定", en: "OK" },
     "ui.close": { zh: "关闭", en: "Close" },
     "ui.packet": { zh: "房间更新整包 {used} / {max} 字节，按压缩后的长度计算", en: "Whole room update {used} / {max} bytes, counted after compression" },
     "ui.sharePacket": { zh: "个人节点整包 {used} / {max} 字节，按压缩后的长度计算", en: "Personal node update {used} / {max} bytes, counted after compression" },

@@ -1,4 +1,4 @@
-import type { CharacterLianScene, ScenePose } from "../types";
+import { MAX_SHARE_PACKET_BYTES, type CharacterLianScene, type ScenePose } from "../types";
 import {
     readData,
     readLianScene,
@@ -8,6 +8,7 @@ import {
     writeSceneLocal,
 } from "./characterMap";
 import { publishCharacterMap } from "./mapPublish";
+import { shareUpdateBytes } from "./packet";
 
 export { readData, readLianScene, readPose };
 
@@ -17,7 +18,12 @@ export function writeLocalPose(pose: ScenePose): void {
 }
 
 export function writeLocalData(data: Record<string, unknown> | undefined): void {
+    const previous = readLianScene(Player.MapData)?.data;
     writeDataLocal(data);
+    if (Player.MapData && shareUpdateBytes(Player.MapData) > MAX_SHARE_PACKET_BYTES) {
+        writeDataLocal(previous);
+        return;
+    }
     publishCharacterMap();
 }
 

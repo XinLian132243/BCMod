@@ -1,18 +1,16 @@
+import {
+    buildScenePacket,
+    packScenePayload,
+    protocolMark,
+    readSceneMessage,
+    SCENE_MESSAGE,
+    type SceneMessage,
+} from "./envelope";
 import { sendHiddenPacket } from "./hiddenOut";
-import { cleanJsonValue } from "./jsonValue";
+import type { SendClass } from "./sendQueue";
 
-/** 聊天室 Hidden 消息的专用 Content。BC 的 Type 不能另开一种。 */
-export const SCENE_MESSAGE = "LianScene";
-const PAYLOAD_TAG = "LianScene";
-const MAX_PAYLOAD = 1200;
-const RECEIVE_LIMIT = 8;
-const RECEIVE_WINDOW = 1000;
-
-export interface SceneMessage {
-    from: number;
-    target: number;
-    params: unknown;
-}
+export { readSceneMessage, SCENE_MESSAGE, type SceneMessage };
+export { isBigDataProtocol } from "./envelope";
 
 /** 发给房间里的一名玩家。对方没开插件时收不到脚本回调。 */
 export function sendSceneMessage(member: number, params: unknown): boolean {
@@ -26,73 +24,19 @@ export function sendSceneMessageAll(params: unknown): boolean {
     return sendHidden(0, params);
 }
 
-/** 只从 ChatRoomMessageProcessHidden 的 Hidden 消息里读 LianScene 专用消息。Action / Activity 不走这里。 */
-export function readSceneMessage(data: ServerChatRoomMessage | undefined, self: number): SceneMessage | null {
-    if (!data || data.Type !== "Hidden" || data.Content !== SCENE_MESSAGE) return null;
-    if (typeof data.Sender !== "number" || !Number.isFinite(data.Sender)) return null;
-    const target = typeof data.Target === "number" && Number.isFinite(data.Target) ? data.Target : 0;
-    if (target && target !== self) return null;
-    return {
-        from: data.Sender,
-        target,
-        params: readPayload(data.Dictionary),
-    };
-}
-
 function sendHidden(target: number, params: unknown): boolean {
-    if (!Player || typeof Player.MemberNumber !== "number") return false;
-    const text = packPayload(params);
+    const text = packScenePayload(params);
     if (text == null) return false;
-    const packet: ServerChatRoomMessage = {
-        Content: SCENE_MESSAGE,
-        Type: "Hidden",
-        Dictionary: [
-            { SourceCharacter: Player.MemberNumber },
-            { Tag: PAYLOAD_TAG, Text: text },
-        ],
-    };
-    if (target) packet.Target = target;
-    return sendHiddenPacket(packet);
+    const packet = buildScenePacket(text, target);
+    if (!packet) return false;
+    return sendHiddenPacket(packet, sendClassOf(params, target));
 }
 
-/** 每秒最多收下这么多条 LianScene 专用消息。 */
-export function createReceiveGate(): (now: number) => boolean {
-    let times: number[] = [];
-    return (now) => {
-        times = times.filter((time) => now - time < RECEIVE_WINDOW);
-        if (times.length >= RECEIVE_LIMIT) return false;
-        times.push(now);
-        return true;
-    };
-}
-
-function packPayload(params: unknown): string | null {
-    const clean = cleanJsonValue(params === undefined ? {} : params, 0);
-    if (clean === undefined) return null;
-    try {
-        const text = JSON.stringify(clean);
-        if (!text || text.length > MAX_PAYLOAD) return null;
-        return text;
-    } catch {
-        return null;
-    }
-}
-
-function readPayload(dictionary: ChatMessageDictionary | undefined): unknown {
-    if (!Array.isArray(dictionary)) return {};
-    for (const entry of dictionary) {
-        if (!entry || typeof entry !== "object") continue;
-        const record = entry as { Tag?: unknown; Text?: unknown };
-        if (record.Tag !== PAYLOAD_TAG || typeof record.Text !== "string") continue;
-        try {
-            const parsed = JSON.parse(record.Text) as unknown;
-            const clean = cleanJsonValue(parsed, 0);
-            return clean === undefined ? {} : clean;
-        } catch {
-            return {};
-        }
-    }
-    return {};
+function sendClassOf(params: unknown, target: number): SendClass {
+    const mark = protocolMark(params);
+    if (mark === "c") return target ? "normal" : "bulk";
+    if (mark === "n" || mark === "w" || mark === "a") return "high";
+    return "normal";
 }
 
 function inRoom(member: number): boolean {

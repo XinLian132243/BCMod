@@ -1,6 +1,7 @@
 import { t } from "../../locale";
 import { isEntityKind, type SceneData, type SceneNode } from "../../types";
-import { createReceiveGate, type SceneMessage } from "../../sync/message";
+import { BigDataHub, isBigDataProtocol, type BigDataDelivery } from "../../sync/bigData";
+import type { SceneMessage } from "../../sync/envelope";
 import type { SceneWorld } from "../../scene/world";
 import { ScriptUi } from "../ui/host";
 import { loadScriptVm, runScript, scriptHas, scriptVmReady, type ScriptMenuItem } from "../vm";
@@ -9,6 +10,7 @@ import { memberDiff, roomMembers } from "./presence";
 import { createRunHost } from "./runHost";
 import { nowMs, ScriptToast } from "./toast";
 import { dropLocalOwnedBy } from "../../sync/localBag";
+import { dropPlayNet } from "../../sync/net";
 import { releaseGonePlayerData } from "../host/dataOwners";
 
 export interface ScriptPlayHost {
@@ -31,7 +33,7 @@ export class ScriptPlay {
     private readonly ui: ScriptUi;
     private readonly nearInside = new Map<string, boolean>();
     private readonly locals = new Map<string, Record<string, unknown>>();
-    private readonly allowMessage = createReceiveGate();
+    private readonly bigData = new BigDataHub();
     private readonly toast = new ScriptToast();
     private knownMembers: Set<number> | null = null;
     private liveIds = new Set<string>();
@@ -58,6 +60,8 @@ export class ScriptPlay {
     hide(): void {
         this.ui.hide();
         this.locals.clear();
+        this.bigData.clear();
+        dropPlayNet();
         this.knownMembers = null;
         this.liveIds.clear();
     }
@@ -101,10 +105,12 @@ export class ScriptPlay {
     }
 
     tick(scene: SceneData): void {
-        if (!this.host.playReady() || !scriptVmReady()) return;
-        const pose = this.host.selfPose();
-        this.syncMembers(scene);
+        if (!this.host.playReady()) return;
+        if (scriptVmReady()) this.syncMembers(scene);
         this.dropMissing(scene);
+        this.bigData.pump(nowMs());
+        if (!scriptVmReady()) return;
+        const pose = this.host.selfPose();
         for (const node of scene.nodes) {
             if (!isEntityKind(node.kind) || !node.scriptSource?.trim()) continue;
             const source = node.scriptSource;
@@ -141,8 +147,12 @@ export class ScriptPlay {
     }
 
     receive(message: SceneMessage): void {
-        if (!this.host.playReady() || !scriptVmReady()) return;
-        if (!this.allowMessage(nowMs())) return;
+        if (!this.host.playReady()) return;
+        if (isBigDataProtocol(message.params)) {
+            this.receiveBigData(message);
+            return;
+        }
+        if (!scriptVmReady()) return;
         const scene = this.host.viewScene();
         if (!scene) return;
         for (const node of scene.nodes) {
@@ -150,6 +160,17 @@ export class ScriptPlay {
             if (!scriptHas(node.scriptSource, "onMessage")) continue;
             this.runNode(scene, node, "onMessage", undefined, "", undefined, message);
         }
+    }
+
+    private receiveBigData(message: SceneMessage): void {
+        const delivery = this.bigData.receive(message, nowMs());
+        if (!delivery) return;
+        const scene = this.host.viewScene();
+        if (!scene) return;
+        const node = scene.nodes.find((item) => item.id === delivery.nodeId);
+        if (!scriptVmReady() || !node || !isEntityKind(node.kind) || !node.scriptSource?.trim()) return;
+        if (!scriptHas(node.scriptSource, "onBigData")) return;
+        this.runNode(scene, node, "onBigData", undefined, "", undefined, undefined, true, delivery);
     }
 
     private openMenu(node: SceneNode, items: ScriptMenuItem[]): void {
@@ -175,6 +196,7 @@ export class ScriptPlay {
             gone.add(id);
             this.ui.close(undefined, id);
             this.locals.delete(id);
+            this.bigData.dropNode(id);
             this.nearInside.delete(id);
             if (this.menu?.nodeId === id) {
                 this.menu = null;
@@ -225,6 +247,8 @@ export class ScriptPlay {
         label = "",
         ui?: { id: string; value: string | number | boolean; key: string },
         message?: SceneMessage,
+        refresh = true,
+        bigData?: BigDataDelivery,
     ): { menus: ScriptMenuItem[]; ok: boolean; value: unknown } {
         const source = node.scriptSource ?? "";
         if (!source.trim() || !scriptVmReady()) return { menus: [], ok: false, value: undefined };
@@ -238,9 +262,10 @@ export class ScriptPlay {
                 if (Object.keys(bag).length) this.locals.set(id, bag);
                 else this.locals.delete(id);
             },
-        }, scene, node, hook, entry, label, ui, message), entry, ui ? { id: ui.id, value: ui.value } : undefined, message ? { from: message.from, params: message.params } : undefined);
+            bigData: this.bigData,
+        }, scene, node, hook, entry, label, ui, message), entry, ui ? { id: ui.id, value: ui.value } : undefined, message ? { from: message.from, params: message.params } : undefined, bigData ? { from: bigData.from, key: bigData.key, text: bigData.text } : undefined);
         if (!result.ok && result.error) this.host.panelMessage(t("msg.scriptFail", { line: result.error }));
-        if (hook !== "uiTree" && hook !== "menuItems") this.refreshTree(scene, node);
+        if (refresh && hook !== "uiTree" && hook !== "menuItems") this.refreshTree(scene, node);
         return { menus: result.menus, ok: result.ok, value: result.value };
     }
 
@@ -255,6 +280,12 @@ export class ScriptPlay {
         const entityId = this.ui.entityOf(key);
         const node = scene?.nodes.find((item) => item.id === entityId);
         if (!scene || !node) return;
-        this.runNode(scene, node, "onUi", undefined, "", { id, value, key });
+        if (id === "alert") return;
+        if (id === "close" && !scriptHas(node.scriptSource ?? "", "onUi")) {
+            this.ui.close(undefined, entityId);
+            return;
+        }
+        const drawing = typeof value === "string" && this.ui.hasCanvas(key, id);
+        this.runNode(scene, node, "onUi", undefined, "", { id, value, key }, undefined, !drawing);
     }
 }

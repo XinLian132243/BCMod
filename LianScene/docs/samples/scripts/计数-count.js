@@ -33,12 +33,12 @@ function uiTree() {
         x: 0.08, y: 0.12, w: 0.42, h: 0.48,
         title: title,
         children: [
-            { type: "row", gap: 10, children: [
-                { type: "image", url: iconUrl, w: 0.16, h: 0.22 },
+            { type: "row", gap: 10, place: "center", children: [
+                { type: "image", url: iconUrl, wide: 72, high: 72, fit: "cover" },
                 { type: "col", gap: 8, children: [
                     { type: "text", text: me ? me.name : "客人" },
                     { type: "text", id: "num", text: "当前 " + savedCount() },
-                    { type: "row", gap: 8, children: [
+                    { type: "row", gap: 8, wrap: true, children: [
                         { type: "button", id: "minus", label: "减一" },
                         { type: "button", id: "plus", label: "加一" },
                         { type: "button", id: "leave", label: "离开" }
@@ -50,7 +50,7 @@ function uiTree() {
 }
 
 function onUi(id) {
-    if (id === "leave") {
+    if (id === "leave" || id === "close") {
         LSUi.close("count");
         return;
     }

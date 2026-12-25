@@ -29,6 +29,7 @@ export function inject(
             if (!data || !name || !Object.prototype.hasOwnProperty.call(data, name)) return null;
             return data[name];
         },
+        getBigData: (member, key) => host.getMemberBigData(Number(member) || 0, String(key ?? "")),
     });
     bind(vm, "LSPlayer", {
         walkTo: (x, z) => host.walkTo(Number(x), Number(z)),
@@ -39,6 +40,10 @@ export function inject(
         setData: (key, value) => host.setData(String(key ?? ""), value),
         deleteData: (key) => host.deleteData(String(key ?? "")),
         getData: (key) => host.getData(String(key ?? "")),
+        setBigData: (key, text) => host.setBigData(String(key ?? ""), String(text ?? "")),
+        getBigData: (key) => host.getBigData(String(key ?? "")),
+        deleteBigData: (key) => host.deleteBigData(String(key ?? "")),
+        requestBigData: (member, key) => host.requestBigData(Number(member), String(key ?? "")),
         getLocal: (key) => readLocalValue(host.localBag(), String(key ?? "")),
         setLocal: (key, value) => host.setLocalBag(writeLocalValue(host.localBag(), String(key ?? ""), value, false)),
         deleteLocal: (key) => host.setLocalBag(writeLocalValue(host.localBag(), String(key ?? ""), null, true)),
@@ -50,6 +55,10 @@ export function inject(
         close: (key) => host.closeUi(typeof key === "string" ? key : ""),
         patch: (id, fields, key) => host.patchUi(String(id ?? ""), fields, typeof key === "string" ? key : ""),
         shown: (key) => host.shownUi(typeof key === "string" ? key : ""),
+        line: (id, x1, y1, x2, y2, color) => host.lineUi(String(id ?? ""), Number(x1), Number(y1), Number(x2), Number(y2), String(color ?? "")),
+        clearCanvas: (id) => host.clearCanvas(String(id ?? "")),
+        alert: (text) => host.confirmUi("alert", String(text ?? ""), true),
+        confirm: (id, text) => host.confirmUi(String(id ?? ""), String(text ?? ""), false),
     });
     bind(vm, "LSChatRoom", {
         sendAction: (text) => budget.action(String(text ?? "")),

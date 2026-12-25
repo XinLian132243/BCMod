@@ -8,6 +8,7 @@ export {
     type ScriptEvent,
     type ScriptLook,
     type ScriptMenuItem,
+    type ScriptBigDataCall,
     type ScriptMessageCall,
     type ScriptRunHost,
     type ScriptSnapshot,

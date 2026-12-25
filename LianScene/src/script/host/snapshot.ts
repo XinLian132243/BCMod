@@ -56,13 +56,14 @@ function roomBookView(): unknown {
 function characterOf(character: Character, world: SceneWorld): ScriptCharacter {
     const mine = character.IsPlayer();
     const pose = mine ? world.local : readPose(character.MapData);
-    const saved = readLianScene(character.MapData);
+    const saved = readLianScene(mine ? Player.MapData : character.MapData);
     const blind = typeof Player.GetBlindLevel === "function" ? Player.GetBlindLevel() : 0;
     const hideLook = !mine && blind >= 1;
     return {
         member: character.MemberNumber ?? 0,
         name: character.Name ?? "",
         nickname: CharacterNickname(character) || "",
+        labelColor: typeof CommonIsColor === "function" && CommonIsColor(character.LabelColor) ? character.LabelColor : "White",
         gender: genderOf(character),
         x: pose?.x ?? 0,
         y: pose?.y ?? 0,

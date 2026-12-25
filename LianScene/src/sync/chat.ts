@@ -3,7 +3,8 @@ import { sendRoomChat } from "./transport";
 
 /** 脚本代发的公屏 Action / Activity，以及 Hidden 专用消息。发送者固定为当前玩家。 */
 
-const SEND_LIMIT = 2;
+const CHAT_SEND_LIMIT = 2;
+const HIDDEN_SEND_LIMIT = 6;
 
 export function clipChat(text: string): string {
     const clean = text.trim();
@@ -42,13 +43,13 @@ export function createSendBudget(): {
     let chatUsed = 0;
     let hiddenUsed = 0;
     const takeChat = (send: () => boolean): boolean => {
-        if (chatUsed >= SEND_LIMIT) return false;
+        if (chatUsed >= CHAT_SEND_LIMIT) return false;
         if (!send()) return false;
         chatUsed += 1;
         return true;
     };
     const takeHidden = (send: () => boolean): boolean => {
-        if (hiddenUsed >= SEND_LIMIT) return false;
+        if (hiddenUsed >= HIDDEN_SEND_LIMIT) return false;
         if (!send()) return false;
         hiddenUsed += 1;
         return true;

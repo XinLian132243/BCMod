@@ -34,7 +34,7 @@ export function mountWindow(
     document.head.append(style);
     head.append(title, close);
     root.append(head, body);
-    const live: LiveWindow = { key, entityId, tree, root, head, title, body, style, order, dragX: null, dragY: null, paintKey: "" };
+    const live: LiveWindow = { key, entityId, tree, root, head, title, body, style, order, dragX: null, dragY: null, paintKey: "", canvases: new Map() };
     close.addEventListener("pointerdown", (event) => {
         if (event.button !== 0) return;
         event.preventDefault();

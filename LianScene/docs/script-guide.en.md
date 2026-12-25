@@ -11,13 +11,14 @@ function onMenu(entry) {}
 function onTick() {}
 function onUi(id, value) {}
 function onMessage(member, params) {}
+function onBigData(member, key, text) {}
 function onPlayerJoin(member) {}
 function onPlayerLeave(member) {}
 function menuItems() { return []; }
 function uiTree() { return null; }
 ```
 
-`onNear` runs once when you enter the range, and can run again after you leave and come back. `onClick` runs when the entity is clicked. If the menu has items, the menu opens first, then `onMenu(entry)` runs. `onTick` runs on the play refresh. Buttons, inputs, sliders, and checks on a script panel run `onUi(id, value)`. A LianScene Hidden message runs `onMessage(member, params)`, where `member` is the sender and `params` is the payload. Public Action and Activity messages do not run this callback. `onPlayerJoin(member)` runs when someone enters the room. `onPlayerLeave(member)` runs when someone leaves. People already in the room when play starts do not get a join event. `uiTree()` returns a panel tree. While that panel is open, the host refreshes it after related callbacks, so `onTick` does not need to call `show` or `update`.
+`onNear` runs once when you enter the range, and can run again after you leave and come back. `onClick` runs when the entity is clicked. If the menu has items, the menu opens first, then `onMenu(entry)` runs. `onTick` runs on the play refresh. Buttons, inputs, sliders, and checks on a script panel run `onUi(id, value)`. A LianScene Hidden message runs `onMessage(member, params)`, where `member` is the sender and `params` is the payload. A completed big-data sync runs `onBigData(member, key, text)`. Public Action and Activity messages do not run this callback. `onPlayerJoin(member)` runs when someone enters the room. `onPlayerLeave(member)` runs when someone leaves. People already in the room when play starts do not get a join event. `uiTree()` returns a panel tree. While that panel is open, the host refreshes it after related callbacks, so `onTick` does not need to call `show` or `update`.
 
 Missing entries are not called. Do not write timers.
 
@@ -72,9 +73,9 @@ A script may have at most 24 parameters and 16 array items. Source length is not
 
 `LSScene`: mode, current room name `room`, entity names, kinds, positions, and the scene book this plugin stores on the room.
 
-`LSCharacter.list()`, `LSCharacter.self()`, `LSCharacter.get(member)`: member number, name, nickname, gender, position, facing, whether this is the current player, `ArousalSettings.Progress` (0 to 100), currently visible appearance, currently visible items, character `Pos`, and character `LianScene`.
+`LSCharacter.list()`, `LSCharacter.self()`, `LSCharacter.get(member)`: member number, name, nickname, name color `labelColor`, gender, position, facing, whether this is the current player, `ArousalSettings.Progress` (0 to 100), currently visible appearance, currently visible items, character `Pos`, and character `LianScene`. `labelColor` matches the scene nameplate: the character `LabelColor` when it is a valid color, otherwise `White`.
 
-`LSCharacter.online(member)`: whether that person is still in the room. `LSCharacter.dataReady(member)`: whether that player's `MapData.LianScene` is ready. After a reconnect to the same room, the person can appear before the data arrives; then `online` is true and `dataReady` is false. `LSCharacter.getData(member, key)`: read one item from that player's `MapData.LianScene.data`, or `null` if it is missing. Check `dataReady` before treating missing match data as a leave.
+`LSCharacter.online(member)`: whether that person is still in the room. `LSCharacter.dataReady(member)`: whether that player's `MapData.LianScene` is ready. After a reconnect to the same room, the person can appear before the data arrives; then `online` is true and `dataReady` is false. `LSCharacter.getData(member, key)`: read one item from that player's `MapData.LianScene.data`, or `null` if it is missing. `LSCharacter.getBigData(member, key)`: read the latest completed big-data body for that player and key, or an empty string. Check `dataReady` before treating missing match data as a leave.
 
 `LSEvent`: entity, entry, menu `label` and `entry`, current `CurrentTime`, and the current panel `uiKey`. When a dedicated message arrives, it also has sender `from`, `target` (0 for a room broadcast), and `params`. Join and leave events also have `member`.
 
@@ -92,9 +93,11 @@ Scripts also cannot see `window`, `Player`, `Character`, `ChatRoomCharacter`, `C
 
 `LSPlayer.setPose({ x, z, yaw })`: place the current player at that point.
 
-`LSPlayer.getData(key)`, `LSPlayer.setData(key, value)`, `LSPlayer.deleteData(key)`: read and write the current player's `MapData.LianScene.data`. `getData` returns `null` when the key is missing. This data syncs to other people in the room. When a node leaves the scene, keys only that node wrote are cleared. If another node still in the scene also wrote the same key, that key stays.
+`LSPlayer.getData(key)`, `LSPlayer.setData(key, value)`, `LSPlayer.deleteData(key)`: read and write the current player's `MapData.LianScene.data`. `getData` returns `null` when the key is missing. This data syncs to other people in the room. At most 32 keys. One string may be at most 4000 characters. Objects and arrays may be at most four levels deep, with at most 32 items per level. A write is refused when the whole character MapData would exceed 24000 bytes. When a node leaves the scene, keys only that node wrote are cleared. If another node still in the scene also wrote the same key, that key stays.
 
-`LSPlayer.getLocal(key)`, `LSPlayer.setLocal(key, value)`, `LSPlayer.deleteLocal(key)`: local only, stored per entity. Cleared when play stops or you leave the room. Other players cannot read it, and it is not saved. Use it for panel flags that do not need to sync.
+`LSPlayer.getBigData(key)`, `LSPlayer.setBigData(key, text)`, `LSPlayer.deleteBigData(key)`: read and write the current player's big data for that key. This is a sync mechanism. One key keeps only the latest body, at most 16000 characters. The host splits by the Hidden protocol packet limit, so one chunk usually holds the whole body. The first send goes to the whole room and costs the sender one slot. Missing chunks and requests are resent only to that player. Sends go through the shared queue and leave room for walking MapData and script messages. After the first send, each chunk may be retried at most 4 times. If the same key is still syncing, only the latest body is kept. `LSPlayer.requestBigData(member, key)`: ask that player for the current body, for late join or a missed sync. Read someone else's completed body with `LSCharacter.getBigData`. This data does not go into MapData, and it is cleared when play stops or you leave the room.
+
+`LSPlayer.getLocal(key)`, `LSPlayer.setLocal(key, value)`, `LSPlayer.deleteLocal(key)`: local only, stored per entity. At most 32 keys. One string may be at most 4000 characters. Cleared when play stops or you leave the room. Other players cannot read it, and it is not saved. Use it for panel flags that do not need to sync.
 
 `LSScene.addLocalAsset(asset)`, `LSScene.updateLocalAsset(id, patch)`, `LSScene.removeLocalAsset(id)`, `LSScene.localAssets()`: local personal assets. They stay on this machine and are not synced.
 
@@ -102,15 +105,19 @@ Scripts also cannot see `window`, `Player`, `Character`, `ChatRoomCharacter`, `C
 
 `LSUi.toast(text)`: a local overlay only you can see.
 
-`LSUi.show(tree)`: open a local panel. The panel belongs to the current entity. The same `tree.key` on that entity updates the panel in place. Different entities may reuse the same key. Different keys can stay open together, up to 4. If key is omitted, the current entity id is used. When the entity leaves the scene, its panels close immediately. Drag the title bar to move the panel. Closing and opening it again returns it to the position written by the script. Node types are `panel`, `row`, `col`, `grid`, `text`, `button`, `input`, `slider`, `check`, `image`, and `spacer`. `grid` uses `cols` for the column count, default 2, max 8. Buttons, inputs, sliders, and checks need an `id`. An image may use a scene asset `asset` or a `url`. URLs go through the download pipeline and the trust list. Nodes may set `color`, `background`, `font`, and `fontSize`. A panel may include a `css` string. CSS applies only inside that panel. A node may set `grow`: `0` means do not stretch, and a value above `0` shares leftover space. `wide` and `high` are pixel sizes. `w` and `h` are still fractions of the panel.
+`LSUi.alert(text)`: a local prompt with only OK. `LSUi.confirm(id, text)`: a local confirm prompt with OK and Cancel. After the choice, `onUi(id, value)` runs. OK is `true`. Cancel, the backdrop, or Escape is `false`. While the prompt is open, Escape only closes the prompt.
+
+`LSUi.show(tree)`: open a local panel. The panel belongs to the current entity. The same `tree.key` on that entity updates the panel in place. Different entities may reuse the same key. Different keys can stay open together, up to 4. If key is omitted, the current entity id is used. When the entity leaves the scene, its panels close immediately. Drag the title bar to move the panel across the whole room picture, including the character area on the right. Closing and opening it again returns it to the position written by the script. Node types are `panel`, `row`, `col`, `grid`, `text`, `button`, `input`, `slider`, `check`, `image`, `canvas`, and `spacer`. `grid` uses `cols` for the column count, default 2, max 8. It may also set `tracks`, for example `minmax(0,1fr) 200px`. Only `fr`, `px`, `%`, `auto`, and `minmax(0,1fr)` are accepted. Buttons, inputs, sliders, checks, and canvases need an `id`. An input may set `submit`; Enter commits the input, then fires `onUi` for that button `id`. Buttons, inputs, sliders, and checks may set `disabled: true`; the control turns gray and no longer fires. An image may use a scene asset `asset` or a `url`. URLs go through the download pipeline and the trust list. Nodes may set `color`, `background`, `font`, and `fontSize`. A panel may include a `css` string. CSS applies only inside that panel. A node may set `grow`: `0` means do not stretch, and a value above `0` shares leftover space. `wide` and `high` are pixel sizes. `w` and `h` are still fractions of the panel. `place` is the cross axis: `start`, `center`, `end`, or `stretch`. `pack` is the main axis: `start`, `center`, `end`, or `between`. `wrap` true allows wrapping. `fit` is for canvas and image: `contain`, `cover`, or `fill`. A canvas defaults to `contain` and sits at the top-left of its frame. `clip` is `hidden` or `auto`. The host lays these fields out. Panel `css` may change color, font, and radius only. It cannot change size, position, flex, wrapping, or clipping, and it cannot target the host's internal class names. A `canvas` keeps its pixels. The host wraps it in a layout frame that takes the leftover space. The picture becomes a square in the top-left of that frame, so the script does not size it. When `draw` is true, local pointer down, move, and up go to `onUi(id, value)`. `value` is the raw uncompressed points, for example `d:12,40|m:13,41|u:14,42`, with coordinates from 0 to 255. While the pointer is held, those points keep arriving and do not wait for release. While dragging, the host first draws the trail in the canvas `color`; the script still receives the raw points. Refreshing the panel keeps the picture for the same `id`.
 
 `LSUi.update(tree)`: change a panel that is already open. If the structure is unchanged, only text, color, visibility, and values change. The window and buttons stay. If the panel is closed, this does nothing and does not open it again. If the script defines `uiTree()`, the host refreshes the open panel. Without `uiTree()`, use `update` for frequent refresh. Do not call `show` from `onTick`.
 
-`LSUi.close(key)`: close one panel. If key is omitted, close the panels opened by the current entity. The × on the title bar also closes that panel.
+`LSUi.close(key)`: close one panel. If key is omitted, close the panels opened by the current entity. The × on the title bar and Escape run `onUi("close", true)`. If the script defines `onUi`, the script decides whether to close. If it does not, the host closes the panel.
 
 `LSUi.shown(key)`: whether that panel is open. If key is omitted, whether the current entity has an open panel.
 
 `LSUi.patch(id, fields, key)`: change a control's text, value, color, or visibility. This also updates the existing control and does not close the panel.
+
+`LSUi.line(id, x1, y1, x2, y2, color)`: draw a line on that canvas. Coordinates run from 0 to 255. `LSUi.clearCanvas(id)`: clear that canvas.
 
 Do not put functions in the tree. Handle actions in `onUi(id, value)`. Do not type passwords or account details into a script panel.
 
@@ -149,7 +156,7 @@ function onUi(id) {
 
 `LSChatRoom.sendAction(text)`, `LSChatRoom.sendActivity(text)`: send a public chat-room Action or Activity as the current player. One run may send at most two of these. They appear in the chat log. Scripts cannot listen for them in a callback.
 
-`LSChatRoom.sendMessage(member, params)`: send a LianScene message to one player in the room. `LSChatRoom.sendMessageAll(params)`: send it to everyone in the room. Both go only through `ChatRoomMessageProcessHidden`. `Type` is fixed as `Hidden`, and `Content` is fixed as `LianScene`. They do not appear in the chat log. A script cannot change the message type or send any other Hidden message. Parameters may be numbers, text, booleans, null, and arrays or objects up to four levels deep. Character data and local values use the same depth. One run may send at most two dedicated messages. The other player needs this plugin, and the script must define `onMessage`, before the callback runs. A room broadcast is also delivered back to the sender.
+`LSChatRoom.sendMessage(member, params)`: send a LianScene message to one player in the room. `LSChatRoom.sendMessageAll(params)`: send it to everyone in the room. Both go only through `ChatRoomMessageProcessHidden`. `Type` is fixed as `Hidden`, and `Content` is fixed as `LianScene`. They do not appear in the chat log. A script cannot change the message type or send any other Hidden message. Parameters may be numbers, text, booleans, null, and arrays or objects up to four levels deep. One string may be at most 4000 characters. The whole JSON body may be at most 2000 characters. Character data and local values use the same depth. One run may send at most six dedicated messages. The other player needs this plugin, and the script must define `onMessage`, before the callback runs. A room broadcast is also delivered back to the sender. Do not use `__bd` in a parameter object. The host reserves that key for big-data sync packets.
 
 Scripts cannot change the room scene, other people's data, arousal, or `Pos`.
 
@@ -157,7 +164,7 @@ Scripts cannot change the room scene, other people's data, arousal, or `Pos`.
 
 Do not use `setTimeout` or `setInterval`. For delays, compare `LSEvent.time` inside `onTick`.
 
-Tick runs only while the server is connected, you are in a chat room, and the scene is playing. Disconnect stops Tick at once. After reconnecting to the same room, the host restores and republishes the local `MapData.LianScene`. Wait until `LSCharacter.dataReady` is true before reading someone else's data. Leaving the room or switching to another room clears that snapshot, so it does not follow you. Store state other people must see with `LSPlayer.setData`. Store temporary local state with `LSPlayer.setLocal`.
+Tick runs only while the server is connected, you are in a chat room, and the scene is playing. Disconnect stops Tick at once. After reconnecting to the same room, the host restores and republishes the local `MapData.LianScene`. Wait until `LSCharacter.dataReady` is true before reading someone else's data. Leaving the room or switching to another room clears that snapshot, so it does not follow you. Store small state other people must see with `LSPlayer.setData`. Store a body that exceeds the MapData limit with `LSPlayer.setBigData`. Store temporary local state with `LSPlayer.setLocal`.
 
 ## Forbidden
 

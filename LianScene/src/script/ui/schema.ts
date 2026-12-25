@@ -1,11 +1,11 @@
 export const MAX_UI_WINDOWS = 4;
-export const MAX_UI_NODES = 48;
+export const MAX_UI_NODES = 160;
 export const MAX_UI_DEPTH = 6;
 export const MAX_UI_TEXT = 200;
 export const MAX_UI_KEY = 32;
 export const MAX_UI_CSS = 4000;
 
-const KINDS = new Set(["panel", "row", "col", "grid", "text", "button", "input", "slider", "check", "image", "spacer"]);
+const KINDS = new Set(["panel", "row", "col", "grid", "text", "button", "input", "slider", "check", "image", "canvas", "spacer"]);
 const DANGEROUS = new Set(["__proto__", "constructor", "prototype"]);
 const FONT_OK = /^[\w\s,"'-]+$/;
 const COLOR_OK = /^(#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\)|[a-zA-Z]+)$/;
@@ -22,7 +22,13 @@ export interface UiNode {
     max?: number;
     gap?: number;
     cols?: number;
+    tracks?: string;
     grow?: number;
+    place?: string;
+    pack?: string;
+    wrap?: boolean;
+    fit?: string;
+    clip?: string;
     wide?: number;
     high?: number;
     x?: number;
@@ -38,6 +44,9 @@ export interface UiNode {
     asset?: string;
     url?: string;
     hidden?: boolean;
+    disabled?: boolean;
+    draw?: boolean;
+    submit?: string;
     children?: UiNode[];
 }
 
@@ -122,6 +131,13 @@ export function clamp01(value: number): number {
     return Math.min(1, Math.max(0, value));
 }
 
+/** 网格列宽只接受固定单位，避免脚本把任意 CSS 送进排版。 */
+export function cleanTracks(value: string): string {
+    const text = value.trim().replace(/\s+/g, " ").replace(/minmax\(\s*0\s*,\s*1fr\s*\)/gi, "minmax(0,1fr)").slice(0, 80);
+    const part = "(?:minmax\\(0,1fr\\)|\\d+(?:\\.\\d+)?(?:fr|px|%)|auto)";
+    return new RegExp(`^${part}(?: ${part}){0,7}$`, "i").test(text) ? text : "";
+}
+
 function readNode(raw: unknown, depth: number, bag: { count: number }): UiNode | null {
     if (depth > MAX_UI_DEPTH || bag.count >= MAX_UI_NODES) return null;
     const record = plain(raw);
@@ -141,7 +157,16 @@ function readNode(raw: unknown, depth: number, bag: { count: number }): UiNode |
     if (typeof record.max === "number" && Number.isFinite(record.max)) node.max = record.max;
     if (typeof record.gap === "number" && Number.isFinite(record.gap)) node.gap = Math.max(0, Math.min(40, record.gap));
     if (typeof record.cols === "number" && Number.isFinite(record.cols)) node.cols = Math.max(1, Math.min(8, Math.floor(record.cols)));
+    if (typeof record.tracks === "string") {
+        const tracks = cleanTracks(record.tracks);
+        if (tracks) node.tracks = tracks;
+    }
     if (typeof record.grow === "number" && Number.isFinite(record.grow)) node.grow = Math.max(0, Math.min(8, record.grow));
+    if (record.place === "start" || record.place === "center" || record.place === "end" || record.place === "stretch") node.place = record.place;
+    if (record.pack === "start" || record.pack === "center" || record.pack === "end" || record.pack === "between") node.pack = record.pack;
+    if (record.wrap === true) node.wrap = true;
+    if (record.fit === "contain" || record.fit === "cover" || record.fit === "fill") node.fit = record.fit;
+    if (record.clip === "hidden" || record.clip === "auto") node.clip = record.clip;
     if (typeof record.wide === "number" && Number.isFinite(record.wide)) node.wide = Math.max(8, Math.min(800, record.wide));
     if (typeof record.high === "number" && Number.isFinite(record.high)) node.high = Math.max(8, Math.min(800, record.high));
     if (typeof record.x === "number") node.x = record.x;
@@ -157,6 +182,9 @@ function readNode(raw: unknown, depth: number, bag: { count: number }): UiNode |
     if (typeof record.asset === "string") node.asset = clip(record.asset, 80);
     if (typeof record.url === "string") node.url = clip(record.url, 500);
     if (record.hidden === true) node.hidden = true;
+    if (record.disabled === true) node.disabled = true;
+    if (record.draw === true) node.draw = true;
+    if (type === "input" && typeof record.submit === "string") node.submit = clip(record.submit, 32);
     if (Array.isArray(record.children) && (type === "panel" || type === "row" || type === "col" || type === "grid")) {
         node.children = [];
         for (const child of record.children) {
@@ -164,6 +192,6 @@ function readNode(raw: unknown, depth: number, bag: { count: number }): UiNode |
             if (next) node.children.push(next);
         }
     }
-    if ((type === "button" || type === "input" || type === "slider" || type === "check") && !node.id) return null;
+    if ((type === "button" || type === "input" || type === "slider" || type === "check" || type === "canvas") && !node.id) return null;
     return node;
 }

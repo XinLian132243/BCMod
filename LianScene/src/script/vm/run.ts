@@ -1,7 +1,7 @@
 import { shouldInterruptAfterDeadline } from "quickjs-emscripten";
 import { createSendBudget } from "../../sync/chat";
 import type { ScriptParam } from "../../types";
-import type { ScriptMenuItem, ScriptMessageCall, ScriptRunHost, ScriptUiCall } from "../host/types";
+import type { ScriptBigDataCall, ScriptMenuItem, ScriptMessageCall, ScriptRunHost, ScriptUiCall } from "../host/types";
 import { errorLine, scanForbidden, scriptHas } from "./guard";
 import { hookCall } from "./hook";
 import { inject } from "./inject";
@@ -18,6 +18,7 @@ export function runScript(
     entry?: number,
     ui?: ScriptUiCall,
     message?: ScriptMessageCall,
+    bigData?: ScriptBigDataCall,
 ): { ok: boolean; error: string; menus: ScriptMenuItem[]; value: unknown } {
     const moduleRef = scriptModule();
     if (!moduleRef) return { ok: false, error: "vm", menus: [], value: undefined };
@@ -39,7 +40,7 @@ export function runScript(
         const menus = hook === "menuItems" || hook === "onMenu" || hook === "onClick" ? readMenus(vm) : [];
         if (hook === "menuItems") return { ok: true, error: "", menus, value: undefined };
         if (!scriptHas(source, hook)) return { ok: true, error: "", menus, value: undefined };
-        const call = vm.evalCode(hookCall(hook, entry, ui, message), "hook.js");
+        const call = vm.evalCode(hookCall(hook, entry, ui, message, bigData), "hook.js");
         if (call.error) {
             const dumped = vm.dump(call.error);
             call.error.dispose();

@@ -1,9 +1,11 @@
+import { canvasFrame, syncCanvas } from "./canvas";
 import { fillImage } from "./images";
 import { applyLook, resetLook } from "./look";
 import type { LiveWindow } from "./live";
 import {
     MAX_UI_TEXT,
     clamp01,
+    findNode,
     sameShape,
     type ScriptUiHost,
     type UiNode,
@@ -37,6 +39,7 @@ export function paintTree(live: LiveWindow, tree: UiNode, paint: UiPaint): boole
 export function renderNode(live: LiveWindow, node: UiNode, paint: UiPaint): HTMLElement {
     const el = buildNode(live, node, paint);
     el.hidden = node.hidden === true;
+    setDisabled(el, node);
     return el;
 }
 
@@ -46,9 +49,8 @@ function reconcile(live: LiveWindow, el: HTMLElement, node: UiNode, paint: UiPai
         return;
     }
     el.hidden = node.hidden === true;
+    setDisabled(el, node);
     if (node.type === "row" || node.type === "col" || node.type === "grid") {
-        if (node.gap != null) el.style.gap = `${node.gap}px`;
-        if (node.type === "grid") el.style.gridTemplateColumns = `repeat(${node.cols ?? 2}, minmax(0, 1fr))`;
         resetLook(el);
         applyLook(el, node);
         const kids = node.children ?? [];
@@ -85,10 +87,16 @@ function reconcile(live: LiveWindow, el: HTMLElement, node: UiNode, paint: UiPai
             fillImage(el, url, paint.host);
         }
         if (node.w != null) el.dataset.w = String(clamp01(node.w));
+        else delete el.dataset.w;
         if (node.h != null) el.dataset.h = String(clamp01(node.h));
+        else delete el.dataset.h;
     }
     resetLook(el);
     applyLook(el, node);
+    if (node.type === "canvas") {
+        const canvas = el.querySelector("canvas");
+        if (canvas instanceof HTMLCanvasElement) syncCanvas(canvas, node);
+    }
 }
 
 function matches(el: HTMLElement, node: UiNode): boolean {
@@ -101,6 +109,7 @@ function matches(el: HTMLElement, node: UiNode): boolean {
     if (node.type === "slider") return el.classList.contains("lsu-slider") && el.dataset.id === (node.id ?? "");
     if (node.type === "check") return el.classList.contains("lsu-check");
     if (node.type === "image") return el.classList.contains("lsu-image");
+    if (node.type === "canvas") return el.classList.contains("lsu-canvas-frame") && el.dataset.id === (node.id ?? "");
     if (node.type === "spacer") return el.classList.contains("lsu-spacer");
     return false;
 }
@@ -109,8 +118,6 @@ function buildNode(live: LiveWindow, node: UiNode, paint: UiPaint): HTMLElement 
     if (node.type === "row" || node.type === "col" || node.type === "grid") {
         const box = document.createElement("div");
         box.className = node.type === "row" ? "lsu-row" : node.type === "col" ? "lsu-col" : "lsu-grid";
-        if (node.gap != null) box.style.gap = `${node.gap}px`;
-        if (node.type === "grid") box.style.gridTemplateColumns = `repeat(${node.cols ?? 2}, minmax(0, 1fr))`;
         for (const child of node.children ?? []) box.append(renderNode(live, child, paint));
         applyLook(box, node);
         return box;
@@ -133,6 +140,7 @@ function buildNode(live: LiveWindow, node: UiNode, paint: UiPaint): HTMLElement 
             if (event.button !== 0) return;
             event.preventDefault();
             event.stopPropagation();
+            commitFocusedInput(live, paint);
             if (node.id) paint.host.onEvent(live.key, node.id, true);
         });
         applyLook(button, node);
@@ -152,7 +160,7 @@ function buildNode(live: LiveWindow, node: UiNode, paint: UiPaint): HTMLElement 
         });
         input.addEventListener("compositionend", () => {
             composing = false;
-            paint.commitInput(live, node, input);
+            if (node.id) paint.drafts.set(`${live.key}\0${node.id}`, input.value);
         });
         input.addEventListener("input", () => {
             if (node.id) paint.drafts.set(`${live.key}\0${node.id}`, input.value);
@@ -164,7 +172,10 @@ function buildNode(live: LiveWindow, node: UiNode, paint: UiPaint): HTMLElement 
             if (!composing) paint.commitInput(live, node, input);
         });
         input.addEventListener("keydown", (event) => {
-            if (event.key === "Enter" && !composing) paint.commitInput(live, node, input);
+            if (event.key !== "Enter" || composing) return;
+            event.preventDefault();
+            paint.commitInput(live, node, input);
+            if (node.submit) paint.host.onEvent(live.key, node.submit, true);
         });
         applyLook(input, node);
         return input;
@@ -212,9 +223,33 @@ function buildNode(live: LiveWindow, node: UiNode, paint: UiPaint): HTMLElement 
         if (node.h != null) frame.dataset.h = String(clamp01(node.h));
         return frame;
     }
+    if (node.type === "canvas") {
+        const frame = canvasFrame(live, node, paint.host);
+        applyLook(frame, node);
+        const canvas = frame.querySelector("canvas");
+        if (canvas instanceof HTMLCanvasElement) syncCanvas(canvas, node);
+        return frame;
+    }
     const spacer = document.createElement("div");
     spacer.className = "lsu-spacer";
-    if (node.w != null) spacer.style.width = `${clamp01(node.w) * 100}%`;
+    applyLook(spacer, node);
     if (node.h != null) spacer.style.height = `${Math.max(4, clamp01(node.h) * 80)}px`;
     return spacer;
+}
+
+function setDisabled(el: HTMLElement, node: UiNode): void {
+    const disabled = node.disabled === true;
+    if (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) {
+        el.disabled = disabled;
+        return;
+    }
+    const inner = el.querySelector("button, input");
+    if (inner instanceof HTMLButtonElement || inner instanceof HTMLInputElement) inner.disabled = disabled;
+}
+
+function commitFocusedInput(live: LiveWindow, paint: UiPaint): void {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLInputElement) || !live.root.contains(active) || !active.dataset.id) return;
+    const node = findNode(live.tree, active.dataset.id);
+    if (node?.type === "input") paint.commitInput(live, node, active);
 }
