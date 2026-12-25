@@ -29,14 +29,27 @@ function sendHidden(target: number, params: unknown): boolean {
     if (text == null) return false;
     const packet = buildScenePacket(text, target);
     if (!packet) return false;
-    return sendHiddenPacket(packet, sendClassOf(params, target));
+    return sendHiddenPacket(packet, sendClassOf(params, target), coalesceOf(params, target));
 }
 
 function sendClassOf(params: unknown, target: number): SendClass {
     const mark = protocolMark(params);
-    if (mark === "c") return target ? "normal" : "bulk";
-    if (mark === "n" || mark === "w" || mark === "a") return "high";
+    if (mark === "c" || mark === "h") return target ? "normal" : "bulk";
+    if (mark === "w") return "high";
     return "normal";
+}
+
+function coalesceOf(params: unknown, target: number): string {
+    const mark = protocolMark(params);
+    if (!mark || !params || typeof params !== "object") return "";
+    const record = params as { id?: unknown; k?: unknown; i?: unknown };
+    const id = String(record.id ?? "").trim();
+    const key = String(record.k ?? "").trim();
+    if (!id || !key) return "";
+    if (mark === "h") return `bd-h:${id}:${key}`;
+    if (mark === "w") return `bd-w:${target}:${id}:${key}`;
+    if (mark === "c") return `bd-c:${target}:${id}:${key}:${Math.floor(Number(record.i) || 0)}`;
+    return "";
 }
 
 function inRoom(member: number): boolean {

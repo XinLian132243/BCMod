@@ -18,7 +18,7 @@ export const HIDDEN_CONTENT_MAX = 2000;
 export const SCRIPT_JSON_MAX = 2000;
 /**
  * 大数据协议 Hidden 的 JSON 上限。
- * 服务器不限制 Dictionary 长度，整包远小于 180000。取 20000，好让 16000 字正文一段装下。
+ * 服务器不限制 Dictionary 长度，整包远小于 180000。取 20000，好让压缩后的正文通常一段装下。
  */
 export const PROTOCOL_JSON_MAX = 20_000;
 /** 大数据每一段正文上限。协议头和 JSON 外壳算进 PROTOCOL_JSON_MAX。 */

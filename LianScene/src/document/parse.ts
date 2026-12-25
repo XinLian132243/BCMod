@@ -17,6 +17,7 @@ import {
     FOV_MIN,
     isEntityKind,
     isGuid,
+    isLockedBackdrop,
     isRoomKind,
     MAX_LIGHTS,
     MAX_NODES,
@@ -73,6 +74,12 @@ function parseNode(value: unknown, assets: SceneAsset[]): SceneNode | null {
         if (name) node.name = name;
     }
     if (typeof value.parent === "string" && isGuid(value.parent.trim()) && value.parent.trim() !== node.id) node.parent = value.parent.trim();
+    if (isLockedBackdrop(kind)) {
+        node.position = { x: 0, y: 0, z: 0 };
+        node.rotation = { x: 0, y: 0, z: 0 };
+        node.scale = { x: 1, y: 1, z: 1 };
+        delete node.parent;
+    }
     if (isRoomKind(kind) || kind === "sheet") {
         const corners = Array.isArray(value.corners) ? value.corners.map(point).filter((p): p is ImagePoint => p !== null) : [];
         if (corners.length === 4) node.corners = corners;

@@ -1,11 +1,7 @@
 import type { LiveWindow } from "./live";
 import type { ScriptUiHost, UiNode } from "./schema";
 
-const GRID = 255;
-const FLUSH_MS = 40;
-const FLUSH_MAX = 48;
-const SAMPLE_PX = 2.5;
-const SAMPLE_GRID = 2;
+const GRID = 511;
 const COLOR_OK = /^(#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\)|[a-zA-Z]+)$/;
 
 interface PointerBatch {
@@ -13,12 +9,7 @@ interface PointerBatch {
     drawing: boolean;
     lastX: number;
     lastY: number;
-    lastPx: number;
-    lastPy: number;
-    midPx: number;
-    midPy: number;
-    started: boolean;
-    timer: number;
+    frame: number;
 }
 
 const batches = new WeakMap<HTMLCanvasElement, PointerBatch>();
@@ -46,7 +37,7 @@ function canvasOf(live: LiveWindow, node: UiNode, host: ScriptUiHost): HTMLCanva
     canvas.height = 640;
     live.canvases.set(id, canvas);
     bindCanvas(live, canvas, host);
-    clearCanvasEl(canvas, node.background || "#f4f1ea");
+    clearCanvasEl(canvas, node.background || "#ffffff");
     return canvas;
 }
 
@@ -54,48 +45,84 @@ export function syncCanvas(canvas: HTMLCanvasElement, node: UiNode): void {
     paintCanvasNode(canvas, node);
 }
 
-/** 游戏全局 canvas 会拉满定位。按外框把画布收成可画的方块，白布和落笔范围一致。 */
+/** 白布框就是画板。框收成方块后，画布铺满这块框，落点和看到的边是同一范围。 */
 export function fitScriptCanvases(root: HTMLElement): void {
     for (const frame of Array.from(root.querySelectorAll(".lsu-canvas-frame"))) {
         if (!(frame instanceof HTMLElement)) continue;
         const canvas = frame.querySelector("canvas.lsu-canvas");
         if (!(canvas instanceof HTMLCanvasElement)) continue;
-        const width = frame.clientWidth;
-        const height = frame.clientHeight;
-        if (width < 2 || height < 2) continue;
+        const avail = frameAvail(frame);
+        if (avail.w < 2 || avail.h < 2) continue;
         const fill = frame.dataset.fit === "fill";
         const cover = frame.dataset.fit === "cover";
-        const size = cover ? Math.max(width, height) : Math.min(width, height);
-        const boxW = fill ? width : size;
-        const boxH = fill ? height : size;
-        canvas.style.position = "absolute";
-        canvas.style.margin = "0";
-        canvas.style.right = "auto";
-        canvas.style.bottom = "auto";
-        canvas.style.maxWidth = "none";
-        canvas.style.maxHeight = "none";
-        canvas.style.width = `${boxW}px`;
-        canvas.style.height = `${boxH}px`;
-        if (frame.dataset.place === "center") {
-            canvas.style.left = "50%";
-            canvas.style.top = "50%";
-            canvas.style.transform = "translate(-50%, -50%)";
-        } else if (frame.dataset.place === "end") {
-            canvas.style.left = "auto";
-            canvas.style.top = "auto";
-            canvas.style.right = "0";
-            canvas.style.bottom = "0";
-            canvas.style.transform = "";
-        } else {
-            canvas.style.left = "0";
-            canvas.style.top = "0";
-            canvas.style.transform = "";
-        }
+        const size = cover ? Math.max(avail.w, avail.h) : Math.min(avail.w, avail.h);
+        const boxW = Math.max(1, Math.round(fill ? avail.w : size));
+        const boxH = Math.max(1, Math.round(fill ? avail.h : size));
+        frame.style.boxSizing = "border-box";
+        frame.style.width = `${boxW}px`;
+        frame.style.height = `${boxH}px`;
+        frame.style.flex = "0 0 auto";
+        frame.style.alignSelf = frame.dataset.place === "end" ? "flex-end" : frame.dataset.place === "start" ? "flex-start" : "center";
+        if (canvas.dataset.bg) frame.style.background = canvas.dataset.bg;
+        const wide = Math.max(1, frame.clientWidth);
+        const high = Math.max(1, frame.clientHeight);
+        pinCanvas(canvas, "position", "absolute");
+        pinCanvas(canvas, "inset", "0");
+        pinCanvas(canvas, "left", "0");
+        pinCanvas(canvas, "top", "0");
+        pinCanvas(canvas, "right", "0");
+        pinCanvas(canvas, "bottom", "0");
+        pinCanvas(canvas, "margin", "0");
+        pinCanvas(canvas, "max-width", "none");
+        pinCanvas(canvas, "max-height", "none");
+        pinCanvas(canvas, "width", `${wide}px`);
+        pinCanvas(canvas, "height", `${high}px`);
+        canvas.style.transform = "";
     }
 }
 
-export function lineOnCanvas(canvas: HTMLCanvasElement, x1: number, y1: number, x2: number, y2: number, color: string): void {
-    strokePixels(canvas, gridToPixel(x1, canvas.width), gridToPixel(y1, canvas.height), gridToPixel(x2, canvas.width), gridToPixel(y2, canvas.height), color);
+function frameAvail(frame: HTMLElement): { w: number; h: number } {
+    const host = frame.parentElement;
+    if (!host) {
+        return { w: frame.clientWidth, h: frame.clientHeight };
+    }
+    const style = getComputedStyle(host);
+    if (style.display === "grid") return gridCell(frame);
+    const row = style.display === "flex" && style.flexDirection.startsWith("row");
+    const gap = parseFloat((row ? style.columnGap : style.rowGap) || style.gap || "0") || 0;
+    let used = 0;
+    let visible = 0;
+    for (const child of Array.from(host.children)) {
+        if (!(child instanceof HTMLElement) || child.hidden) continue;
+        visible += 1;
+        if (child === frame) continue;
+        used += row ? child.offsetWidth : child.offsetHeight;
+    }
+    const gaps = Math.max(0, visible - 1) * gap;
+    return row
+        ? { w: Math.max(0, host.clientWidth - used - gaps), h: Math.max(0, host.clientHeight) }
+        : { w: Math.max(0, host.clientWidth), h: Math.max(0, host.clientHeight - used - gaps) };
+}
+
+function gridCell(frame: HTMLElement): { w: number; h: number } {
+    const width = frame.style.width;
+    const height = frame.style.height;
+    const align = frame.style.alignSelf;
+    const justify = frame.style.justifySelf;
+    frame.style.width = "auto";
+    frame.style.height = "auto";
+    frame.style.alignSelf = "stretch";
+    frame.style.justifySelf = "stretch";
+    const cell = { w: Math.max(0, frame.clientWidth), h: Math.max(0, frame.clientHeight) };
+    frame.style.width = width;
+    frame.style.height = height;
+    frame.style.alignSelf = align;
+    frame.style.justifySelf = justify;
+    return cell;
+}
+
+export function lineOnCanvas(canvas: HTMLCanvasElement, x1: number, y1: number, x2: number, y2: number, color: string, width = 3): void {
+    strokePixels(canvas, gridToPixel(x1, canvas.width), gridToPixel(y1, canvas.height), gridToPixel(x2, canvas.width), gridToPixel(y2, canvas.height), color, width);
 }
 
 function inkOf(canvas: HTMLCanvasElement, color: string): string {
@@ -104,67 +131,48 @@ function inkOf(canvas: HTMLCanvasElement, color: string): string {
     return ink;
 }
 
-function strokePixels(canvas: HTMLCanvasElement, x1: number, y1: number, x2: number, y2: number, color: string): void {
+function strokePixels(canvas: HTMLCanvasElement, x1: number, y1: number, x2: number, y2: number, color: string, width = 3): void {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.strokeStyle = inkOf(canvas, color);
-    ctx.lineWidth = 3;
+    const ink = inkOf(canvas, color);
+    const pen = Math.max(1, Math.min(24, Number(width) || 3));
+    ctx.strokeStyle = ink;
+    ctx.fillStyle = ink;
+    ctx.lineWidth = pen;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
+    if (Math.hypot(x2 - x1, y2 - y1) < 0.5) {
+        ctx.beginPath();
+        ctx.arc(x2, y2, pen / 2, 0, Math.PI * 2);
+        ctx.fill();
+        return;
+    }
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
     ctx.stroke();
 }
 
-function previewStroke(canvas: HTMLCanvasElement, state: PointerBatch, x: number, y: number, start: boolean): void {
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const ink = canvas.dataset.ink || "#111111";
-    ctx.strokeStyle = inkOf(canvas, ink);
-    ctx.fillStyle = ink;
-    ctx.lineWidth = 3;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    if (start || !state.started) {
-        ctx.beginPath();
-        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
-        ctx.fill();
-        state.lastPx = x;
-        state.lastPy = y;
-        state.midPx = x;
-        state.midPy = y;
-        state.started = true;
-        return;
-    }
-    const midX = (state.lastPx + x) / 2;
-    const midY = (state.lastPy + y) / 2;
-    ctx.beginPath();
-    ctx.moveTo(state.midPx, state.midPy);
-    ctx.quadraticCurveTo(state.lastPx, state.lastPy, midX, midY);
-    ctx.stroke();
-    state.lastPx = x;
-    state.lastPy = y;
-    state.midPx = midX;
-    state.midPy = midY;
-}
-
-export function clearCanvasEl(canvas: HTMLCanvasElement, background = "#f4f1ea"): void {
-    if (canvas.dataset.drawing === "1") return;
+export function clearCanvasEl(canvas: HTMLCanvasElement, background = "#ffffff"): void {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.fillStyle = background;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const state = batches.get(canvas);
+    if (!state) return;
+    state.lastX = -1;
+    state.lastY = -1;
+    state.parts = [];
 }
 
 function paintCanvasNode(canvas: HTMLCanvasElement, node: UiNode): void {
     if (canvas.width !== 640 || canvas.height !== 640) {
         canvas.width = 640;
         canvas.height = 640;
-        clearCanvasEl(canvas, node.background || "#f4f1ea");
+        clearCanvasEl(canvas, node.background || "#ffffff");
     }
     canvas.dataset.draw = node.draw === true ? "1" : "0";
-    canvas.dataset.bg = node.background || "#f4f1ea";
+    canvas.dataset.bg = node.background || "#ffffff";
     if (node.color) canvas.dataset.ink = node.color;
 }
 
@@ -172,7 +180,7 @@ function bindCanvas(live: LiveWindow, canvas: HTMLCanvasElement, host: ScriptUiH
     const batch = (): PointerBatch => {
         const current = batches.get(canvas);
         if (current) return current;
-        const next = { parts: [], drawing: false, lastX: 0, lastY: 0, lastPx: 0, lastPy: 0, midPx: 0, midPy: 0, started: false, timer: 0 };
+        const next = { parts: [], drawing: false, lastX: 0, lastY: 0, frame: 0 };
         batches.set(canvas, next);
         return next;
     };
@@ -186,40 +194,50 @@ function bindCanvas(live: LiveWindow, canvas: HTMLCanvasElement, host: ScriptUiH
         };
     };
     const point = (spot: { x: number; y: number }) => ({
-        x: Math.max(0, Math.min(GRID, Math.round((spot.x / canvas.width) * GRID))),
-        y: Math.max(0, Math.min(GRID, Math.round((spot.y / canvas.height) * GRID))),
+        x: gridFromPixel(spot.x, canvas.width),
+        y: gridFromPixel(spot.y, canvas.height),
     });
     const flush = () => {
         const state = batch();
+        if (state.frame) {
+            window.cancelAnimationFrame(state.frame);
+            state.frame = 0;
+        }
         if (!state.parts.length || !canvas.dataset.id) return;
         host.onEvent(live.key, canvas.dataset.id, state.parts.join("|"));
         state.parts = [];
     };
+    const flushSoon = () => {
+        const state = batch();
+        if (state.frame) return;
+        state.frame = window.requestAnimationFrame(() => {
+            state.frame = 0;
+            flush();
+        });
+    };
     const push = (phase: string, event: PointerEvent) => {
         if (canvas.dataset.draw !== "1") return;
-        const raw = pixel(event);
-        const spot = point(raw);
+        const spot = point(pixel(event));
         const state = batch();
-        const movedPx = Math.abs(raw.x - state.lastPx);
-        const movedPy = Math.abs(raw.y - state.lastPy);
-        if (phase !== "m" || movedPx >= 0.4 || movedPy >= 0.4) {
-            previewStroke(canvas, state, raw.x, raw.y, phase === "d");
-            if (phase === "u") strokePixels(canvas, state.midPx, state.midPy, raw.x, raw.y, canvas.dataset.ink || "#111111");
+        if (phase === "d") {
+            state.lastX = spot.x;
+            state.lastY = spot.y;
+            state.parts.push(`d:${spot.x},${spot.y}`);
+            flush();
+            return;
         }
-        if (phase === "m") {
-            const dx = spot.x - state.lastX;
-            const dy = spot.y - state.lastY;
-            if (movedPx < SAMPLE_PX && movedPy < SAMPLE_PX) return;
-            if (dx * dx + dy * dy < SAMPLE_GRID * SAMPLE_GRID) return;
+        if (spot.x === state.lastX && spot.y === state.lastY) {
+            if (phase === "u") {
+                state.parts.push(`u:${spot.x},${spot.y}`);
+                flush();
+            }
+            return;
         }
         state.lastX = spot.x;
         state.lastY = spot.y;
-        if (phase === "m" && state.parts.length) {
-            const last = state.parts[state.parts.length - 1];
-            if (last === `m:${spot.x},${spot.y}`) return;
-        }
         state.parts.push(`${phase}:${spot.x},${spot.y}`);
-        if (phase === "d" || phase === "u" || state.parts.length >= FLUSH_MAX) flush();
+        if (phase === "u") flush();
+        else flushSoon();
     };
     const move = (event: PointerEvent) => {
         if (!batch().drawing) return;
@@ -227,12 +245,6 @@ function bindCanvas(live: LiveWindow, canvas: HTMLCanvasElement, host: ScriptUiH
         const extra = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
         const list = extra.length ? extra : [event];
         for (const item of list) push("m", item);
-    };
-    const stopTimer = () => {
-        const state = batch();
-        if (!state.timer) return;
-        window.clearInterval(state.timer);
-        state.timer = 0;
     };
     canvas.addEventListener("pointerdown", (event) => {
         if (event.button !== 0 || canvas.dataset.draw !== "1") return;
@@ -242,29 +254,29 @@ function bindCanvas(live: LiveWindow, canvas: HTMLCanvasElement, host: ScriptUiH
         canvas.dataset.drawing = "1";
         const state = batch();
         state.drawing = true;
-        state.started = false;
         push("d", event);
-        stopTimer();
-        state.timer = window.setInterval(() => {
-            if (!batch().drawing) {
-                stopTimer();
-                return;
-            }
-            flush();
-        }, FLUSH_MS);
     });
     canvas.addEventListener("pointermove", move);
     const end = (event: PointerEvent) => {
-        if (!batch().drawing) return;
+        const state = batch();
+        if (!state.drawing) return;
         event.preventDefault();
-        batch().drawing = false;
-        canvas.dataset.drawing = "0";
-        stopTimer();
         push("u", event);
+        state.drawing = false;
+        canvas.dataset.drawing = "0";
         flush();
     };
     canvas.addEventListener("pointerup", end);
     canvas.addEventListener("pointercancel", end);
+}
+
+function pinCanvas(canvas: HTMLCanvasElement, name: string, value: string): void {
+    canvas.style.setProperty(name, value, "important");
+}
+
+function gridFromPixel(pixel: number, size: number): number {
+    if (!(size > 0)) return 0;
+    return Math.max(0, Math.min(GRID, Math.round((pixel / size) * GRID)));
 }
 
 function gridToPixel(value: number, size: number): number {

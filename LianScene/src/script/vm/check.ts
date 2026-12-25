@@ -24,7 +24,7 @@ export function checkScript(source: string): ScriptCheck {
     try {
         vm.runtime.setMemoryLimit(MEMORY_BYTES);
         vm.runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + TIME_MS));
-        inject(vm, stubHost(), idleBudget());
+        inject(vm, { host: stubHost(), budget: idleBudget() });
         const result = vm.evalCode(text, "script.js");
         if (result.error) {
             const dumped = vm.dump(result.error);
@@ -42,6 +42,11 @@ function stubHost(): ScriptRunHost {
     const bag: Record<string, unknown> = {};
     return {
         snapshot: emptySnapshot(),
+        sceneEntities: () => [],
+        sceneBook: () => null,
+        characterLooks: () => [],
+        characterLianScene: () => null,
+        characterData: () => null,
         walkTo: () => undefined,
         setPose: () => undefined,
         toast: () => undefined,

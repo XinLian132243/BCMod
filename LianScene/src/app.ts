@@ -8,6 +8,7 @@ import { SceneWorld } from "./scene/world";
 import { cloneBook } from "./document/book";
 import { fullBookHash } from "./document/hash";
 import { scriptPointer, ScriptResolveCache } from "./document/scripts";
+import { SceneMemo } from "./document/resolveCache";
 import { ShaderResolveCache } from "./document/shaders";
 import { ScriptPlay } from "./script/play";
 import { DownloadPipeline } from "./download/pipeline";
@@ -185,6 +186,8 @@ export class SceneApp {
     private watchStamp = "";
     private readonly shaderView = new ShaderResolveCache();
     private readonly scriptView = new ScriptResolveCache();
+    private readonly viewMemo = new SceneMemo();
+    private readonly shownMemo = new SceneMemo();
     private readonly session: SceneEditSession;
     private readonly personal: PersonalEditSession;
 
@@ -349,6 +352,7 @@ export class SceneApp {
             this.portraitsLive = false;
             syncLocalSceneHold();
             if (CurrentScreen === "ChatAdmin") {
+                this.play.hide();
                 this.dock.hide();
                 syncRoomCreateButton(() => this.createFromAdmin());
                 return;
@@ -377,6 +381,8 @@ export class SceneApp {
             this.dismissPeople();
             this.play.hide();
         }
+        if (!this.playReady()) this.play.hide();
+        else if (this.playSceneReady()) this.play.syncContexts(this.viewScene());
         this.play.paint();
         const admin = ChatRoomPlayerIsAdmin();
         const book = this.liveBook();
@@ -440,8 +446,7 @@ export class SceneApp {
         const roomName = ChatRoomData?.Name ?? "";
         if (roomName !== this.roomName) this.openedHash = "";
         const roomHash = this.busyEdit() ? "" : (readRoomBook()?.hash ?? "");
-        const reuse = Boolean(roomHash && roomHash === this.openedHash);
-        this.world.sync(scene, this.busyEdit(), reuse);
+        this.world.sync(scene, this.busyEdit());
         if (this.busyEdit()) this.panel.syncAssets(this.downloads.report());
         if (roomHash) this.openedHash = roomHash;
         this.world.setFocusMember(this.busyEdit() || this.classic ? null : this.hovered);
@@ -612,6 +617,7 @@ export class SceneApp {
     /** 先交出收到的消息，再按剩余额度发送。后台帧也要跑，否则 Hidden 会停在队列里。 */
     pumpMessages(): void {
         pumpNet((message) => this.play.receive(message));
+        this.play.pumpSync();
     }
 
     private onPersonAction(member: number, action: "open" | "move" | "info" | "whisper"): void {
@@ -705,26 +711,41 @@ export class SceneApp {
     }
 
     private shownDraft(): SceneData | null {
-        const scene = this.busyEdit() ? this.editScene() : this.draft;
-        if (!scene) return null;
-        if (this.editing) this.session.commitAssets();
-        const shaded = this.shaderView.resolve(scene, (url) => this.downloads.texts.current(url), this.viewStamp());
-        return this.scriptView.resolve(shaded, (url) => this.downloads.texts.current(url), this.viewStamp());
+        return this.shownMemo.read(`draft|${this.viewMemoStamp()}`, () => this.resolveShown(this.busyEdit() ? this.editScene() : this.draft));
     }
 
     private viewScene(): SceneData | null {
-        const scene = this.busyEdit() ? this.editScene() : this.playScene();
+        return this.viewMemo.read(this.viewMemoStamp(), () => this.resolveShown(this.busyEdit() ? this.editScene() : this.playScene()));
+    }
+
+    private resolveShown(scene: SceneData | null): SceneData | null {
         if (!scene) return null;
         if (this.editing) this.session.commitAssets();
-        const shaded = this.shaderView.resolve(scene, (url) => this.downloads.texts.current(url), this.viewStamp());
-        return this.scriptView.resolve(shaded, (url) => this.downloads.texts.current(url), this.viewStamp());
+        const textOf = (url: string) => this.downloads.texts.current(url);
+        const stamp = this.viewStamp();
+        return this.scriptView.resolve(this.shaderView.resolve(scene, textOf, stamp), textOf, stamp);
+    }
+
+    private viewMemoStamp(): string {
+        const book = readRoomBook();
+        const ready = book && this.downloads.resolveSlot(book, book.main) ? "1" : "0";
+        return `${this.busyEdit() ? 1 : 0}|${this.editing ? 1 : 0}|${this.personalEditing ? 1 : 0}|${ready}|${book?.hash ?? ""}|${this.viewStamp()}`;
+    }
+
+    private playSceneReady(): boolean {
+        const book = readRoomBook();
+        return !book || Boolean(this.downloads.resolveSlot(book, book.main));
+    }
+
+    private clearViewMemo(): void {
+        this.viewMemo.clear();
+        this.shownMemo.clear();
     }
 
     /** 已发布场景里消失的节点，清掉只有它写过的本机同步数据。编辑草稿不算。 */
     private releaseGoneData(): void {
         if (CurrentScreen !== "ChatRoom" || !ChatRoomData) return;
-        const book = readRoomBook();
-        if (book && !this.downloads.resolveSlot(book, book.main)) return;
+        if (!this.playSceneReady()) return;
         const scene = this.playScene();
         releaseGonePlayerData(new Set((scene?.nodes ?? []).map((node) => node.id)));
     }
@@ -769,6 +790,7 @@ export class SceneApp {
             this.watchStamp = "";
             this.shaderView.clear();
             this.scriptView.clear();
+            this.clearViewMemo();
             this.play.clearNear();
             this.world.invalidate();
             this.world.showEditorCanvas(false, this.panel.stage);
@@ -992,6 +1014,7 @@ export class SceneApp {
         this.watchStamp = "";
         this.shaderView.clear();
         this.scriptView.clear();
+        this.clearViewMemo();
         this.play.clearNear();
         this.play.clearMenu();
         this.play.hide();

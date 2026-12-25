@@ -11,34 +11,33 @@ export function buildSnapshot(
     world: SceneWorld,
     event: ScriptSnapshot["event"],
 ): ScriptSnapshot {
+    let characters: ScriptCharacter[] | null = null;
     return {
         scene: {
             mode: scene.mode ?? "free",
             room: typeof ChatRoomData !== "undefined" ? String(ChatRoomData?.Name ?? "") : "",
-            entities: scene.nodes.filter((node) => isEntityKind(node.kind)).map((node) => entityOf(node, world)),
-            book: roomBookView(),
         },
-        characters: ChatRoomCharacter.flatMap((character) => {
-            if (character.MemberNumber == null) return [];
-            return [characterOf(character, world)];
-        }),
+        get characters() {
+            if (!characters) {
+                characters = typeof ChatRoomCharacter === "undefined" ? [] : ChatRoomCharacter.flatMap((character) => {
+                    if (character.MemberNumber == null) return [];
+                    return [characterBrief(character, world)];
+                });
+            }
+            return characters;
+        },
         event,
     };
 }
 
-function entityOf(node: SceneNode, world: SceneWorld): { id: string; name: string; kind: string; x: number; y: number; z: number } {
-    const spot = world.nodeSpot(node.id);
-    return {
-        id: node.id,
-        name: node.name?.trim() || node.kind,
-        kind: node.kind,
-        x: spot?.x ?? node.position.x,
-        y: spot?.y ?? node.position.y,
-        z: spot?.z ?? node.position.z,
-    };
+export function sceneEntities(
+    scene: SceneData,
+    world: SceneWorld,
+): { id: string; name: string; kind: string; x: number; y: number; z: number }[] {
+    return scene.nodes.filter((node) => isEntityKind(node.kind)).map((node) => entityOf(node, world));
 }
 
-function roomBookView(): unknown {
+export function sceneBook(): unknown {
     const book = readRoomBook();
     if (!book) return null;
     return {
@@ -53,12 +52,46 @@ function roomBookView(): unknown {
     };
 }
 
-function characterOf(character: Character, world: SceneWorld): ScriptCharacter {
+export function characterLooks(member: number, items: boolean): ScriptLook[] {
+    const character = findLiveCharacter(member);
+    if (!character) return [];
+    const mine = character.IsPlayer();
+    const blind = typeof Player.GetBlindLevel === "function" ? Player.GetBlindLevel() : 0;
+    if (!mine && blind >= 1) return [];
+    return visibleLooks(character, items);
+}
+
+export function characterLianScene(member: number): ScriptCharacter["lianScene"] {
+    const character = findLiveCharacter(member);
+    if (!character) return null;
+    const saved = readLianScene(character.IsPlayer() ? Player.MapData : character.MapData);
+    return saved ? { x: saved.x, y: saved.y, z: saved.z, yaw: saved.yaw, data: saved.data ?? {} } : null;
+}
+
+export function characterData(member: number, key: string): unknown {
+    const name = key.trim();
+    if (!name) return null;
+    const saved = characterLianScene(member);
+    const data = saved?.data;
+    if (!data || !Object.prototype.hasOwnProperty.call(data, name)) return null;
+    return data[name];
+}
+
+function entityOf(node: SceneNode, world: SceneWorld): { id: string; name: string; kind: string; x: number; y: number; z: number } {
+    const spot = world.nodeSpot(node.id);
+    return {
+        id: node.id,
+        name: node.name?.trim() || node.kind,
+        kind: node.kind,
+        x: spot?.x ?? node.position.x,
+        y: spot?.y ?? node.position.y,
+        z: spot?.z ?? node.position.z,
+    };
+}
+
+function characterBrief(character: Character, world: SceneWorld): ScriptCharacter {
     const mine = character.IsPlayer();
     const pose = mine ? world.local : readPose(character.MapData);
-    const saved = readLianScene(mine ? Player.MapData : character.MapData);
-    const blind = typeof Player.GetBlindLevel === "function" ? Player.GetBlindLevel() : 0;
-    const hideLook = !mine && blind >= 1;
     return {
         member: character.MemberNumber ?? 0,
         name: character.Name ?? "",
@@ -71,12 +104,14 @@ function characterOf(character: Character, world: SceneWorld): ScriptCharacter {
         yaw: pose?.yaw ?? 0,
         self: mine,
         arousal: clampArousal(character.ArousalSettings?.Progress),
-        appearance: hideLook ? [] : visibleLooks(character, false),
-        items: hideLook ? [] : visibleLooks(character, true),
         pos: character.MapData?.Pos ? { X: character.MapData.Pos.X, Y: character.MapData.Pos.Y } : null,
-        lianScene: saved ? { x: saved.x, y: saved.y, z: saved.z, yaw: saved.yaw, data: saved.data ?? {} } : null,
         dataReady: characterDataReady(character.MemberNumber ?? 0),
     };
+}
+
+function findLiveCharacter(member: number): Character | null {
+    if (typeof ChatRoomCharacter === "undefined") return null;
+    return ChatRoomCharacter.find((character) => character.MemberNumber === member) ?? null;
 }
 
 function genderOf(character: Character): string {

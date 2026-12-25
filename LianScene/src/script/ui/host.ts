@@ -93,8 +93,15 @@ export class ScriptUi {
     }
 
     hits(x: number, y: number): boolean {
-        const found = document.elementFromPoint(x, y);
-        return Boolean(found && this.layer.contains(found));
+        if (askOpen()) {
+            const found = document.elementFromPoint(x, y);
+            if (found instanceof Element && found.closest(".lsu-ask-back")) return true;
+        }
+        for (const live of this.windows.values()) {
+            const rect = live.root.getBoundingClientRect();
+            if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return true;
+        }
+        return false;
     }
 
     show(raw: unknown, entityId: string, fallbackKey: string): void {
@@ -183,14 +190,23 @@ export class ScriptUi {
         return Boolean(live?.canvases.has(clip(id, 32)));
     }
 
-    line(entityId: string, id: string, x1: number, y1: number, x2: number, y2: number, color: string): void {
+    drawing(): boolean {
+        for (const live of this.windows.values()) {
+            for (const canvas of live.canvases.values()) {
+                if (canvas.dataset.drawing === "1") return true;
+            }
+        }
+        return false;
+    }
+
+    line(entityId: string, id: string, x1: number, y1: number, x2: number, y2: number, color: string, width = 3): void {
         const canvas = this.findCanvas(entityId, id);
-        if (canvas) lineOnCanvas(canvas, x1, y1, x2, y2, color);
+        if (canvas) lineOnCanvas(canvas, x1, y1, x2, y2, color, width);
     }
 
     clearCanvas(entityId: string, id: string): void {
         const canvas = this.findCanvas(entityId, id);
-        if (canvas) clearCanvasEl(canvas, canvas.dataset.bg || "#f4f1ea");
+        if (canvas) clearCanvasEl(canvas, canvas.dataset.bg || "#ffffff");
     }
 
     patch(id: string, fields: unknown, key: string | undefined, entityId: string): void {

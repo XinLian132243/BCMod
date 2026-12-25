@@ -4,7 +4,7 @@ import { BigDataHub, isBigDataProtocol, type BigDataDelivery } from "../../sync/
 import type { SceneMessage } from "../../sync/envelope";
 import type { SceneWorld } from "../../scene/world";
 import { ScriptUi } from "../ui/host";
-import { loadScriptVm, runScript, scriptHas, scriptVmReady, type ScriptMenuItem } from "../vm";
+import { dropAllScriptContexts, dropScriptContext, loadScriptVm, runScript, scriptHas, scriptHash, scriptVmReady, syncScriptContexts, type ScriptMenuItem } from "../vm";
 import { nearInside } from "./near";
 import { memberDiff, roomMembers } from "./presence";
 import { createRunHost } from "./runHost";
@@ -64,6 +64,7 @@ export class ScriptPlay {
         dropPlayNet();
         this.knownMembers = null;
         this.liveIds.clear();
+        dropAllScriptContexts();
     }
 
     hideToast(): void {
@@ -104,8 +105,21 @@ export class ScriptPlay {
         this.toast.paint(this.host.contentRect());
     }
 
+    pumpSync(): void {
+        this.bigData.pump(nowMs());
+    }
+
+    /** 对照当前场景：节点没了或脚本哈希变了，马上丢掉对应上下文。场景不在时全部丢掉。 */
+    syncContexts(scene: SceneData | null): void {
+        if (!this.host.playReady() || !scene) {
+            dropAllScriptContexts();
+            return;
+        }
+        this.dropMissing(scene);
+    }
+
     tick(scene: SceneData): void {
-        if (!this.host.playReady()) return;
+        if (!this.keepPlaying()) return;
         if (scriptVmReady()) this.syncMembers(scene);
         this.dropMissing(scene);
         this.bigData.pump(nowMs());
@@ -121,7 +135,7 @@ export class ScriptPlay {
                 if (inside && !was) this.runNode(scene, node, "onNear");
             }
             if (scriptHas(source, "onTick")) this.runNode(scene, node, "onTick");
-            else this.refreshTree(scene, node);
+            else if (!this.ui.drawing()) this.refreshTree(scene, node);
         }
         this.paintToast();
     }
@@ -147,14 +161,15 @@ export class ScriptPlay {
     }
 
     receive(message: SceneMessage): void {
-        if (!this.host.playReady()) return;
         if (isBigDataProtocol(message.params)) {
             this.receiveBigData(message);
             return;
         }
+        if (!this.keepPlaying()) return;
         if (!scriptVmReady()) return;
         const scene = this.host.viewScene();
         if (!scene) return;
+        this.dropMissing(scene);
         for (const node of scene.nodes) {
             if (!isEntityKind(node.kind) || !node.scriptSource?.trim()) continue;
             if (!scriptHas(node.scriptSource, "onMessage")) continue;
@@ -165,10 +180,15 @@ export class ScriptPlay {
     private receiveBigData(message: SceneMessage): void {
         const delivery = this.bigData.receive(message, nowMs());
         if (!delivery) return;
+        if (!this.keepPlaying()) return;
         const scene = this.host.viewScene();
         if (!scene) return;
         const node = scene.nodes.find((item) => item.id === delivery.nodeId);
-        if (!scriptVmReady() || !node || !isEntityKind(node.kind) || !node.scriptSource?.trim()) return;
+        if (!node || !isEntityKind(node.kind) || !node.scriptSource?.trim()) {
+            dropScriptContext(delivery.nodeId);
+            return;
+        }
+        if (!scriptVmReady()) return;
         if (!scriptHas(node.scriptSource, "onBigData")) return;
         this.runNode(scene, node, "onBigData", undefined, "", undefined, undefined, true, delivery);
     }
@@ -188,6 +208,12 @@ export class ScriptPlay {
         })));
     }
 
+    private keepPlaying(): boolean {
+        if (this.host.playReady()) return true;
+        dropAllScriptContexts();
+        return false;
+    }
+
     private dropMissing(scene: SceneData): void {
         const next = new Set(scene.nodes.map((node) => node.id));
         const gone = new Set<string>();
@@ -205,6 +231,7 @@ export class ScriptPlay {
         }
         if (gone.size) dropLocalOwnedBy(gone);
         this.liveIds = next;
+        syncScriptContexts(liveScripts(scene));
     }
 
     private syncMembers(scene: SceneData): void {
@@ -231,6 +258,7 @@ export class ScriptPlay {
     private refreshTree(scene: SceneData, node: SceneNode): void {
         const source = node.scriptSource ?? "";
         if (!scriptHas(source, "uiTree") || !this.ui.shown(undefined, node.id)) return;
+        if (this.ui.drawing()) return;
         const drawn = this.runNode(scene, node, "uiTree");
         if (drawn.ok && drawn.value) this.ui.update(drawn.value, node.id, node.id);
     }
@@ -251,8 +279,12 @@ export class ScriptPlay {
         bigData?: BigDataDelivery,
     ): { menus: ScriptMenuItem[]; ok: boolean; value: unknown } {
         const source = node.scriptSource ?? "";
-        if (!source.trim() || !scriptVmReady()) return { menus: [], ok: false, value: undefined };
-        const result = runScript(source, node.scriptMaps, hook, createRunHost({
+        if (!source.trim()) {
+            dropScriptContext(node.id);
+            return { menus: [], ok: false, value: undefined };
+        }
+        if (!scriptVmReady()) return { menus: [], ok: false, value: undefined };
+        const result = runScript(node.id, source, node.scriptMaps, hook, createRunHost({
             world: this.world,
             ui: this.ui,
             hidePersonMenu: () => this.host.hidePersonMenu(),
@@ -279,7 +311,10 @@ export class ScriptPlay {
         const scene = this.host.viewScene();
         const entityId = this.ui.entityOf(key);
         const node = scene?.nodes.find((item) => item.id === entityId);
-        if (!scene || !node) return;
+        if (!scene || !node) {
+            if (entityId) dropScriptContext(entityId);
+            return;
+        }
         if (id === "alert") return;
         if (id === "close" && !scriptHas(node.scriptSource ?? "", "onUi")) {
             this.ui.close(undefined, entityId);
@@ -288,4 +323,10 @@ export class ScriptPlay {
         const drawing = typeof value === "string" && this.ui.hasCanvas(key, id);
         this.runNode(scene, node, "onUi", undefined, "", { id, value, key }, undefined, !drawing);
     }
+}
+
+function liveScripts(scene: SceneData): { id: string; hash: string }[] {
+    return scene.nodes
+        .filter((node) => isEntityKind(node.kind) && node.scriptSource?.trim())
+        .map((node) => ({ id: node.id, hash: scriptHash(node.scriptSource ?? "", node.scriptMaps) }));
 }

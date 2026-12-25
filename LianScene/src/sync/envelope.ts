@@ -7,7 +7,7 @@ import { BIG_CHUNK, PROTOCOL_JSON_MAX, SCRIPT_JSON_MAX } from "./limits";
 export const SCENE_MESSAGE = "LianScene";
 const PAYLOAD_TAG = "LianScene";
 
-export type ProtocolMark = "c" | "a" | "n" | "w";
+export type ProtocolMark = "c" | "h" | "w";
 
 export interface SceneMessage {
     from: number;

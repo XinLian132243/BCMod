@@ -223,6 +223,7 @@ export const messages = {
     "ui.namePlaceholder": { zh: "{name}", en: "{name}" },
     "ui.name": { zh: "名称", en: "Name" },
     "ui.transform": { zh: "变换", en: "Transform" },
+    "ui.backdropFixed": { zh: "背景图和房间背景固定铺在画面上，不能移动、旋转或缩放。", en: "The backdrop and room backdrop stay locked to the view. They cannot be moved, rotated, or scaled." },
     "ui.blockNow": { zh: "禁行 {count} 块", en: "{count} blocked areas" },
     "ui.position": { zh: "位置", en: "Position" },
     "ui.restore": { zh: "恢复默认", en: "Restore default" },

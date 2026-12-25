@@ -2,6 +2,7 @@ import { sameAsset } from "../assetUrl";
 import { kindLabel, t } from "../locale";
 import { MAX_ENV_SHADER, type SceneData } from "../types";
 import { cloneScene } from "./nodes";
+import { ResolveCache, textMark } from "./resolveCache";
 
 /** 把已下载的着色器正文填进一份只用于显示和编译的场景。 */
 export function resolveShaders(scene: SceneData, textOf: (url: string) => string | null): SceneData {
@@ -22,31 +23,22 @@ export function resolveShaders(scene: SceneData, textOf: (url: string) => string
 
 /** 场景没改、着色器下载修订也没变时，复用上一份显示场景。 */
 export class ShaderResolveCache {
-    private source: SceneData | null = null;
-    private view: SceneData | null = null;
-    private key = "";
+    private readonly cache = new ResolveCache();
 
     resolve(scene: SceneData, textOf: (url: string) => string | null, stamp: string): SceneData {
-        const key = `${stamp}|${shaderStamp(scene)}`;
-        if (this.source === scene && this.view && this.key === key) return this.view;
-        this.source = scene;
-        this.key = key;
-        this.view = resolveShaders(scene, textOf);
-        return this.view;
+        return this.cache.resolve(stamp, shaderStamp(scene), () => resolveShaders(scene, textOf));
     }
 
     clear(): void {
-        this.source = null;
-        this.view = null;
-        this.key = "";
+        this.cache.clear();
     }
 }
 
 function shaderStamp(scene: SceneData): string {
-    const parts = [`${scene.envUrl ?? ""}:${scene.env ?? ""}`];
+    const parts = [`${scene.envUrl ?? ""}:${textMark(scene.env)}`];
     for (const node of scene.nodes) {
         if (!node.shaderUrl && !node.shader) continue;
-        parts.push(`${node.id}:${node.shaderUrl ?? ""}:${node.shader ?? ""}`);
+        parts.push(`${node.id}:${node.shaderUrl ?? ""}:${textMark(node.shader)}`);
     }
     return parts.join("|");
 }

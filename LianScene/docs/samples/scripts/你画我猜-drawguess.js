@@ -2,34 +2,38 @@ let title = "你画我猜"; // @param 标题
 let wordBank = "亡羊补牢,颠三倒四,拔苗助长,画蛇添足,顺手牵羊,三长两短,抱头鼠窜,鸡鸣狗盗,头破血流,坐井观天,眼高手低,目瞪口呆,胸无点墨,鸡飞狗跳,鼠目寸光,盲人摸象,画龙点睛,狗急跳墙,虎背熊腰,守株待兔,对牛弹琴,如鱼得水,打草惊蛇,走马观花,三头六臂,丢三落四,红杏出墙,声东击西,鹿死谁手,掩耳盗铃,藕断丝连,靠山吃山靠水吃水,可歌可泣,眉飞色舞,连蹦带跳,左顾右盼,嬉皮笑脸,愁眉苦脸,东倒西歪,蹑手蹑脚,喜出望外,垂头丧气,暴跳如雷,狼吞虎咽,见钱眼开,摇头晃脑,昂首挺胸,捧腹大笑,幸灾乐祸,贼眉鼠眼,牛头马面,虎头蛇尾,兔死狐悲,龙腾虎跃,号啕大哭,自言自语,撒腿就跑,手舞足蹈,张牙舞爪,眉开眼笑,大惊小怪,从容不迫,兴高采烈,呆若木鸡,神气十足,唉声叹气,哭笑不得,指手划脚,东张西望,一瘸一拐,挤眉弄眼,废寝忘食,闻鸡起舞,长吁短叹,抓耳挠腮,哈哈大笑,恍然大悟,一五一十,三心二意,争先恐后,一刀两断,快马加鞭,空调,面粉,口红,皮影,铅笔,足球,酱油,自行车,大米,香水,评剧,橡皮,篮球,牛奶,电视机,馒头,雨伞,京剧,书包,排球,豆浆,冰箱,油条,餐巾纸,话剧,眼镜,乒乓球,啤酒,洗衣机,面条,超市,小品,音响,网球,象棋,电风扇,蛋糕,电话,相声,羽毛球,围棋,饮水机,苹果,围裙,舞蹈,风筝,杂技,军棋,电脑,香蕉,手机,武术,蜡烛,魔术,跳棋,镜子,电梯,台灯,手套,灯笼,火锅,凳子,手电筒,温度计,熨斗,剪刀,雨衣,菜刀,灭火器,床,香皂,帽子,牙膏,纽扣,皮鞋,红领巾,袜子,雨鞋,水龙头,水杯,门,杯子,碗,筷子,日光灯,勺子,茶叶,牙刷,围巾,毛巾,脸盆,打印机,日历,狐狸,老虎,大象,海豚,恐龙,老鼠,蟑螂,蝴蝶,北极熊,熊猫,长颈鹿,蝎子,鸭子,金鱼,蜈蚣,狮子,孔雀,猩猩,大灰狼,猴子,小鸡,老鹰,白马,螃蟹,青蛙,蜻蜓,鸵鸟,山羊,蜗牛,萤火虫,猫,猫头鹰,刺猬,燕子,虾,马蜂,螳螂,蚂蚁,小白兔,叶公好龙,狐假虎威,刻舟求剑,井底之蛙,自相矛盾,愚公移山,指鹿为马,破釜沉舟,卧薪尝胆,负荆请罪,望梅止渴,水中捞月,火中取栗,画饼充饥,杯弓蛇影,鹤立鸡群,一箭双雕,一鸣惊人,百发百中,九牛一毛,七上八下,七手八脚,五体投地,四脚朝天,五花大绑,张灯结彩,八仙过海,大快朵颐,一网打尽,心花怒放,火烧眉毛,心急如焚,抱薪救火,隔岸观火,火上浇油,雪中送炭,锦上添花,点石成金,滴水穿石,铁杵成针,拔刀相助,以卵击石,螳臂当车,骑虎难下,调虎离山,引蛇出洞,关门打狗,鸡犬不宁,鸡毛蒜皮,杀鸡取卵,杀鸡儆猴,羊入虎口,狼狈为奸,虎口拔牙,如虎添翼,龙飞凤舞,龙凤呈祥,生龙活虎,车水马龙,手忙脚乱,前俯后仰,前仰后合,大摇大摆,轻手轻脚,喜笑颜开,泪流满面,泪如雨下,面红耳赤,满头大汗,汗流浃背,气喘吁吁,筋疲力尽,无精打采,精神抖擞,翩翩起舞,载歌载舞,敲锣打鼓,摩拳擦掌,昂首阔步,大步流星,健步如飞,连滚带爬,翻山越岭,跋山涉水,西瓜,葡萄,草莓,橘子,菠萝,胡萝卜,白菜,茄子,黄瓜,玉米,辣椒,蘑菇,南瓜,桃子,汉堡,披萨,饺子,包子,冰淇淋,棒棒糖,巧克力,爆米花,鸡蛋,面包,薯条,粽子,月饼,冰糖葫芦,锅,铲子,水壶,微波炉,沙发,椅子,桌子,闹钟,手表,相机,吹风机,钢笔,毛笔,尺子,书本,黑板,衬衫,裤子,裙子,领带,高跟鞋,拖鞋,口罩,耳机,戒指,项链,汽车,火车,飞机,轮船,公交车,摩托车,滑板,轮椅,热气球,直升机,消防车,救护车,锤子,螺丝刀,锯子,梯子,扫把,拖把,水桶,钥匙,锁,钱包,望远镜,放大镜,地球仪,行李箱,背包,气球,积木,魔方,扑克牌,钢琴,吉他,小提琴,喇叭,鼓,太阳,月亮,星星,彩虹,雪人,闪电,火山,仙人掌,蝙蝠,企鹅,海豹,鲸鱼,鲨鱼,章鱼,海星,水母,海龟,蛇,蜥蜴,鳄鱼,河马,犀牛,斑马,骆驼,松鼠,袋鼠,浣熊,黄鼠狼,奶牛,小猪,小羊,公鸡,母鸡,鹅,鸽子,麻雀,鹦鹉,啄木鸟,天鹅,丹顶鹤,火烈鸟,蜘蛛,蚯蚓,毛毛虫,蝌蚪,鲤鱼,热带鱼,海马"; // @param 词库
 
 let rounds = 4; // @param 轮次数 [1, 16]
-let drawSeconds = 120; // @param 绘制时间 [20, 300]
+let drawSeconds = 90; // @param 绘制时间 [20, 300]
 let hintSeconds = 30; // @param 提示时间 [0, 180]
 let showSeconds = 10; // @param 公布时间 [3, 60]
 let countSeconds = 10; // @param 开局倒计时 [3, 30]
 
-// 插件只提供画布、指针和画线。组笔、抽稀、差分压缩、大厅和猜词都在本脚本。
-// 笔迹不进 MapData。画手把压缩笔迹写成大数据 ink，分段、确认和重试由插件完成。
-// 画手本地抽未用过的词，公开数据只写长度和提示。猜词交给画手判定，主持只记分。回合结束由画手公布答案。
-// 点中实体直接开局，不走菜单。
+// 画布、指针和画线由插件提供。开窗先观战，加入后才进右侧名单、准备和游戏。
+// 笔迹走大数据 ink。画手本地抽词，公开数据只写长度和提示。猜词由画手判定。
 
 function onClick() {
+    Tick.begin();
     Ui.open();
 }
 
 function onTick() {
-    if (!LSPlayer.getLocal("left")) Store.joinLobby();
+    Tick.begin();
+    if (!Match.live()) return;
+    Store.holdSeat();
     Match.tick();
     Draw.syncLive();
     Draw.pushInk();
-    Draw.pullInk();
     Draw.replay();
 }
 
 function onPlayerLeave(member) {
+    Tick.begin();
+    if (!Match.live()) return;
     Match.remoteLeave(member);
 }
 
 function onMessage(member, params) {
+    Tick.begin();
+    if (!Match.live()) return;
     if (!params || typeof params !== "object") return;
     if (params.k === "L") Match.takeLen(member, params);
     if (params.k === "h") Match.takeHint(member, params);
@@ -44,20 +48,24 @@ function onMessage(member, params) {
 }
 
 function onBigData(member, key, text) {
+    Tick.begin();
+    if (!Match.live()) return;
     Draw.takeInk(member, key, text);
 }
 
 function onUi(id, value) {
+    Tick.begin();
     if (id === "close") return Ui.askLeave();
     if (id === "leaveAsk") {
         if (value) return Ui.leave();
         return;
     }
+    if (id === "enter") return Lobby.enter();
     if (id === "ready") return Lobby.ready();
-    if (id === "join") return Lobby.joinPlay();
     if (id === "like") return Match.vote(1);
     if (id === "dislike") return Match.vote(-1);
     if (id === "board") return Draw.points(String(value || ""));
+    if (id === "undo") return Draw.undo();
     if (id.indexOf("ink") === 0) return Draw.useColor(Number(id.slice(3)));
     if (id === "guess") {
         if (LSPlayer.getLocal("pending")) return;
@@ -72,6 +80,7 @@ function onUi(id, value) {
 }
 
 function uiTree() {
+    Tick.begin();
     return Ui.tree();
 }
 
@@ -84,9 +93,10 @@ const Content = {
     rankMs: 10000,
     inkMs: 500,
     maxPlay: 16,
-    slotChars: 4000,
-    inkChars: 16000,
-    sampleGap: 2,
+    slotChars: 16000,
+    inkChars: 15900,
+    sampleGap: 3,
+    pen: 3,
     colors: ["#111111", "#ffffff", "#d23c3c", "#e08a2c", "#e0c12c", "#3c9a4a", "#2c6ad2", "#7a3cb5", "#8a5a32", "#e08ab0"],
     words() {
         const raw = String(wordBank || "").replace(/[，、\n]/g, ",");
@@ -151,10 +161,30 @@ const Content = {
     },
 };
 
+const Tick = {
+    me: 0,
+    meOk: false,
+    members: null,
+    host: undefined,
+    hostOk: false,
+    begin() {
+        this.meOk = false;
+        this.members = null;
+        this.hostOk = false;
+    },
+    dropMembers() {
+        this.members = null;
+        this.hostOk = false;
+    },
+};
+
 const Room = {
     me() {
+        if (Tick.meOk) return Tick.me;
         const self = LSCharacter.self();
-        return self ? self.member : 0;
+        Tick.me = self ? self.member : 0;
+        Tick.meOk = true;
+        return Tick.me;
     },
     person(member) {
         return LSCharacter.get(member);
@@ -218,34 +248,61 @@ const Store = {
     },
     save(next) {
         LSPlayer.setData(Content.key, next);
+        Tick.dropMembers();
     },
     host() {
+        if (Tick.hostOk) return Tick.host;
         const id = Lobby.hostId();
-        if (!id) return null;
-        if (id === Room.me()) return this.asObj(LSPlayer.getData(Content.hostKey));
-        return this.asObj(LSCharacter.getData(id, Content.hostKey));
+        let game = null;
+        if (id) game = id === Room.me() ? this.asObj(LSPlayer.getData(Content.hostKey)) : this.asObj(LSCharacter.getData(id, Content.hostKey));
+        Tick.host = game;
+        Tick.hostOk = true;
+        return game;
     },
     saveHost(next) {
         LSPlayer.setData(Content.hostKey, next);
+        Tick.host = next;
+        Tick.hostOk = true;
     },
     localInk() {
         return this.asObj(LSPlayer.getLocal("ink"));
     },
     saveInk(next) {
         LSPlayer.setLocal("ink", next);
-        LSPlayer.deleteData(Content.inkKey);
+    },
+    seated() {
+        const mine = this.mine();
+        return Boolean(LSPlayer.getLocal("joined") || (mine && mine.j));
     },
     joinLobby() {
         if (LSPlayer.getLocal("left")) return;
+        LSPlayer.setLocal("joined", 1);
+        Tick.dropMembers();
         const mine = this.mine();
         if (mine && mine.j) return;
-        LSPlayer.deleteData(Content.inkKey);
+        if (LSPlayer.getData(Content.inkKey) != null) LSPlayer.deleteData(Content.inkKey);
         this.save({ j: 1, rd: 0, pl: 0, sc: 0, ok: 0, gs: "", vt: 0, tx: "" });
+    },
+    holdSeat() {
+        if (LSPlayer.getLocal("left") || LSPlayer.getLocal("joined")) return;
+        const people = LSCharacter.list();
+        for (let i = 0; i < people.length; i++) {
+            if (!Room.ready(people[i].member)) return;
+        }
+        const game = Store.host();
+        if (game && game.s !== "l" && (game.p || []).indexOf(Room.me()) >= 0) {
+            LSPlayer.setLocal("joined", 1);
+            return;
+        }
+        const mine = this.mine();
+        if (mine && mine.j) this.quit();
     },
     quit() {
         LSPlayer.setLocal("left", 1);
+        LSPlayer.deleteLocal("joined");
         LSPlayer.deleteData(Content.key);
-        LSPlayer.deleteData(Content.inkKey);
+        Tick.dropMembers();
+        if (LSPlayer.getData(Content.inkKey) != null) LSPlayer.deleteData(Content.inkKey);
         LSPlayer.deleteLocal("ink");
     },
     patch(fields) {
@@ -257,6 +314,7 @@ const Store = {
 
 const Lobby = {
     members() {
+        if (Tick.members) return Tick.members;
         const list = [];
         const people = LSCharacter.list();
         for (let i = 0; i < people.length; i++) {
@@ -266,6 +324,7 @@ const Lobby = {
             const data = Store.of(member);
             if (data && data.j) list.push(member);
         }
+        Tick.members = list;
         return list;
     },
     hostId() {
@@ -288,7 +347,17 @@ const Lobby = {
     amHost() {
         return this.hostId() === Room.me();
     },
+    enter() {
+        const game = Store.host();
+        const playing = game && (game.s === "d" || game.s === "v");
+        if (playing && (game.p || []).indexOf(Room.me()) < 0 && (game.p || []).length >= Content.maxPlay) {
+            LSUi.toast("正式玩家已满");
+            return;
+        }
+        Store.joinLobby();
+    },
     ready() {
+        if (!Store.seated()) return;
         Store.joinLobby();
         const mine = Store.mine();
         const game = Store.host();
@@ -296,23 +365,12 @@ const Lobby = {
         if (game && game.s !== "l") return;
         Store.patch({ rd: mine.rd ? 0 : 1 });
     },
-    joinPlay() {
-        const game = Store.host();
-        const mine = Store.mine();
-        if (!game || !mine || game.s === "l" || game.s === "r") return;
-        if (mine.pl) return;
-        if ((game.p || []).length >= Content.maxPlay) {
-            LSUi.toast("正式玩家已满");
-            return;
-        }
-        Store.patch({ pl: 1, sc: 0, ok: 0, gs: "", vt: 0, tx: "" });
-    },
 };
 
 const Pack = {
     alph: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_",
-    rdpEps: 1.1,
-    liveGap: 2.2,
+    rdpEps: 1.4,
+    liveGap: 3,
     enc(n) {
         return this.alph.charAt(Math.max(0, Math.min(63, n)));
     },
@@ -321,7 +379,7 @@ const Pack = {
         return at < 0 ? 0 : at;
     },
     clamp(v) {
-        return Math.max(0, Math.min(255, Math.round(Number(v) || 0)));
+        return Math.max(0, Math.min(511, Math.round(Number(v) || 0)));
     },
     clean(points) {
         const out = [];
@@ -492,16 +550,8 @@ const Draw = {
         const game = Store.host();
         return Boolean(game && game.s === "d" && game.d === Room.me());
     },
-    liveKey(slot) {
-        return slot ? "live" + slot : "live";
-    },
     loadLive() {
-        let text = "";
-        for (let slot = 0; slot < 6; slot++) {
-            const part = String(LSPlayer.getLocal(this.liveKey(slot)) || "");
-            if (!part) break;
-            text += part;
-        }
+        const text = String(LSPlayer.getLocal("live") || "");
         if (!text) return [];
         if (text.indexOf(",") >= 0) {
             const points = [];
@@ -517,26 +567,28 @@ const Draw = {
         return strokes.length ? strokes[0].points : [];
     },
     writeLivePacked(packed) {
-        let slot = 0;
-        let text = String(packed || "");
-        while (text && slot < 6) {
-            LSPlayer.setLocal(this.liveKey(slot), text.slice(0, Content.slotChars));
-            text = text.slice(Content.slotChars);
-            slot += 1;
-        }
-        for (let rest = slot; rest < 6; rest++) LSPlayer.deleteLocal(this.liveKey(rest));
-        return !text;
+        const text = String(packed || "");
+        if (text.length > Content.slotChars) return false;
+        if (text) LSPlayer.setLocal("live", text);
+        else LSPlayer.deleteLocal("live");
+        return true;
     },
     saveLive(points) {
+        if (!points.length) {
+            this.clearLive();
+            return;
+        }
+        const raw = Pack.compress(this.ink(), points, "raw");
+        if (raw.length <= Content.slotChars && this.writeLivePacked(raw)) return;
         let rest = points;
         while (rest.length) {
             const packed = Pack.compress(this.ink(), rest, "raw");
-            if (packed.length <= Content.slotChars * 6 && this.writeLivePacked(packed)) return;
+            if (packed.length <= Content.slotChars && this.writeLivePacked(packed)) return;
             const fit = this.fitLive(rest, "rdp");
             const ink = this.inkState();
             if (!this.placeStroke(ink, fit.packed)) {
                 LSUi.toast("笔迹已满，后续不再同步");
-                this.writeLivePacked(Pack.compress(this.ink(), rest, "raw").slice(0, Content.slotChars * 6));
+                this.writeLivePacked(Pack.compress(this.ink(), rest, "raw").slice(0, Content.slotChars));
                 return;
             }
             ink.live = "";
@@ -547,11 +599,30 @@ const Draw = {
         this.clearLive();
     },
     clearLive() {
-        for (let slot = 0; slot < 6; slot++) LSPlayer.deleteLocal(this.liveKey(slot));
+        LSPlayer.deleteLocal("live");
+    },
+    penColor() {
+        return Content.colors[this.ink()] || Content.colors[0];
+    },
+    drawTo(from, to) {
+        const color = this.penColor();
+        if (!from) LSUi.line(Content.board, to.x, to.y, to.x, to.y, color, Content.pen);
+        else LSUi.line(Content.board, from.x, from.y, to.x, to.y, color, Content.pen);
+    },
+    tipPoint() {
+        const raw = String(LSPlayer.getLocal("inkTip") || "");
+        const nums = raw.split(",");
+        if (nums.length < 2) return null;
+        return { x: Number(nums[0]) || 0, y: Number(nums[1]) || 0 };
+    },
+    setTip(point) {
+        if (!point) LSPlayer.deleteLocal("inkTip");
+        else LSPlayer.setLocal("inkTip", point.x + "," + point.y);
     },
     points(value) {
         if (!this.canDraw()) return;
         const live = this.loadLive();
+        let tip = this.tipPoint();
         const parts = value.split("|");
         for (let i = 0; i < parts.length; i++) {
             const item = parts[i];
@@ -559,9 +630,18 @@ const Draw = {
             const nums = item.slice(2).split(",");
             const point = { x: Number(nums[0]) || 0, y: Number(nums[1]) || 0 };
             if (phase === "d") {
+                if (live.length) {
+                    this.saveLive(live);
+                    this.finishStroke();
+                }
                 live.length = 0;
                 live.push(point);
+                tip = point;
+                LSPlayer.setLocal("inkAdd", 0);
+                this.drawTo(null, point);
             } else {
+                this.drawTo(tip || live[live.length - 1] || null, point);
+                tip = point;
                 const last = live[live.length - 1];
                 const dx = last ? point.x - last.x : Content.sampleGap;
                 const dy = last ? point.y - last.y : Content.sampleGap;
@@ -569,13 +649,14 @@ const Draw = {
                 live.push(point);
             }
             if (phase === "u") {
+                this.setTip(null);
                 this.saveLive(live);
                 this.finishStroke();
                 return;
             }
         }
+        this.setTip(tip);
         this.saveLive(live);
-        this.syncLive();
     },
     inkState() {
         const game = Store.host();
@@ -636,6 +717,7 @@ const Draw = {
                 LSUi.toast("笔迹已满，后续不再同步");
                 return;
             }
+            LSPlayer.setLocal("inkAdd", Number(LSPlayer.getLocal("inkAdd") || 0) + 1);
             this.saveLive(fit.rest);
         }
         const live = Pack.compress(this.ink(), this.loadLive(), "live");
@@ -656,15 +738,20 @@ const Draw = {
         const points = this.loadLive();
         this.clearLive();
         LSPlayer.deleteLocal("inkSync");
-        if (!points.length) return;
+        if (!points.length) {
+            LSPlayer.deleteLocal("inkAdd");
+            return;
+        }
         const ink = this.inkState();
         let rest = points;
+        let added = Number(LSPlayer.getLocal("inkAdd") || 0);
         while (rest.length) {
             const fit = this.fitLive(rest, "rdp");
             if (!this.placeStroke(ink, fit.packed)) {
                 LSUi.toast("笔迹已满，后续不再同步");
                 break;
             }
+            added += 1;
             if (fit.rest.length >= rest.length) break;
             rest = fit.rest;
             if (rest.length < 2) break;
@@ -672,6 +759,77 @@ const Draw = {
         ink.live = "";
         Store.saveInk(ink);
         this.rememberInk(ink.n, this.inkText(ink), false);
+        if (added) this.pushHist(added);
+        LSPlayer.deleteLocal("inkAdd");
+    },
+    hist() {
+        const text = String(LSPlayer.getLocal("inkHist") || "");
+        return text ? text.split(",") : [];
+    },
+    pushHist(count) {
+        const list = this.hist();
+        list.push(String(count));
+        LSPlayer.setLocal("inkHist", list.join(","));
+    },
+    popHist() {
+        const list = this.hist();
+        const last = list.length ? Math.max(0, Math.floor(Number(list.pop()) || 0)) : 0;
+        if (list.length) LSPlayer.setLocal("inkHist", list.join(","));
+        else LSPlayer.deleteLocal("inkHist");
+        return last;
+    },
+    hasInk() {
+        if (this.loadLive().length) return true;
+        if (Number(LSPlayer.getLocal("inkAdd") || 0) > 0) return true;
+        if (this.hist().length) return true;
+        const ink = Store.localInk();
+        return Boolean(ink && this.inkText(ink));
+    },
+    dropPieces(count) {
+        const ink = this.inkState();
+        let text = "";
+        for (let i = 0; i < 8; i++) {
+            const part = ink["s" + i];
+            if (typeof part === "string" && part) text += (text ? ";" : "") + part;
+        }
+        const strokes = Pack.unpack(text);
+        const keep = Math.max(0, strokes.length - Math.max(0, count));
+        ink.live = "";
+        for (let i = 0; i < 8; i++) ink["s" + i] = "";
+        for (let i = 0; i < keep; i++) {
+            this.placeStroke(ink, Pack.compress(strokes[i].color, strokes[i].points, "rdp"));
+        }
+        Store.saveInk(ink);
+        this.rememberInk(ink.n, this.inkText(ink), false);
+    },
+    undo() {
+        if (!this.canDraw()) return;
+        const live = this.loadLive().length > 0;
+        const placing = Number(LSPlayer.getLocal("inkAdd") || 0);
+        if (live || placing) {
+            this.clearLive();
+            this.setTip(null);
+            if (placing) this.dropPieces(placing);
+            else {
+                const ink = this.inkState();
+                ink.live = "";
+                Store.saveInk(ink);
+                this.rememberInk(ink.n, this.inkText(ink), false);
+            }
+            LSPlayer.deleteLocal("inkAdd");
+            this.repaint();
+            return;
+        }
+        const count = this.popHist();
+        if (!count && !this.hasInk()) return;
+        this.dropPieces(count || 1);
+        this.repaint();
+    },
+    repaint() {
+        LSUi.clearCanvas(Content.board);
+        LSPlayer.deleteLocal("inkLast");
+        LSPlayer.deleteLocal("inkAt");
+        this.replay();
     },
     inkText(ink) {
         if (!ink) return "";
@@ -688,6 +846,8 @@ const Draw = {
         for (let i = 0; i < 8; i++) ink["s" + i] = "";
         Store.saveInk(ink);
         LSPlayer.deleteLocal("inkSync");
+        LSPlayer.deleteLocal("inkHist");
+        LSPlayer.deleteLocal("inkAdd");
         this.rememberInk(turn, "", false);
     },
     packInk(turn, text) {
@@ -706,13 +866,6 @@ const Draw = {
         const text = ink && ink.n === game.n ? this.inkText(ink) : "";
         LSPlayer.setBigData("ink", this.packInk(game.n, text));
     },
-    pullInk() {
-        const game = Store.host();
-        if (!game || (game.s !== "d" && game.s !== "v") || !game.d || game.d === Room.me()) return;
-        const got = this.unpackInk(LSCharacter.getBigData(game.d, "ink"));
-        if (got.n === game.n) return;
-        LSPlayer.requestBigData(game.d, "ink");
-    },
     takeInk(member, key, text) {
         const game = Store.host();
         if (!game || key !== "ink" || member !== game.d || member === Room.me()) return;
@@ -724,9 +877,12 @@ const Draw = {
         LSPlayer.deleteLocal("inkLast");
         LSPlayer.deleteLocal("inkAt");
         LSPlayer.deleteLocal("inkPaint");
+        LSPlayer.deleteLocal("inkTip");
         this.clearPrev();
         this.clearLive();
         LSPlayer.deleteLocal("ink");
+        LSPlayer.deleteLocal("inkHist");
+        LSPlayer.deleteLocal("inkAdd");
         LSPlayer.deleteBigData("ink");
         LSUi.clearCanvas(Content.board);
     },
@@ -736,30 +892,16 @@ const Draw = {
         for (let i = 0; i < source.length; i++) hash = ((hash << 5) + hash + source.charCodeAt(i)) | 0;
         return String(hash) + ":" + source.length;
     },
-    prevKey(slot) {
-        return "pv" + slot;
-    },
     loadPrev() {
-        let text = "";
-        for (let slot = 0; slot < 9; slot++) {
-            const part = String(LSPlayer.getLocal(this.prevKey(slot)) || "");
-            if (!part) break;
-            text += part;
-        }
-        return text;
+        return String(LSPlayer.getLocal("pv") || "");
     },
     savePrev(text) {
-        let slot = 0;
-        let rest = String(text || "");
-        while (rest && slot < 9) {
-            LSPlayer.setLocal(this.prevKey(slot), rest.slice(0, Content.slotChars));
-            rest = rest.slice(Content.slotChars);
-            slot += 1;
-        }
-        for (let more = slot; more < 9; more++) LSPlayer.deleteLocal(this.prevKey(more));
+        const rest = String(text || "");
+        if (rest) LSPlayer.setLocal("pv", rest.slice(0, Content.slotChars));
+        else LSPlayer.deleteLocal("pv");
     },
     clearPrev() {
-        for (let slot = 0; slot < 9; slot++) LSPlayer.deleteLocal(this.prevKey(slot));
+        LSPlayer.deleteLocal("pv");
     },
     rememberInk(turn, text, keepPrev) {
         if (keepPrev) this.savePrev(text);
@@ -781,6 +923,11 @@ const Draw = {
         LSPlayer.deleteLocal("lenPub");
         LSPlayer.deleteLocal("lenAt");
         LSPlayer.deleteLocal("inkSync");
+        LSPlayer.deleteLocal("inkHist");
+        LSPlayer.deleteLocal("inkAdd");
+        LSPlayer.deleteLocal("lostN");
+        LSPlayer.deleteLocal("lostAt");
+        LSPlayer.deleteLocal("askAns");
     },
     paintAll(text) {
         const strokes = Pack.unpack(text);
@@ -813,11 +960,9 @@ const Draw = {
         const mark = this.inkMark(game.n, text);
         if (LSPlayer.getLocal("inkLast") === mark && !LSPlayer.getLocal("inkAt")) return;
         if (game.d === Room.me()) {
-            if (LSPlayer.getLocal("live") && LSPlayer.getLocal("inkLast")) return;
-            if (LSPlayer.getLocal("live")) {
+            if (LSPlayer.getLocal("live")) return;
+            if (!LSPlayer.getLocal("inkLast")) {
                 if (!this.paintAll(text)) return;
-                this.rememberInk(game.n, text, false);
-                return;
             }
             this.rememberInk(game.n, text, false);
             return;
@@ -844,11 +989,16 @@ const Draw = {
     },
     drawStroke(stroke, from) {
         const color = Content.colors[stroke.color] || Content.colors[0];
+        if (stroke.points.length === 1) {
+            const dot = stroke.points[0];
+            LSUi.line(Content.board, dot.x, dot.y, dot.x, dot.y, color, Content.pen);
+            return;
+        }
         const start = Math.max(1, from || 1);
         for (let p = start; p < stroke.points.length; p++) {
             const a = stroke.points[p - 1];
             const b = stroke.points[p];
-            LSUi.line(Content.board, a.x, a.y, b.x, b.y, color);
+            LSUi.line(Content.board, a.x, a.y, b.x, b.y, color, Content.pen);
         }
     },
     drawDelta(before, after) {
@@ -863,11 +1013,18 @@ const Draw = {
             const oldLast = prev[prev.length - 1];
             const newLast = next[prev.length - 1];
             if (!oldLast || !newLast || oldLast.color !== newLast.color) return false;
-            if (newLast.points.length < oldLast.points.length) return false;
-            for (let i = 0; i < oldLast.points.length; i++) {
-                if (oldLast.points[i].x !== newLast.points[i].x || oldLast.points[i].y !== newLast.points[i].y) return false;
+            let grow = newLast.points.length >= oldLast.points.length;
+            for (let i = 0; grow && i < oldLast.points.length; i++) {
+                if (oldLast.points[i].x !== newLast.points[i].x || oldLast.points[i].y !== newLast.points[i].y) grow = false;
             }
-            this.drawStroke(newLast, oldLast.points.length);
+            if (grow) this.drawStroke(newLast, oldLast.points.length);
+            else {
+                // 实时笔画收笔后换成抽稀版，起点相同就直接叠画，不整张重画。
+                const a = oldLast.points[0];
+                const b = newLast.points[0];
+                if (a.x !== b.x || a.y !== b.y) return false;
+                this.drawStroke(newLast, 1);
+            }
         }
         for (let i = prev.length; i < next.length; i++) this.drawStroke(next[i], 1);
         return true;
@@ -903,6 +1060,13 @@ const Logic = {
 };
 
 const Match = {
+    live() {
+        if (LSPlayer.getLocal("left")) return false;
+        if (LSPlayer.getLocal("joined")) return true;
+        if (LSUi.shown(Content.ui)) return true;
+        const mine = Store.mine();
+        return Boolean(mine && mine.j);
+    },
     tick() {
         this.adopt();
         const game = Store.host();
@@ -924,6 +1088,9 @@ const Match = {
     },
     amDrawer(game) {
         return Boolean(game && game.d === Room.me());
+    },
+    inPlay(game) {
+        return Boolean(game && (game.p || []).indexOf(Room.me()) >= 0);
     },
     pickWord(game) {
         if (!game || game.s !== "d" || !this.amDrawer(game)) return;
@@ -970,14 +1137,15 @@ const Match = {
     syncPlay(game) {
         const mine = Store.mine();
         if (!mine || !game || game.s === "l") return;
-        const inside = (game.p || []).indexOf(Room.me()) >= 0;
-        if (inside && !mine.pl) Store.patch({ pl: 1 });
         if (game.n && game.n !== LSPlayer.getLocal("turn")) {
             Store.patch({ gs: "", vt: 0 });
             LSPlayer.setLocal("turn", game.n);
             LSPlayer.deleteLocal("guessText");
             LSPlayer.deleteLocal("pending");
             LSPlayer.deleteLocal("pendingAt");
+            LSPlayer.deleteLocal("askAns");
+            LSPlayer.deleteLocal("lostN");
+            LSPlayer.deleteLocal("lostAt");
             Draw.clearBoard();
             if (game.s === "d" && game.d === Room.me()) Draw.clearInk(game.n);
             else Draw.dropIdle();
@@ -1010,9 +1178,9 @@ const Match = {
         }
         this.dropGone(game);
         game = Store.host() || game;
+        if (game.s === "d" || game.s === "v") this.acceptJoin(game);
+        game = Store.host() || game;
         if (game.s === "d") {
-            this.acceptJoin(game);
-            game = Store.host() || game;
             if (this.allGuessed(game) || now >= game.t) this.endDraw(game, now);
             return;
         }
@@ -1085,7 +1253,7 @@ const Match = {
         for (let i = 0; i < people.length; i++) {
             const member = people[i].member;
             const data = Store.of(member);
-            if (!data || !data.pl) continue;
+            if (!data || !data.j) continue;
             if (players.indexOf(member) >= 0) continue;
             if (players.length >= Content.maxPlay) continue;
             players.push(member);
@@ -1197,7 +1365,7 @@ const Match = {
     validAnswer(game, word) {
         if (!word || !Content.hasWord(word)) return false;
         if (game.L && word.length !== game.L) return false;
-        if (Content.usedList(game).indexOf(word) >= 0) return false;
+        if (Content.usedList(game).indexOf(word) >= 0 && Content.unusedWords(game).length < Content.words().length) return false;
         const hint = String(game.H || "");
         const split = hint.indexOf(":");
         if (split >= 0) {
@@ -1275,6 +1443,7 @@ const Match = {
         const players = game.p || [];
         for (let i = 0; i < players.length; i++) {
             const member = players[i];
+            if (LSCharacter.online(member) && !LSCharacter.dataReady(member)) continue;
             const data = member === Room.me() ? Store.mine() : Store.of(member);
             if (Room.ready(member) && data && data.j) continue;
             this.dropPlayer(member);
@@ -1338,7 +1507,7 @@ const Match = {
     guess(text) {
         const game = Store.host();
         const mine = Store.mine();
-        if (!game || !mine || game.s !== "d" || !mine.pl || game.d === Room.me()) return;
+        if (!game || !mine || game.s !== "d" || !this.inPlay(game) || game.d === Room.me()) return;
         const said = String(text || "").trim();
         if (!said) return;
         if (this.guessed(game, Room.me()) || LSPlayer.getLocal("pending")) return;
@@ -1365,10 +1534,10 @@ const Match = {
         if (!word) return;
         const hit = Logic.norm(said) === Logic.norm(word) ? 1 : 0;
         if (member !== Room.me()) LSChatRoom.sendMessage(member, { k: "r", ok: hit, t: said });
-        if (Lobby.amHost()) this.takeJudge(Room.me(), { k: "k", m: member, ok: hit, t: said, n: game.n });
+        if (Lobby.amHost()) this.takeJudge(Room.me(), { k: "k", m: member, ok: hit, n: game.n });
         else {
             const host = Lobby.hostId();
-            if (host) LSChatRoom.sendMessage(host, { k: "k", m: member, ok: hit, t: said, n: game.n });
+            if (host) LSChatRoom.sendMessage(host, { k: "k", m: member, ok: hit, n: game.n });
         }
         if (member === Room.me()) this.takeResult(Room.me(), { k: "r", ok: hit, t: said });
     },
@@ -1420,7 +1589,7 @@ const Match = {
     vote(dir) {
         const game = Store.host();
         const mine = Store.mine();
-        if (!game || !mine || game.s !== "v" || !mine.pl || mine.vt || game.d === Room.me()) return;
+        if (!game || !mine || game.s !== "v" || !this.inPlay(game) || mine.vt || game.d === Room.me()) return;
         Store.patch({ vt: dir });
         if (dir > 0) Room.say("👍 " + Room.nameOf(Room.me()) + " 点了一个赞");
         else Room.say("👎 " + Room.nameOf(Room.me()) + " 点了一个踩");
@@ -1430,12 +1599,9 @@ const Match = {
 const Ui = {
     open() {
         LSPlayer.deleteLocal("left");
-        Store.joinLobby();
-        const game = Store.host();
-        if (!game || game.s === "l") {
-            Store.patch({ rd: 0, pl: 0, sc: 0, ok: 0, gs: "", vt: 0, tx: "" });
-            LSPlayer.setLocal("lobbyClean", 1);
-        } else LSPlayer.deleteLocal("lobbyClean");
+        const mine = Store.mine();
+        if (mine && mine.j) LSPlayer.setLocal("joined", 1);
+        else LSPlayer.deleteLocal("joined");
         LSPlayer.deleteLocal("inkLast");
         LSPlayer.deleteLocal("inkAt");
         LSPlayer.deleteLocal("inkPaint");
@@ -1446,6 +1612,10 @@ const Ui = {
         LSUi.close(Content.ui);
     },
     askLeave() {
+        if (!Store.seated()) {
+            this.close();
+            return;
+        }
         LSUi.confirm("leaveAsk", "确认离开游戏？");
     },
     leave() {
@@ -1468,8 +1638,10 @@ const Ui = {
     tree() {
         const game = Store.host() || { s: "l", r: 1, c: 0, t: 0, d: 0, p: [], sc: [], a: "", n: 0 };
         const mine = Store.mine();
-        const playing = game.s === "d" || game.s === "v";
+        const seated = Store.seated();
+        const inPlay = Match.inPlay(game);
         const drawer = game.d === Room.me();
+        const playing = game.s === "d" || game.s === "v";
         const canDraw = Boolean(playing && game.s === "d" && drawer);
         const word = String(LSPlayer.getLocal("word") || "");
         const pending = String(LSPlayer.getLocal("pending") || "");
@@ -1491,16 +1663,16 @@ const Ui = {
                     ]},
                     { type: "col", gap: 4, clip: "auto", children: this.seats(game) },
                 ]},
-                { type: "row", gap: 6, place: "center", hidden: !(game.s === "d" && mine && mine.pl && !drawer), children: [
+                { type: "row", gap: 6, place: "center", hidden: !(game.s === "d" && inPlay && !drawer), children: [
                     { type: "text", id: "guessLabel", text: "输入答案：", grow: 0 },
                     { type: "input", id: "guess", value: pending || String(LSPlayer.getLocal("guessText") || ""), grow: 1, submit: "sendGuess", disabled: locked },
                     { type: "button", id: "sendGuess", label: pending ? "判定中" : "确定", grow: 0, disabled: locked },
                 ]},
                 { type: "row", gap: 6, children: [
-                    { type: "button", id: "ready", label: mine && mine.rd ? "取消准备" : "准备", hidden: game.s !== "l" },
-                    { type: "button", id: "join", label: "加入游戏", hidden: !(playing && mine && !mine.pl) },
-                    { type: "button", id: "like", label: "👍 点赞", hidden: !(game.s === "v" && mine && mine.pl && !mine.vt && !drawer) },
-                    { type: "button", id: "dislike", label: "👎 点踩", hidden: !(game.s === "v" && mine && mine.pl && !mine.vt && !drawer) },
+                    { type: "button", id: "enter", label: "加入", hidden: seated },
+                    { type: "button", id: "ready", label: mine && mine.rd ? "取消准备" : "准备", hidden: game.s !== "l" || !seated },
+                    { type: "button", id: "like", label: "👍 点赞", hidden: !(game.s === "v" && inPlay && mine && !mine.vt && !drawer) },
+                    { type: "button", id: "dislike", label: "👎 点踩", hidden: !(game.s === "v" && inPlay && mine && !mine.vt && !drawer) },
                 ]},
                 { type: "text", id: "rank", text: this.rankText(game), hidden: game.s !== "r" },
             ],
@@ -1508,6 +1680,7 @@ const Ui = {
     },
     status(game) {
         const now = LSEvent.time;
+        if (!Store.seated()) return "观战中 · 加入后才能准备和游戏";
         if (!game || game.s === "l") {
             if (game && game.c) return "开局倒计时 " + Math.max(0, Math.ceil((game.c - now) / 1000)) + " 秒";
             return "大厅 · 准备后开始，人数至少 2";
@@ -1543,6 +1716,13 @@ const Ui = {
                 hidden: !show,
             });
         }
+        buttons.push({
+            type: "button",
+            id: "undo",
+            label: "撤销",
+            hidden: !show,
+            disabled: !Draw.hasInk(),
+        });
         return { type: "row", gap: 4, wrap: true, children: buttons };
     },
     seats(game) {
@@ -1576,7 +1756,7 @@ const Ui = {
             rows.push({ member: players[i], sc: score });
         }
         rows.sort(function (a, b) { return b.sc - a.sc; });
-        let text = "最终排名";
+        let text = "你画我猜 最终排名";
         for (let i = 0; i < rows.length; i++) {
             text += "\n" + (i + 1) + ". " + Room.nameOf(rows[i].member) + "  " + rows[i].sc + "分";
         }

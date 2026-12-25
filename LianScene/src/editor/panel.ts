@@ -2,7 +2,7 @@ import { sceneText } from "../document/codec";
 import { descendantOf } from "../document/nodes";
 import { roomUpdateBytes } from "../sync/packet";
 import { BACKDROP_FRAGMENT } from "../scene/roomBox";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isRoomKind, MAX_ENV_SHADER, MAX_ROOM_PACKET_BYTES, MAX_SHARE_PACKET_BYTES, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type SceneSlot, type ScriptParam, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isLockedBackdrop, isRoomKind, MAX_ENV_SHADER, MAX_ROOM_PACKET_BYTES, MAX_SHARE_PACKET_BYTES, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeKind, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type SceneSlot, type ScriptParam, type ShaderParam, type TextAlign, type TextFont, type TextLook, type Vec3, type WrapMode } from "../types";
 import { nextNodeName } from "../document/nodes";
 import { onlineAsset } from "../assetUrl";
 import { addTrustedHost, previewUrl, trustDomain } from "../sync/hostTrust";
@@ -550,11 +550,12 @@ export class EditorPanel {
     }
 
     setEditing(editing: boolean, admin: boolean): void {
+        const entering = editing && !this.editing;
         const leaving = this.editing && !editing;
         this.editing = editing;
         this.root.style.display = editing ? "" : "none";
-        if (editing) {
-            this.paintChrome();
+        if (editing) this.paintChrome();
+        if (entering) {
             this.usageDirty = true;
             this.usageDue = performance.now() + 1000;
         }
@@ -2165,6 +2166,10 @@ export class EditorPanel {
         wrap.style.display = "contents";
         if (node.kind === "post") {
             wrap.append(this.nameSection(node));
+            return wrap;
+        }
+        if (isLockedBackdrop(node.kind)) {
+            wrap.append(this.nameSection(node), hint(t("ui.backdropFixed")));
             return wrap;
         }
         if (modeOf(this.scene?.mode).flatEdit && (node.kind === "image" || node.kind === "sheet" || node.kind === "text")) {

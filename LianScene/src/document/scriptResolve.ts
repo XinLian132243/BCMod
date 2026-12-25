@@ -2,6 +2,7 @@ import { sameAsset } from "../assetUrl";
 import { kindLabel, t } from "../locale";
 import type { SceneData } from "../types";
 import { cloneScene } from "./nodes";
+import { ResolveCache, textMark } from "./resolveCache";
 
 /** 把已下载的脚本正文填进一份只用于显示和执行的场景。 */
 export function resolveScripts(scene: SceneData, textOf: (url: string) => string | null): SceneData {
@@ -24,23 +25,14 @@ export function resolveScripts(scene: SceneData, textOf: (url: string) => string
 }
 
 export class ScriptResolveCache {
-    private source: SceneData | null = null;
-    private view: SceneData | null = null;
-    private key = "";
+    private readonly cache = new ResolveCache();
 
     resolve(scene: SceneData, textOf: (url: string) => string | null, stamp: string): SceneData {
-        const key = `${stamp}|${scriptStamp(scene)}`;
-        if (this.source === scene && this.view && this.key === key) return this.view;
-        this.source = scene;
-        this.key = key;
-        this.view = resolveScripts(scene, textOf);
-        return this.view;
+        return this.cache.resolve(stamp, scriptStamp(scene), () => resolveScripts(scene, textOf));
     }
 
     clear(): void {
-        this.source = null;
-        this.view = null;
-        this.key = "";
+        this.cache.clear();
     }
 }
 
@@ -68,11 +60,11 @@ function scriptStamp(scene: SceneData): string {
     const parts: string[] = [];
     for (const asset of scene.assets ?? []) {
         if (asset.kind !== "script") continue;
-        parts.push(`${asset.id}:${asset.url ?? ""}:${asset.source ?? ""}`);
+        parts.push(`${asset.id}:${asset.url ?? ""}:${textMark(asset.source)}`);
     }
     for (const node of scene.nodes) {
         if (!node.script) continue;
-        parts.push(`${node.id}:${node.script}:${node.scriptSource ?? ""}`);
+        parts.push(`${node.id}:${node.script}:${textMark(node.scriptSource)}`);
     }
     return parts.join("|");
 }

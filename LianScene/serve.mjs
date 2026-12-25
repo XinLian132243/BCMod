@@ -22,7 +22,7 @@ function headers(res) {
 
 function resolveFile(urlPath) {
     const pathname = decodeURIComponent(urlPath.split("?")[0]);
-    if (pathname === "/loader.dev.user.js") return path.join(root, "loader.dev.user.js");
+    if (pathname === "/loader.dev.user.js" || pathname === "/loader.user.js") return path.join(root, "loader.dev.user.js");
     const abs = path.resolve(dist, `.${pathname}`);
     if (abs !== dist && !abs.startsWith(dist + path.sep)) return null;
     return abs;

@@ -1,6 +1,6 @@
 import { BIG_CHUNK, PROTOCOL_JSON_MAX } from "./limits";
 
-/** 按协议 JSON 实际长度切开大数据正文。 */
+/** 按协议 JSON 实际长度切开压缩后的大数据正文。 */
 
 export function splitBigChunks(text: string): string[] {
     if (!text) return [""];
@@ -35,6 +35,7 @@ function chunkFits(piece: string): boolean {
         id: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
         k: "k".repeat(32),
         g: 999999,
+        h: "ffffffffffffffff",
         i: 15,
         n: 16,
         t: piece,

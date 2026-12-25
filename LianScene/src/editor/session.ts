@@ -16,7 +16,7 @@ import { BACKDROP_FRAGMENT, type RoomMark } from "../scene/roomBox";
 import { modeOf, keepsKind, sceneModeOf } from "../scene/modes";
 import { SceneWorld } from "../scene/world";
 import { sameAsset } from "../assetUrl";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, DEFAULT_FIXED_PITCH, DEFAULT_FOV, emptyScene, emptySlot, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SCENE_NAME, MAX_SCENE_URL, MAX_SCENES, MAX_SCRIPT_URL, MAX_SHADER_URL, clampRoomScale, defaultCorners, isEntityKind, isInlineSourceKind, isRoomKind, newGuid, type AssetKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSlot, type SceneSpawn, type ScriptParam, type ShaderParam, type TextLook, type WrapMode } from "../types";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, DEFAULT_FIXED_PITCH, DEFAULT_FOV, emptyScene, emptySlot, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SCENE_NAME, MAX_SCENE_URL, MAX_SCENES, MAX_SCRIPT_URL, MAX_SHADER_URL, clampRoomScale, defaultCorners, isEntityKind, isInlineSourceKind, isLockedBackdrop, isRoomKind, newGuid, type AssetKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSlot, type SceneSpawn, type ScriptParam, type ShaderParam, type TextLook, type WrapMode } from "../types";
 import { normalizeTextLook } from "../scene/textPlate";
 import { kindLabel, t } from "../locale";
 import { isPostExample, POST_DEFAULTS } from "../scene/postPass";
@@ -618,6 +618,8 @@ export class SceneEditSession {
     private applyGizmo(id: string, position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number }, scale: { x: number; y: number; z: number }): void {
         if (!this.draft) return;
         if (this.refuseUrlEdit()) return;
+        const node = this.draft.nodes.find((item) => item.id === id);
+        if (node && isLockedBackdrop(node.kind)) return;
         if (!this.gizmo) {
             this.checkpoint(null);
             this.gizmo = true;
@@ -633,8 +635,7 @@ export class SceneEditSession {
             this.ui.markUsageDirty();
             return;
         }
-        const node = this.draft.nodes.find((item) => item.id === id);
-        if (!node) return;
+        if (!node || isLockedBackdrop(node.kind)) return;
         node.position = { x: position.x, y: position.y, z: position.z };
         node.rotation = { x: rotation.x, y: rotation.y, z: rotation.z };
         node.scale = { x: scale.x, y: scale.y, z: scale.z };
@@ -1628,6 +1629,8 @@ export class SceneEditSession {
     private setTransform(id: string, part: "position" | "rotation" | "scale", axis: "x" | "y" | "z", value: number): void {
         if (!this.draft || !Number.isFinite(value)) return;
         if (id !== SPAWN_ID && !this.draft.nodes.some((item) => item.id === id)) return;
+        const locked = this.draft.nodes.find((item) => item.id === id);
+        if (locked && isLockedBackdrop(locked.kind)) return;
         this.checkpoint(`xform:${id}:${part}:${axis}`);
         if (id === SPAWN_ID) {
             const spawn = this.ensureSpawn();
@@ -1794,6 +1797,8 @@ export class SceneEditSession {
 
     private moveNode(id: string, parentId: string | null, index: number): void {
         if (!this.draft) return;
+        const moving = this.draft.nodes.find((item) => item.id === id);
+        if (moving && isLockedBackdrop(moving.kind) && parentId) return;
         const next = moveNodeInScene(this.draft.nodes, id, parentId, index);
         if (!next) return;
         this.checkpoint(null);

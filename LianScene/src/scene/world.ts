@@ -59,7 +59,7 @@ import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlat
 import { sceneModeOf } from "./modes";
 import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, writeTime } from "./shaderPlate";
 import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
-import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isEntityKind, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam } from "../types";
+import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isEntityKind, isLockedBackdrop, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam } from "../types";
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
 /** 画布是 1:2，按原样贴会又高又瘦。再放大宽度，接近聊天室里看到的身形。 */
@@ -806,7 +806,7 @@ export class SceneWorld {
         );
     }
 
-    sync(data: SceneData, editing: boolean, reuse = false): void {
+    sync(data: SceneData, editing: boolean): void {
         if (editing && !this.editing) {
             this.editX = 0;
             this.editY = 0;
@@ -857,7 +857,7 @@ export class SceneWorld {
         const draggingId = dragging
             ? (this.transform.object?.userData.nodeId as string | undefined)
             : undefined;
-        if (!draggingId && !(reuse && this.builtKey) && key !== this.builtKey) {
+        if (!draggingId && key !== this.builtKey) {
             this.builtKey = key;
             this.images.resetWaiters();
             const generation = ++this.loadGeneration;
@@ -1962,6 +1962,23 @@ export class SceneWorld {
             && near(box.rotation.x, 0) && near(box.rotation.y, 0) && near(box.rotation.z, 0)
             && near(box.scale.x, 1) && near(box.scale.y, 1) && near(box.scale.z, 1);
     }
+    /** 背景图和房间背景始终停在原点，地面才跟画面上的图对齐。 */
+    private holdBackdrop(obj: Object3D): void {
+        obj.position.set(0, 0, 0);
+        obj.rotation.set(0, 0, 0);
+        obj.scale.set(1, 1, 1);
+    }
+
+    private applyNodePose(node: SceneNode, obj: Object3D): void {
+        if (isLockedBackdrop(node.kind)) {
+            this.holdBackdrop(obj);
+            return;
+        }
+        obj.position.set(node.position.x, node.position.y, node.position.z);
+        obj.rotation.set(node.rotation.x, node.rotation.y, node.rotation.z);
+        obj.scale.set(node.scale.x, node.scale.y, node.scale.z);
+    }
+
 
     private roleOf(obj: Object3D): NodeRole | null {
         let current: Object3D | null = obj;

@@ -1,9 +1,12 @@
 export {
     checkScript,
     loadScriptVm,
+    dropAllScriptContexts,
+    syncScriptContexts,
     runScript,
     scanForbidden,
     scriptHas,
+    scriptHash,
     scriptVmReady,
     type ScriptCheck,
     type ScriptMenuItem,

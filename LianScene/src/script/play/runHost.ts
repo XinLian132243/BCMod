@@ -13,7 +13,7 @@ import {
     scriptUpdateLocal,
     scriptUpdateLocalAsset,
 } from "../host/localApi";
-import { buildSnapshot } from "../host/snapshot";
+import { buildSnapshot, characterData, characterLianScene, characterLooks, sceneBook, sceneEntities } from "../host/snapshot";
 import type { ScriptRunHost } from "../host/types";
 import type { ScriptUi } from "../ui/host";
 import { nowMs } from "./toast";
@@ -52,6 +52,11 @@ export function createRunHost(
             params: message?.params ?? null,
             member: joinLeave ? entry ?? 0 : 0,
         }),
+        sceneEntities: () => sceneEntities(scene, bag.world),
+        sceneBook: () => sceneBook(),
+        characterLooks: (member, items) => characterLooks(member, items),
+        characterLianScene: (member) => characterLianScene(member),
+        characterData: (member, key) => characterData(member, key),
         walkTo: (x, z) => {
             if (!Number.isFinite(x) || !Number.isFinite(z)) return;
             bag.world.localGoal = { x, y: 0, z, yaw: bag.world.local.yaw };
@@ -70,7 +75,7 @@ export function createRunHost(
         closeUi: (key) => bag.ui.close(key || undefined, key ? undefined : node.id),
         patchUi: (id, fields, key) => bag.ui.patch(id, fields, key || undefined, node.id),
         shownUi: (key) => bag.ui.shown(key || undefined, key ? undefined : node.id),
-        lineUi: (id, x1, y1, x2, y2, color) => bag.ui.line(node.id, id, x1, y1, x2, y2, color),
+        lineUi: (id, x1, y1, x2, y2, color, width) => bag.ui.line(node.id, id, x1, y1, x2, y2, color, width),
         clearCanvas: (id) => bag.ui.clearCanvas(node.id, id),
         confirmUi: (id, text, alert) => bag.ui.confirm(node.id, ui?.key ?? "", id, text, alert),
         localBag: () => bag.localBag(node.id),

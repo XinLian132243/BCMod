@@ -16,15 +16,21 @@ export function resetLook(el: HTMLElement): void {
     }
     if (el.classList.contains("lsu-win")) return;
     el.style.flex = "";
-    el.style.width = "";
-    el.style.height = "";
+    if (!el.classList.contains("lsu-canvas-frame")) {
+        el.style.width = "";
+        el.style.height = "";
+        el.style.position = "";
+        el.style.left = "";
+        el.style.top = "";
+    } else {
+        el.style.position = "relative";
+        el.style.left = "";
+        el.style.top = "";
+    }
     el.style.minWidth = "";
     el.style.maxWidth = "";
     el.style.gap = "";
     el.style.gridTemplateColumns = "";
-    el.style.position = "";
-    el.style.left = "";
-    el.style.top = "";
 }
 
 /** 排版只认节点字段。脚本 CSS 不能再改这些属性。 */

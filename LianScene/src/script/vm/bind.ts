@@ -1,9 +1,19 @@
 import type { QuickJSContext } from "quickjs-emscripten";
 
 export function setJson(vm: QuickJSContext, name: string, value: unknown): void {
-    const handle = vm.unwrapResult(vm.evalCode(`(${JSON.stringify(value)})`));
+    const handle = jsonHandle(vm, value);
     vm.setProp(vm.global, name, handle);
     handle.dispose();
+}
+
+export function setJsonProp(vm: QuickJSContext, object: Parameters<QuickJSContext["setProp"]>[0], name: string, value: unknown): void {
+    const handle = jsonHandle(vm, value);
+    vm.setProp(object, name, handle);
+    handle.dispose();
+}
+
+function jsonHandle(vm: QuickJSContext, value: unknown) {
+    return vm.unwrapResult(vm.evalCode(`(${JSON.stringify(value)})`));
 }
 
 function toHandle(vm: QuickJSContext, result: unknown) {
@@ -19,17 +29,24 @@ function toHandle(vm: QuickJSContext, result: unknown) {
     }
 }
 
-export function bind(vm: QuickJSContext, name: string, methods: Record<string, (...args: unknown[]) => unknown>): void {
-    const object = vm.newObject();
+export function bindOn(
+    vm: QuickJSContext,
+    object: Parameters<QuickJSContext["setProp"]>[0],
+    methods: Record<string, (...args: unknown[]) => unknown>,
+): void {
     for (const [key, fn] of Object.entries(methods)) {
         const handle = vm.newFunction(key, (...args) => {
             const values = args.map((arg) => vm.dump(arg));
-            const result = fn(...values);
-            return toHandle(vm, result);
+            return toHandle(vm, fn(...values));
         });
         vm.setProp(object, key, handle);
         handle.dispose();
     }
+}
+
+export function bind(vm: QuickJSContext, name: string, methods: Record<string, (...args: unknown[]) => unknown>): void {
+    const object = vm.newObject();
+    bindOn(vm, object, methods);
     vm.setProp(vm.global, name, object);
     object.dispose();
 }

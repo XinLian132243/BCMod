@@ -5,7 +5,7 @@ import { unpackSceneText } from "../sync/scenePack";
 
 export { sceneText };
 
-/** 读入一份场景文本。只收新格式 JSON，或它的压缩字符。 */
+/** 读入一份场景文本。只收新格式 JSON，或 Zstd / 旧 LZString 压缩字符。 */
 export function sceneFromText(text: string): SceneData | null {
     const trimmed = text.trim();
     if (!trimmed) return null;

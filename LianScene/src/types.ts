@@ -192,12 +192,12 @@ export const SHARE_KINDS: ShareKind[] = ["image", "model", "mesh", "text", "post
 export const MAX_SHARE_NODES = 16;
 export const MAX_SHARE_ASSETS = 16;
 /** 分享库解开后的 JSON 上限。超长直接忽略。 */
-export const MAX_SHARE_JSON = 96_000;
+export const MAX_SHARE_JSON = 192_000;
 /**
  * 一次 `ChatRoomCharacterMapDataUpdate` 整包上限。
  * 分享库按压缩后的长度计算。走路也会重发这份 MapData，所以比房间整包更严。
  */
-export const MAX_SHARE_PACKET_BYTES = 24_000;
+export const MAX_SHARE_PACKET_BYTES = 64_000;
 export const MAX_LOCAL_NODES = 16;
 export const MAX_LOCAL_ASSETS = 16;
 
@@ -283,6 +283,11 @@ export function orderBodyHeights(near: number, far: number): { near: number; far
 
 export function isRoomKind(kind: NodeKind): boolean {
     return kind === "roomBox" || kind === "fixedRoom";
+}
+
+/** 背景图和房间背景铺在画面上，地面按这张图配置，不能再变换。 */
+export function isLockedBackdrop(kind: NodeKind): boolean {
+    return kind === "sheet" || kind === "fixedRoom";
 }
 
 export function clampRoomScale(value: number | undefined): number {
@@ -390,11 +395,13 @@ export const MAX_SCRIPT_URL = 500;
 export const MAX_SCRIPT_DATA = 32;
 /** 脚本数据、本机 local、Hidden 参数里单个字符串的上限。 */
 export const MAX_SCRIPT_TEXT = 4000;
+/** 本机 local 单个字符串上限。只存在本机，可以长过同步数据。 */
+export const MAX_LOCAL_TEXT = 16000;
 /** 一条 LianScene Hidden 消息 JSON 正文上限。脚本消息仍按聊天 Content 的 2000。 */
 export const MAX_SCRIPT_MESSAGE = 2000;
-/** 一项大数据同步正文上限。宿主按协议包上限分段，不走脚本消息的 2000。 */
+/** 一项大数据同步原文上限。宿主先按统一压缩再分段，不走脚本消息的 2000。 */
 export const MAX_SCRIPT_BIG = 16000;
-/** 大数据每一段在首次发送之后最多再重试这么多次。 */
+/** 同一 hash 上，索取和按人补发最多这么多次。 */
 export const MAX_BIG_RETRY = 4;
 
 export function isEntityKind(kind: NodeKind): boolean {

@@ -24,8 +24,8 @@ export function readPose(map: ChatRoomMapData | undefined): ScenePose | null {
     return saved ? { x: saved.x, y: 0, z: saved.z, yaw: saved.yaw } : null;
 }
 
-export function readData(value: unknown): Record<string, unknown> | undefined {
-    return cleanJsonObject(value, MAX_SCRIPT_DATA, { blockDangerous: false });
+export function readData(value: unknown, maxText?: number): Record<string, unknown> | undefined {
+    return cleanJsonObject(value, MAX_SCRIPT_DATA, maxText ? { blockDangerous: false, maxText } : { blockDangerous: false });
 }
 
 /** 改姿态或脚本数据时，把原来的分享库原样留下。 */

@@ -8,9 +8,9 @@ export function sendCharacterMap(map: ChatRoomMapData): boolean {
     return enqueueCharacterMap(map);
 }
 
-export function sendRoomChat(packet: ServerChatRoomMessage, sendClass: SendClass = "high"): boolean {
+export function sendRoomChat(packet: ServerChatRoomMessage, sendClass: SendClass = "high", coalesce = ""): boolean {
     if (!wireCanSend() || !wireInChatRoom() || !Player) return false;
-    return enqueueRoomChat(packet, sendClass);
+    return enqueueRoomChat(packet, sendClass, coalesce);
 }
 
 export function sendRoomAdmin(room: ServerChatRoomSettings): boolean {

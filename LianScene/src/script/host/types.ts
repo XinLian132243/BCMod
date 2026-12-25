@@ -16,10 +16,10 @@ export interface ScriptCharacter {
     yaw: number;
     self: boolean;
     arousal: number;
-    appearance: ScriptLook[];
-    items: ScriptLook[];
+    appearance?: ScriptLook[];
+    items?: ScriptLook[];
     pos: { X: number; Y: number } | null;
-    lianScene: { x: number; y: number; z: number; yaw: number; data: Record<string, unknown> } | null;
+    lianScene?: { x: number; y: number; z: number; yaw: number; data: Record<string, unknown> } | null;
     dataReady: boolean;
 }
 
@@ -40,8 +40,8 @@ export interface ScriptSnapshot {
     scene: {
         mode: string;
         room: string;
-        entities: { id: string; name: string; kind: string; x: number; y: number; z: number }[];
-        book: unknown;
+        entities?: { id: string; name: string; kind: string; x: number; y: number; z: number }[];
+        book?: unknown;
     };
     characters: ScriptCharacter[];
     event: ScriptEvent;
@@ -54,6 +54,11 @@ export interface ScriptMenuItem {
 
 export interface ScriptRunHost {
     snapshot: ScriptSnapshot;
+    sceneEntities: () => { id: string; name: string; kind: string; x: number; y: number; z: number }[];
+    sceneBook: () => unknown;
+    characterLooks: (member: number, items: boolean) => ScriptLook[];
+    characterLianScene: (member: number) => ScriptCharacter["lianScene"];
+    characterData: (member: number, key: string) => unknown;
     walkTo: (x: number, z: number) => void;
     setPose: (x: number, z: number, yaw: number) => void;
     toast: (text: string) => void;
@@ -62,7 +67,7 @@ export interface ScriptRunHost {
     closeUi: (key: string) => void;
     patchUi: (id: string, fields: unknown, key: string) => void;
     shownUi: (key: string) => boolean;
-    lineUi: (id: string, x1: number, y1: number, x2: number, y2: number, color: string) => void;
+    lineUi: (id: string, x1: number, y1: number, x2: number, y2: number, color: string, width?: number) => void;
     clearCanvas: (id: string) => void;
     confirmUi: (id: string, text: string, alert: boolean) => void;
     localBag: () => Record<string, unknown>;
@@ -118,7 +123,7 @@ export function emptyEvent(): ScriptEvent {
 
 export function emptySnapshot(): ScriptSnapshot {
     return {
-        scene: { mode: "free", room: "", entities: [], book: null },
+        scene: { mode: "free", room: "" },
         characters: [],
         event: emptyEvent(),
     };

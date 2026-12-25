@@ -3,6 +3,7 @@ import { SceneApp } from "./app";
 import { install } from "./hooks";
 import { registerPreferenceScreen } from "./editor/preferenceScreen";
 import { ensureTrustStore } from "./sync/hostTrust";
+import { loadZstdCodec } from "./sync/zstdCodec";
 import { t } from "./locale";
 
 const startupKey = "__LianSceneStartup";

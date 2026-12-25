@@ -1,6 +1,6 @@
 export { applyPlayerData, readLocalValue, readPlayerData, writeLocalValue } from "./data";
 export { clearDataOwners, releaseGonePlayerData } from "./dataOwners";
-export { buildSnapshot } from "./snapshot";
+export { buildSnapshot, characterData, characterLianScene, characterLooks, sceneBook, sceneEntities } from "./snapshot";
 export {
     emptyEvent,
     emptySnapshot,

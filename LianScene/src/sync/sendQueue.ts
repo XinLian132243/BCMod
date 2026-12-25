@@ -35,10 +35,10 @@ export function dropPlaySends(): void {
     }
 }
 
-export function enqueueRoomChat(packet: ServerChatRoomMessage, sendClass: SendClass): boolean {
+export function enqueueRoomChat(packet: ServerChatRoomMessage, sendClass: SendClass, coalesce = ""): boolean {
     return enqueue({
         sendClass,
-        coalesce: "",
+        coalesce,
         emit: () => emitRoomChat(packet),
     });
 }
@@ -72,12 +72,7 @@ function enqueue(item: SendItem): boolean {
             return true;
         }
     }
-    if (queue.length >= SEND_QUEUE_MAX) {
-        if (item.sendClass === "bulk") return false;
-        const bulk = queue.findIndex((entry) => entry.sendClass === "bulk");
-        if (bulk < 0) return false;
-        queue.splice(bulk, 1);
-    }
+    if (queue.length >= SEND_QUEUE_MAX) return false;
     queue.push(item);
     pumpSendQueue();
     return true;

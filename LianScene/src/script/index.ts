@@ -11,9 +11,12 @@ export { ScriptUi, parsePanel, type ScriptUiHost, type UiNode, type UiWindow } f
 export {
     checkScript,
     loadScriptVm,
+    dropAllScriptContexts,
+    syncScriptContexts,
     runScript,
     scanForbidden,
     scriptHas,
+    scriptHash,
     scriptVmReady,
     type ScriptCheck,
     type ScriptMenuItem,

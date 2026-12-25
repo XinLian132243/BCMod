@@ -1,17 +1,36 @@
 import { rememberLocalScene } from "../../sync/mapRestore";
 import { readData, readLianScene, writeLocalData } from "../../sync/pose";
+import { MAX_LOCAL_TEXT } from "../../types";
 import { notePlayerDataDelete, notePlayerDataWrite } from "./dataOwners";
 
 export function applyPlayerData(key: string, value: unknown, remove: boolean, nodeId = ""): void {
     const name = key.trim().slice(0, 32);
     if (!name) return;
     const current = { ...(readLianScene(Player.MapData)?.data ?? {}) };
-    if (remove) delete current[name];
-    else current[name] = value;
+    const had = Object.prototype.hasOwnProperty.call(current, name);
+    if (remove) {
+        if (!had) return;
+        delete current[name];
+    } else {
+        if (had && sameData(current[name], value)) {
+            notePlayerDataWrite(nodeId, name);
+            return;
+        }
+        current[name] = value;
+    }
     writeLocalData(current);
     if (remove) notePlayerDataDelete(name);
     else notePlayerDataWrite(nodeId, name);
     rememberLocalScene();
+}
+
+function sameData(left: unknown, right: unknown): boolean {
+    if (left === right) return true;
+    try {
+        return JSON.stringify(left) === JSON.stringify(right);
+    } catch {
+        return false;
+    }
 }
 
 export function readPlayerData(key: string): unknown {
@@ -33,5 +52,5 @@ export function writeLocalValue(bag: Record<string, unknown>, key: string, value
     const current = { ...bag };
     if (remove) delete current[name];
     else current[name] = value;
-    return readData(current) ?? {};
+    return readData(current, MAX_LOCAL_TEXT) ?? {};
 }
