@@ -99,6 +99,7 @@ function icon(path: string): string {
 const ICON_INFO = icon(`<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/>`);
 const ICON_CHAT = icon(`<path d="M6 17l-2 3V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6z"/>`);
 const ICON_GEAR = icon(`<circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>`);
+const ICON_CLOSE = icon(`<path d="M6 6l12 12M18 6 6 18"/>`);
 const ICON_CLASSIC = icon(`<path d="M5 7h14M5 12h14M5 17h14"/>`);
 const ICON_EDIT = icon(`<path d="M4 20h4l11-11-4-4L4 16v4z"/><path d="M13 7l4 4"/>`);
 const ICON_HANDLE = `<svg viewBox="0 0 12 16" aria-hidden="true"><path d="M9.2 2.4 2.8 8l6.4 5.6z"/></svg>`;
@@ -117,6 +118,7 @@ export class PlayDock {
     private readonly playerTab: HTMLButtonElement;
     private personalTab: HTMLButtonElement | null = null;
     private readonly gear = document.createElement("button");
+    private readonly close = document.createElement("button");
     private readonly handle = document.createElement("button");
     private readonly back = document.createElement("button");
     private readonly edit = document.createElement("button");
@@ -177,10 +179,16 @@ export class PlayDock {
         this.gear.innerHTML = ICON_GEAR;
         this.gear.title = t("dock.settings");
         this.press(this.gear, () => openSettingsPanel());
-        this.tabs.append(this.gear);
+        this.close.type = "button";
+        this.close.className = "lse-close";
+        this.close.innerHTML = ICON_CLOSE;
+        this.close.title = t("ui.close");
+        this.close.setAttribute("aria-label", t("ui.close"));
+        this.press(this.close, () => this.setOpen(false));
+        this.tabs.append(this.close);
         this.panes.set("assets", this.assets);
         this.panes.set("personal", this.personal);
-        this.foot.append(this.back, this.edit);
+        this.foot.append(this.gear, this.back, this.edit);
         this.body.append(this.roster, this.assets, this.personal);
         this.sheet.append(this.tabs, this.body, this.foot);
         this.rail.append(this.handle);
