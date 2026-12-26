@@ -1,0 +1,47 @@
+import { clamp01, type UiNode } from "./schema";
+
+export interface ViewBox {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+}
+
+export interface LiveBox {
+    tree: UiNode;
+    root: HTMLDivElement;
+    order: number;
+    dragX: number | null;
+    dragY: number | null;
+}
+
+export function placeWindow(live: LiveBox, view: ViewBox | null, bounds: ViewBox | null = view): void {
+    if (!view) return;
+    const tree = live.tree;
+    const x = clamp01(tree.x ?? 0.08);
+    const y = clamp01(tree.y ?? 0.12);
+    const w = Math.max(0.18, clamp01(tree.w ?? 0.42));
+    const h = Math.max(0.16, clamp01(tree.h ?? 0.4));
+    const boxW = Math.min(Math.min(w, 1 - x) * view.width, view.width);
+    const boxH = Math.min(Math.min(h, 1 - y) * view.height, view.height);
+    const left = live.dragX ?? view.left + x * view.width;
+    const top = live.dragY ?? view.top + y * view.height;
+    const placed = clampPanel(left, top, boxW, boxH, bounds ?? view);
+    if (live.dragX != null) live.dragX = placed.x;
+    if (live.dragY != null) live.dragY = placed.y;
+    live.root.style.left = `${placed.x}px`;
+    live.root.style.top = `${placed.y}px`;
+    live.root.style.width = `${boxW}px`;
+    live.root.style.height = `${boxH}px`;
+    live.root.style.zIndex = String(100000 + live.order);
+}
+
+export function clampPanel(left: number, top: number, width: number, height: number, view: ViewBox | null): { x: number; y: number } {
+    if (!view) return { x: left, y: top };
+    const maxX = view.left + Math.max(0, view.width - width);
+    const maxY = view.top + Math.max(0, view.height - height);
+    return {
+        x: Math.min(maxX, Math.max(view.left, left)),
+        y: Math.min(maxY, Math.max(view.top, top)),
+    };
+}

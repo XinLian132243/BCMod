@@ -1,0 +1,134 @@
+import { FlatBoard } from "../editor/flatBoard";
+import type { SceneData, SceneNode } from "../types";
+import { modeOf } from "./modes";
+import { paintOfficialBackground } from "./flatPlay";
+
+declare function RectMakeRect(x: number, y: number, w: number, h: number): { x: number; y: number; w: number; h: number };
+declare function RectFitIntoRect(source: { x: number; y: number; w: number; h: number }, dest: { x: number; y: number; w: number; h: number }, mode: number): [[number, number, number, number], [number, number, number, number]];
+declare const DrawingResizeMode: { FillOriginalRatio: number };
+declare const MainCanvas: CanvasRenderingContext2D;
+
+interface FlatPlace {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    rotation: number;
+}
+
+/**
+ * 2D 的唯一呈现。播放和编辑都向它要同一张整图：
+ * 播放把这张图按原作背景铺进左侧，编辑把这张图放进整图句柄框。
+ */
+export class FlatView {
+    private readonly board: FlatBoard;
+    private hoverMap: { size: { w: number; h: number }; source: [number, number, number, number]; dest: [number, number, number, number]; inverted: boolean } | null = null;
+
+    constructor(
+        private readonly picture: (scene: SceneData) => CanvasImageSource | null,
+        private readonly grade: (scene: SceneData, source: CanvasImageSource | null) => CanvasImageSource | null,
+        actions: {
+            select(id: string | null): void;
+            apply(id: string, place: FlatPlace): void;
+            begin?(): void;
+            end?(): void;
+            refuse?(): void;
+        },
+    ) {
+        this.board = new FlatBoard(actions);
+    }
+
+    setLocked(locked: boolean): void {
+        this.board.setLocked(locked);
+    }
+
+    /** 播放时换掉原作背景。编辑时整图已经盖在上面，这里不再画第二遍。 */
+    paintBackground(scene: SceneData, editing: boolean, bounds: unknown, opts: unknown): boolean {
+        if (editing || !modeOf(scene.mode).flatEdit) return false;
+        const rect = bounds as { x?: number; y?: number; w?: number; h?: number } | null;
+        if (!rect || !Number.isFinite(rect.x) || !Number.isFinite(rect.y) || !Number.isFinite(rect.w) || !Number.isFinite(rect.h)) return false;
+        const sheet = scene.nodes.find((node) => node.kind === "sheet" && node.url.trim());
+        if (!sheet) return false;
+        const options = (opts ?? {}) as {
+            inverted?: boolean;
+            blur?: number;
+            darken?: number;
+            tints?: { r: number; g: number; b: number; a: number }[];
+            sizeMode?: number;
+        };
+        const frame = { x: rect.x ?? 0, y: rect.y ?? 0, w: rect.w ?? 0, h: rect.h ?? 0 };
+        const picture = (options.darken ?? 1) > 0 ? this.picture(scene) : null;
+        this.hoverMap = picture ? fitMap(picture, frame, options.sizeMode ?? DrawingResizeMode.FillOriginalRatio, Boolean(options.inverted)) : null;
+        paintOfficialBackground(picture, frame, options);
+        return true;
+    }
+
+    /** 把左侧画面坐标换成背景图上的 0 到 1。铺法跟刚才那次背景绘制一致。 */
+    picturePoint(mouseX: number, mouseY: number): { u: number; v: number; aspect: number } | null {
+        if (mouseX < 0 || mouseX >= 1000 || mouseY < 0 || mouseY > 1000) return null;
+        const map = this.hoverMap;
+        if (!map || map.dest[2] <= 0 || map.dest[3] <= 0 || map.size.w <= 0 || map.size.h <= 0) {
+            return { u: mouseX / 1000, v: mouseY / 1000, aspect: 1 };
+        }
+        const dx = map.dest[0];
+        const dy = map.dest[1];
+        const dw = map.dest[2];
+        const dh = map.dest[3];
+        if (mouseX < dx || mouseY < dy || mouseX > dx + dw || mouseY > dy + dh) return null;
+        const sx = map.source[0] + ((mouseX - dx) / dw) * map.source[2];
+        let sy = map.source[1] + ((mouseY - dy) / dh) * map.source[3];
+        if (map.inverted) sy = map.size.h - sy;
+        return { u: sx / map.size.w, v: sy / map.size.h, aspect: map.size.w / map.size.h };
+    }
+
+    /** 背景模式里，可点的图和文字用角色同一套描边。 */
+    paintHover(scene: SceneData, id: string | null, outline: HTMLCanvasElement | null): void {
+        if (!id || !outline || !this.hoverMap || !MainCanvas) return;
+        const node = scene.nodes.find((item) => item.id === id);
+        if (!node || (node.kind !== "image" && node.kind !== "text")) return;
+        const map = this.hoverMap;
+        const box = nodeBox(node, map.size);
+        const x = map.dest[0] + ((box.x - map.source[0]) / map.source[2]) * map.dest[2];
+        const y = map.dest[1] + ((box.y - map.source[1]) / map.source[3]) * map.dest[3];
+        const w = (box.w / map.source[2]) * map.dest[2];
+        const h = (box.h / map.source[3]) * map.dest[3];
+        MainCanvas.save();
+        MainCanvas.translate(x + w / 2, y + h / 2);
+        MainCanvas.rotate(Number.isFinite(node.rotation.z) ? node.rotation.z : 0);
+        if (map.inverted) MainCanvas.scale(1, -1);
+        MainCanvas.drawImage(outline, -w / 2, -h / 2, w, h);
+        MainCanvas.restore();
+    }
+
+    /** 编辑时打开整图。关掉时只藏框。 */
+    show(open: boolean, rect: DOMRect | null, scene: SceneData | null = null, selected: string | null = null): void {
+        this.board.show(open, open ? rect : null);
+        if (open && scene) {
+            const picture = this.picture(scene);
+            this.board.paint(scene, selected, this.grade(scene, picture));
+        }
+    }
+}
+
+function pictureSize(picture: CanvasImageSource): { w: number; h: number } {
+    if (picture instanceof HTMLCanvasElement) return { w: picture.width, h: picture.height };
+    if (picture instanceof HTMLImageElement) return { w: picture.naturalWidth || picture.width, h: picture.naturalHeight || picture.height };
+    return { w: 1, h: 1 };
+}
+
+function fitMap(picture: CanvasImageSource, bounds: { x: number; y: number; w: number; h: number }, sizeMode: number, inverted: boolean): { size: { w: number; h: number }; source: [number, number, number, number]; dest: [number, number, number, number]; inverted: boolean } {
+    const size = pictureSize(picture);
+    const [source, dest] = RectFitIntoRect(RectMakeRect(0, 0, size.w, size.h), bounds, sizeMode);
+    return { size, source, dest, inverted };
+}
+
+function nodeBox(node: SceneNode, size: { w: number; h: number }): { x: number; y: number; w: number; h: number } {
+    const w = (Number.isFinite(node.scale.x) ? node.scale.x : 0.25) * size.w;
+    const h = (Number.isFinite(node.scale.y) ? node.scale.y : 0.25) * size.h;
+    return {
+        x: node.position.x * size.w - w / 2,
+        y: node.position.y * size.h - h / 2,
+        w,
+        h,
+    };
+}

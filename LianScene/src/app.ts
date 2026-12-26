@@ -1,0 +1,1245 @@
+import { PlayDock, type DockShare } from "./editor/dock";
+import { EditorPanel, type EditorActions } from "./editor/panel";
+import { SceneEditSession } from "./editor/session";
+import { PersonalEditSession } from "./editor/personalSession";
+import { modeOf } from "./scene/modes";
+import { FlatView } from "./scene/flatView";
+import { SceneWorld } from "./scene/world";
+import { cloneBook } from "./document/book";
+import { fullBookHash } from "./document/hash";
+import { scriptPointer, ScriptResolveCache } from "./document/scripts";
+import { SceneMemo } from "./document/resolveCache";
+import { ShaderResolveCache } from "./document/shaders";
+import { ScriptPlay } from "./script/play";
+import { DownloadPipeline } from "./download/pipeline";
+import { clearRoomScene, publishRoomBook, readRoomBook } from "./sync/roomStore";
+import { roomUpdateBytes } from "./sync/packet";
+import { syncDataReady } from "./sync/dataReady";
+import { ensureLocalScene, pauseLocalSceneVisit, syncLocalSceneHold } from "./sync/mapRestore";
+import { clearDataOwners, releaseGonePlayerData } from "./script/host/dataOwners";
+import { readPose, writeLocalPose } from "./sync/pose";
+import { requestWalk } from "./sync/walk";
+import type { SceneMessage } from "./sync/envelope";
+import { clearNet, pumpNet, receiveSceneMessage as enqueueIncoming } from "./sync/net";
+import { emptyBook, MAX_ROOM_PACKET_BYTES, type RoomBook, type SceneData } from "./types";
+import { clearShareLayer, mergePlayScene, mergeRoomEditScene, parseOwnedId, readSelfShare } from "./document/mergeScene";
+import { clearLocalShare, clearShareMemory, cloneShareBag, incomingShareBag, writeLocalShare } from "./sync/ownedNodes";
+import { shareNodesAllowed } from "./sync/sharePerm";
+import { clearLocalBag, dropLocalOwnedBy, localRevision } from "./sync/localBag";
+import { sendShareRevoke, type ShareRevokeNotice } from "./sync/shareNotice";
+import { t } from "./locale";
+import { mayDownload, onTrustChange, trustDomain } from "./sync/hostTrust";
+import { askTrust } from "./editor/trustDialog";
+import { askConfirm, dismissConfirm } from "./editor/confirmDialog";
+import { closeSettingsPanel, settingsHeldByPreference } from "./editor/preferenceScreen";
+import { allowCurrentRoom, clearRoomVisit, denyCurrentRoomVisit, roomScriptsAllowed, roomScriptsNeedAsk, sceneHasScripts } from "./sync/roomAllow";
+import { ensureTrustStore } from "./sync/hostTrust";
+import { PersonMenu } from "./editor/personMenu";
+import { hideRoomCreateButton, syncRoomCreateButton } from "./editor/roomCreateButton";
+
+let suppressBody = false;
+let hiddenFootName: string | null = null;
+const portraitGeneration = new WeakMap<Character, number>();
+const portraitSeen = new WeakMap<Character, number>();
+const portraitPose = new WeakMap<Character, string>();
+const portraitBlink = new WeakMap<Character, boolean>();
+function callAssetScript(name: string, data: object): void {
+    const call = (globalThis as unknown as { CommonCallFunctionByNameWarn?: (name: string, data: object) => void }).CommonCallFunctionByNameWarn;
+    if (typeof call === "function") call(name, data);
+}
+
+/** 游戏重画了立绘之后记一笔。场景停画期间这笔记录还在，切回来才会重贴。 */
+export function markPortraitStale(character: Character): void {
+    portraitGeneration.set(character, (portraitGeneration.get(character) ?? 0) + 1);
+}
+
+function poseSignature(character: Character): string {
+    const pose = character.Pose?.join("\0") ?? "";
+    const active = character.ActivePose?.join("\0") ?? "";
+    return `${character.HeightModifier}\0${active}\0${pose}`;
+}
+
+function portraitYOffset(character: Character): number {
+    const ratio = character.HeightRatio || 1;
+    const proportion = character.HeightRatioProportion ?? 1;
+    const modifier = character.HeightModifier || 0;
+    return 1000 * (1 - ratio) * proportion - modifier * ratio;
+}
+
+/** 与 DrawCharacter 相同：先核对绘制钩子，再跑循环服饰脚本，到点再重画。 */
+function advancePortrait(character: Character): void {
+    CharacterCheckHooks(character, CurrentCharacter != null);
+    if (character.RunScripts && character.HasScriptedAssets) {
+        for (const item of character.Appearance) {
+            if (!item.Asset.DynamicScriptDraw) continue;
+            callAssetScript(`Assets${item.Asset.Group.Name}${item.Asset.Name}ScriptDraw`, {
+                C: character,
+                Item: item,
+                PersistentData: () => AnimationPersistentDataGet(character, item.Asset),
+            });
+        }
+        const key = AnimationGetDynamicDataName(character);
+        const last = AnimationPersistentStorage[AnimationDataTypes.RefreshTime][key] ?? 0;
+        const rate = AnimationPersistentStorage[AnimationDataTypes.RefreshRate][key] ?? MS_PER_MIN;
+        if (rate + last < CommonTime() && AnimationPersistentStorage[AnimationDataTypes.Rebuild][key]) {
+            CharacterRefresh(character, false, false);
+            AnimationPersistentStorage[AnimationDataTypes.Rebuild][key] = false;
+            AnimationPersistentStorage[AnimationDataTypes.RefreshTime][key] = CommonTime();
+        }
+    }
+    if (character.MustDraw || !character.Canvas) {
+        CharacterLoadCanvas(character);
+        character.MustDraw = false;
+    }
+}
+
+/** 原项目约每 400 毫秒在睁眼和闭眼两张画布之间换一张。 */
+function portraitCanvas(character: Character): HTMLCanvasElement | null {
+    const closed = character.BlinkFactor > 0
+        && !CommonPhotoMode
+        && Math.round(CurrentTime / 400) % character.BlinkFactor === 0;
+    if (closed && character.CanvasBlink) return character.CanvasBlink;
+    return character.Canvas;
+}
+
+function portraitSource(character: Character): { canvas: HTMLCanvasElement; dirty: boolean } | null {
+    advancePortrait(character);
+    const signature = poseSignature(character);
+    const poseChanged = portraitPose.get(character) !== signature;
+    const generation = portraitGeneration.get(character) ?? 0;
+    if (poseChanged && portraitSeen.get(character) === generation) {
+        CharacterLoadCanvas(character);
+        portraitPose.set(character, poseSignature(character));
+    } else if (poseChanged) {
+        portraitPose.set(character, signature);
+    }
+    const canvas = portraitCanvas(character);
+    if (!canvas) return null;
+    const closed = canvas === character.CanvasBlink;
+    const blinkChanged = portraitBlink.get(character) !== closed;
+    portraitBlink.set(character, closed);
+    const latest = portraitGeneration.get(character) ?? 0;
+    const canvasChanged = portraitSeen.get(character) !== latest;
+    if (canvasChanged) portraitSeen.set(character, latest);
+    if (!canvasChanged && !blinkChanged) return { canvas, dirty: false };
+    return { canvas, dirty: true };
+}
+
+export function drawingSuppressed(): boolean {
+    return suppressBody;
+}
+
+/** 原版会把名字画在脚边。场景里改画到头顶时，先挡住这一笔。 */
+export function footNameHidden(text: string): boolean {
+    return hiddenFootName != null && text === hiddenFootName;
+}
+
+/** 跟原版一样：昵称、角色颜色、黑字往右下偏 1 像素。位置在头顶小图标下面。 */
+function drawHeadName(character: Character, world: SceneWorld, member: number): void {
+    if (!character.Name) return;
+    if (ChatRoomHideIconState >= 3) return;
+    const blur = Player.GetBlurLevel();
+    const visible = (!Player.IsBlind() && blur <= 10) || Player.GameplaySettings?.SensDepChatLog === "SensDepLight";
+    if (!visible) return;
+    const rect = world.portraitRect(member);
+    if (!rect) return;
+    const name = CharacterNickname(character);
+    if (!name) return;
+    const color = CommonIsColor(character.LabelColor) ? character.LabelColor : "White";
+    const canvas = MainCanvas;
+    const font = canvas.font;
+    const align = canvas.textAlign;
+    const baseline = canvas.textBaseline;
+    canvas.font = CommonGetFont(Math.max(15, Math.round(rect.zoom * 60)));
+    canvas.textAlign = "center";
+    canvas.textBaseline = "top";
+    DrawText(name, rect.x + 255 * rect.zoom, rect.y + 4 * rect.zoom, color, "Black");
+    canvas.font = font;
+    canvas.textAlign = align;
+    canvas.textBaseline = baseline;
+}
+
+export class SceneApp {
+    readonly world = new SceneWorld();
+    readonly downloads = new DownloadPipeline(this.world);
+    readonly panel: EditorPanel;
+    readonly dock: PlayDock;
+    private readonly flat: FlatView;
+    private readonly personMenu: PersonMenu;
+    private readonly play: ScriptPlay;
+    /** 选了移动TA之后，下一次点地面让这个人走过去。 */
+    private placing: number | null = null;
+    private hovered: number | null = null;
+    private editing = false;
+    private personalEditing = false;
+    private classic = false;
+    /** 场景立绘正在往画面上贴。横排、对话或离开角色视图时停掉，切回来要整份重贴。 */
+    private portraitsLive = false;
+    private anchored = false;
+    private roomName = "";
+    private lastSend = 0;
+    private wasMoving = false;
+    private waitingSave = false;
+    private askingRoom = false;
+    /** 上次真正打开并建好的房间哈希。玩家只记这个，不在本地重算。 */
+    private openedHash = "";
+    private watchStamp = "";
+    private readonly shaderView = new ShaderResolveCache();
+    private readonly scriptView = new ScriptResolveCache();
+    private readonly viewMemo = new SceneMemo();
+    private readonly shownMemo = new SceneMemo();
+    private readonly session: SceneEditSession;
+    private readonly personal: PersonalEditSession;
+
+    private get draft(): SceneData | null {
+        return this.personalEditing ? this.personal.draft : this.session.draft;
+    }
+
+    /** 编辑界面看到的场景。房间草稿仍只含房间节点，分享节点只叠在显示层。 */
+    private editScene(): SceneData | null {
+        if (this.personalEditing) return this.personal.draft;
+        const scene = this.session.draft;
+        const book = this.session.book;
+        if (!scene || !book) return scene;
+        return mergeRoomEditScene(scene, book);
+    }
+
+    private get selected(): string | null {
+        return this.personalEditing ? this.personal.selected : this.session.selected;
+    }
+
+    private busyEdit(): boolean {
+        return this.editing || this.personalEditing;
+    }
+
+    private editActions(): EditorActions {
+        return this.personalEditing ? this.personal.actions() : this.session.actions();
+    }
+
+    constructor() {
+        this.session = new SceneEditSession(this.world, {
+            message: (text) => this.panel.message(text),
+            sync: (book, scene, currentId, selected) => this.panel.sync(book, scene, currentId, selected),
+            finishSetup: () => this.panel.finishSetup(),
+            showSheetStep: () => this.panel.showSheetStep(),
+            showBackgroundStep: () => this.panel.showBackgroundStep(),
+            showModeStep: () => this.panel.showModeStep(),
+            setHistory: (canUndo, canRedo) => this.panel.setHistory(canUndo, canRedo),
+            forgetInspector: () => this.panel.forgetInspector(),
+            markUsageDirty: () => this.panel.markUsageDirty(),
+        }, {
+            setLocal: (pose) => {
+                this.world.local = pose;
+            },
+            clearGoal: () => {
+                this.world.localGoal = null;
+            },
+            snap: (member, pose) => this.world.snapPerson(member, pose),
+            markAnchored: () => {
+                this.anchored = true;
+            },
+        }, this.downloads.files, this.downloads.texts);
+        this.personal = new PersonalEditSession(this.world, {
+            message: (text) => this.panel.message(text),
+        });
+        const edits = this.session.actions();
+        const routed = { ...edits } as EditorActions;
+        for (const key of Object.keys(edits) as (keyof EditorActions)[]) {
+            const current = edits[key];
+            if (typeof current !== "function") continue;
+            (routed as unknown as Record<string, unknown>)[key] = (...args: unknown[]) => {
+                const action = this.editActions()[key];
+                if (typeof action === "function") return (action as (...items: unknown[]) => unknown)(...args);
+                return undefined;
+            };
+        }
+        const roomRemove = routed.remove;
+        routed.remove = (id) => {
+            const owned = parseOwnedId(id);
+            if (!this.personalEditing && owned?.scope === "share") {
+                this.adminDropShare(owned.member, owned.id);
+                if (this.session.selected === id) this.session.select(null);
+                return;
+            }
+            roomRemove(id);
+        };
+        this.panel = new EditorPanel({
+            ...routed,
+            toggleEdit: () => this.toggleEdit(),
+            save: () => this.save(),
+            toggleClassic: () => this.onSceneButton(),
+            deleteScene: () => this.deleteScene(),
+            retryAsset: (url) => this.retryAsset(url),
+            deleteAsset: (url) => this.deleteAsset(url),
+            assetRefs: (url) => this.personalEditing ? [] : this.session.assetRefs(url),
+        });
+        this.world.attachPreview(this.panel.previewBody);
+        this.world.setStatus((text) => this.panel.message(text));
+        this.dock = new PlayDock({
+            sceneButton: () => this.onSceneButton(),
+            toggleEdit: () => this.toggleEdit(),
+            focus: (member) => {
+                this.hovered = member;
+            },
+            open: (member) => this.openCharacter(member),
+            profile: (member) => this.openProfile(member),
+            whisper: (member) => this.toggleWhisper(member),
+            retryAsset: (url) => this.downloads.retry(url),
+            trustAsset: (url) => this.downloads.trust(url),
+            trustChanged: () => this.downloads.releaseTrusted(),
+            togglePersonal: () => this.togglePersonal(),
+            removeShare: (id) => this.removeOwnShare(id),
+            adminDropShare: (member, id) => this.adminDropShare(member, id),
+        });
+        onTrustChange(() => {
+            this.downloads.releaseTrusted();
+            this.panel.forgetInspector();
+        });
+        this.personMenu = new PersonMenu((member, action) => this.onPersonAction(member, action));
+        this.play = new ScriptPlay(this.world, {
+            viewScene: () => this.viewScene(),
+            playReady: () => this.playReady(),
+            scriptsAllowed: () => roomScriptsAllowed(),
+            playingFlat: () => this.playingFlat(),
+            roomPictureVisible: () => this.roomPictureVisible(),
+            selfPose: () => this.playingFlat() ? this.flatSelf() : { x: this.world.local.x, y: 0, z: this.world.local.z },
+            contentRect,
+            pointer: scenePointer,
+            panelMessage: (text) => this.panel.message(text),
+            hidePersonMenu: () => this.personMenu.hide(),
+            showScriptMenu: (title, items) => {
+                const point = scenePointer();
+                if (point) this.personMenu.showLabels(point.x, point.y, title, items);
+            },
+            requestTrust: (url) => {
+                const domain = trustDomain(url);
+                if (!domain) return;
+                askTrust(domain, () => this.downloads.trust(url));
+            },
+        });
+        this.play.bindTrust(() => this.downloads.releaseTrusted());
+        this.flat = new FlatView((scene) => this.world.paintFlat(scene), (scene, source) => this.world.gradePicture(scene, source), {
+            select: (id) => this.personalEditing ? this.personal.select(id) : this.session.select(id),
+            apply: (id, place) => { if (this.personalEditing) this.personal.applyFlat(id, place); else this.session.applyFlat(id, place); },
+            begin: () => { if (!this.personalEditing) this.session.beginFlat(); },
+            end: () => { if (this.personalEditing) this.personal.endFlat(); else this.session.endFlat(); },
+            refuse: () => this.personalEditing ? false : this.session.refuseUrlEdit(),
+        });
+        this.bindPointers();
+    }
+
+    active(): boolean {
+        if (this.classic || CurrentScreen !== "ChatRoom" || !ChatRoomCharacterViewIsActive()) return false;
+        if ((Player.ArousalSettings?.OrgasmTimer ?? 0) > 0) return false;
+        const shown = this.viewScene();
+        if (shown && !modeOf(shown.mode).ownsView) return false;
+        return this.busyEdit() || shown !== null;
+    }
+
+    /**
+     * 2D 模式只换这一次背景绘制。角色仍走原版。
+     * 铺法、模糊、压暗和染色跟原作 DrawRoomBackground 一致。
+     */
+    paintFlatBackground(bounds: unknown, opts: unknown): boolean {
+        if (this.classic || CurrentScreen !== "ChatRoom" || !this.roomPictureVisible()) return false;
+        const scene = this.viewScene();
+        return scene !== null && this.flat.paintBackground(scene, this.editing, bounds, opts);
+    }
+
+    /** 没场景数据时左侧仍走原版。创建入口在房间设置里。 */
+    refreshChrome(): void {
+        if (typeof CurrentScreen === "undefined" || CurrentScreen !== "ChatRoom") {
+            this.portraitsLive = false;
+            syncLocalSceneHold();
+            if (CurrentScreen === "ChatAdmin") {
+                this.play.hide();
+                this.dock.hide();
+                syncRoomCreateButton(() => this.createFromAdmin());
+                return;
+            }
+            hideRoomCreateButton();
+            this.leaveRoom();
+            return;
+        }
+        hideRoomCreateButton();
+        ensureLocalScene();
+        syncDataReady();
+        this.releaseGoneData();
+        if (!this.roomPictureVisible()) {
+            this.portraitsLive = false;
+            this.hovered = null;
+            this.world.setFocusMember(null);
+            this.dismissPeople();
+            this.play.hide();
+            this.dock.hide();
+            this.panel.root.style.display = "none";
+            this.world.showEditorCanvas(false, this.panel.stage);
+            this.flat.show(false, null);
+            return;
+        }
+        if (this.classic || this.busyEdit()) {
+            this.dismissPeople();
+            this.play.hide();
+        }
+        if (!this.playReady()) this.play.hide();
+        else if (this.playSceneReady()) this.play.syncContexts(this.viewScene());
+        this.play.paint();
+        const admin = ChatRoomPlayerIsAdmin();
+        const book = this.liveBook();
+        this.syncShareAccess();
+        if (this.editing) this.session.applyDownloads();
+        this.watchDownloads(book);
+        const scene = book !== null;
+        this.panel.setPersonal(this.personalEditing);
+        this.panel.setEditing(this.busyEdit(), admin);
+        this.panel.setClassic(this.classic);
+        this.panel.sync(
+            this.busyEdit() ? (this.personalEditing ? this.personal.book : this.session.book) : null,
+            this.busyEdit() ? this.shownDraft() : null,
+            this.personalEditing ? this.personal.book?.main ?? null : this.session.currentId,
+            this.selected,
+            this.personalEditing ? this.personal.usageBytes() : 0,
+        );
+        const shown = this.viewScene();
+        const profile = shown ? modeOf(shown.mode) : null;
+        const shareSelected = Boolean(this.selected && (this.selected.startsWith("share:") || this.selected.startsWith("local:")));
+        const locked = this.editing && (this.session.urlLocked() || shareSelected);
+        this.world.setLocked(locked);
+        this.flat.setLocked(locked);
+        if (shown && profile && !profile.ownsView) this.world.watchScene(shown);
+        this.world.showEditorCanvas(this.busyEdit() && profile?.ownsView === true, this.panel.stage);
+        const flatEdit = this.busyEdit() && profile?.flatEdit === true;
+        this.flat.show(flatEdit, flatEdit ? contentRect() : null, shown, this.selected);
+        this.dock.setState({
+            admin,
+            classic: this.classic,
+            scene,
+            editing: this.busyEdit(),
+            personal: shareNodesAllowed() || ChatRoomPlayerIsAdmin(),
+        });
+        this.dock.place(contentRect());
+        if (scene && !this.classic && !this.editing) {
+            const people = ChatRoomCharacter.flatMap((character) => {
+                if (character.MemberNumber == null) return [];
+                return [{ member: character.MemberNumber, name: CharacterNickname(character) || String(character.MemberNumber) }];
+            });
+            this.dock.syncPeople(people, ChatRoomTargetMemberNumber);
+        }
+        const assets = this.downloads.report();
+        this.dock.syncAssets(assets);
+        this.dock.syncPersonal(this.dockShares(), admin);
+        if (this.busyEdit()) this.panel.syncAssets(assets);
+        if (!this.active()) this.portraitsLive = false;
+    }
+
+    draw(): void {
+        this.refreshChrome();
+        const scene = this.viewScene();
+        if (!this.active() || !scene) {
+            this.portraitsLive = false;
+            this.world.setFocusMember(null);
+            this.world.showEditorCanvas(false, this.panel.stage);
+            return;
+        }
+        const resumePortraits = !this.portraitsLive;
+        this.portraitsLive = true;
+        const roomName = ChatRoomData?.Name ?? "";
+        if (roomName !== this.roomName) this.openedHash = "";
+        const roomHash = this.busyEdit() ? "" : (readRoomBook()?.hash ?? "");
+        this.world.sync(scene, this.busyEdit());
+        if (this.busyEdit()) this.panel.syncAssets(this.downloads.report());
+        if (roomHash) this.openedHash = roomHash;
+        this.world.setFocusMember(this.busyEdit() || this.classic ? null : this.hovered);
+        ensureLocalScene();
+        syncDataReady();
+        this.anchor(scene);
+        this.world.showEditorCanvas(this.busyEdit(), this.panel.stage);
+        const spawn = scene.spawn ?? this.world.groundEntrance();
+        const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
+        const entries = roster.flatMap((character) => {
+            const source = portraitSource(character);
+            if (!source || character.MemberNumber == null) return [];
+            const mine = character.IsPlayer();
+            const index = roster.findIndex((item) => item.MemberNumber === character.MemberNumber);
+            const saved = mine ? this.world.local : readPose(character.MapData);
+            const pose = saved ?? (spawn
+                ? { ...this.world.lineupPoint(spawn, index, roster.length), y: 0, yaw: spawn.rotation.y }
+                : null);
+            if (!pose) return [];
+            return [{
+                member: character.MemberNumber,
+                pose,
+                canvas: source.canvas,
+                mine,
+                heightRatio: character.HeightRatio || 1,
+                yOffset: portraitYOffset(character),
+                dirty: source.dirty || resumePortraits,
+            }];
+        });
+        this.world.updatePeople(entries);
+        if (this.busyEdit()) this.world.showHover(null);
+        else {
+            const ndc = ndcFromGame();
+            this.world.showHover(ndc && !this.world.dragged ? ndc : null, this.placingLead(), scene);
+        }
+        this.world.render(!this.busyEdit());
+        this.sendMotion();
+        this.maybeAskRoomScripts(scene);
+        this.play.tick(scene);
+        suppressBody = true;
+        try {
+            for (const entry of entries) {
+                const rect = this.world.portraitRect(entry.member);
+                if (!rect) continue;
+                const character = ChatRoomCharacter.find((item) => item.MemberNumber === entry.member);
+                if (!character) continue;
+                ChatRoomCharacterViewDrawOverlay(character, rect.x, rect.y - 40 * rect.zoom, rect.zoom);
+                DrawStatus(character, rect.x + 220 * rect.zoom, rect.y - 960 * rect.zoom, rect.zoom);
+                hiddenFootName = CharacterNickname(character);
+                DrawCharacter(character, rect.x, rect.y, rect.zoom);
+                hiddenFootName = null;
+            }
+        } finally {
+            suppressBody = false;
+            hiddenFootName = null;
+        }
+        for (const entry of entries) {
+            const character = ChatRoomCharacter.find((item) => item.MemberNumber === entry.member);
+            if (character) drawHeadName(character, this.world, entry.member);
+        }
+        if (!this.busyEdit()) this.world.gradeGame(scene);
+        this.play.paintToast();
+        this.play.paint();
+    }
+
+    /** 背景模式不进三维绘制。角色画完之后再染左侧画面。 */
+    gradeCharacterView(): void {
+        if (this.classic || this.busyEdit() || CurrentScreen !== "ChatRoom" || !ChatRoomCharacterViewIsActive()) return;
+        const scene = this.viewScene();
+        if (!scene || modeOf(scene.mode).ownsView) return;
+        const point = flatPoint();
+        const id = point && !this.flatHitsPerson() ? this.world.pickFlatEntity(point.u, point.v, scene.nodes) : null;
+        const node = id ? scene.nodes.find((item) => item.id === id) : undefined;
+        const hoverId = node && scriptPointer(node.scriptSource ?? "") ? node.id : null;
+        this.flat.paintHover(scene, hoverId, hoverId && node ? this.world.entityOutlineCanvas(node) : null);
+        this.world.gradeGame(scene);
+        this.maybeAskRoomScripts(scene);
+        this.play.tick(scene);
+        this.play.paintToast();
+        this.play.paint();
+    }
+
+    private openCharacter(member: number): void {
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        if (character) ChatRoomFocusCharacter(character);
+    }
+
+    private openProfile(member: number): void {
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        if (character) InformationSheetLoadCharacter(character);
+    }
+
+    private toggleWhisper(member: number): void {
+        ChatRoomSetTarget(ChatRoomTargetMemberNumber === member ? -1 : member);
+    }
+
+    click(): void {
+        if (this.busyEdit() || this.world.dragged) return;
+        if (this.play.holdsClick()) return;
+        if (this.playingFlat()) {
+            this.clickFlat();
+            return;
+        }
+        if (!this.active()) return;
+        const ndc = ndcFromGame();
+        if (!ndc) return;
+        const people = this.world.pickPeople(ndc.x, ndc.y);
+        if (people.length) {
+            this.placing = null;
+            this.play.clearMenu();
+            this.openPersonMenu(people);
+            return;
+        }
+        if (this.personMenu.isOpen()) {
+            this.personMenu.hide();
+            return;
+        }
+        const scene = this.viewScene();
+        const entity = scene ? this.world.pickEntity(ndc.x, ndc.y, scene) : null;
+        if (scene && entity && this.play.trigger(scene, entity)) return;
+        if (this.placing != null) {
+            const member = this.placing;
+            const from = this.feetOf(member);
+            this.placing = null;
+            if (!from) return;
+            const spot = this.world.moveSpot(ndc.x, ndc.y, from.x, from.z, true);
+            if (spot) this.walkMember(member, spot);
+        }
+    }
+
+    /** 2D 模式点背景上的实体。点在角色上时仍走原版。 */
+    clickFlat(): boolean {
+        if (!this.playingFlat()) return false;
+        if (this.play.holdsClick()) return true;
+        if (this.flatHitsPerson()) return false;
+        const scene = this.viewScene();
+        if (!scene) return false;
+        const point = flatPoint();
+        if (!point) return false;
+        const id = this.world.pickFlatEntity(point.u, point.v, scene.nodes);
+        if (!id) return false;
+        return this.play.trigger(scene, id);
+    }
+
+    /** 右键，或移动端长按，让自己走向光标下的地面。点在角色身上也照地面落点走。 */
+    moveSelf(): boolean {
+        if (!this.active() || this.editing || this.world.dragged) return false;
+        if (this.play.hitsClient()) return true;
+        const ndc = ndcFromGame();
+        if (!ndc) return false;
+        this.placing = null;
+        this.personMenu.hide();
+        const spot = this.world.moveSpot(ndc.x, ndc.y, undefined, undefined, true);
+        if (spot) this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+        return true;
+    }
+
+    /** 对方点了移动TA，这里按自己的走路走向那个点。 */
+    receiveWalk(spot: { x: number; z: number }): void {
+        this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+    }
+
+    /** 只处理 ChatRoomMessageProcessHidden 送来的 LianScene 消息。公屏 Action / Activity 不进 onMessage。 */
+    receiveSceneMessage(message: SceneMessage): void {
+        enqueueIncoming(message);
+    }
+
+    /** 先交出收到的消息，再按剩余额度发送。后台帧也要跑，否则 Hidden 会停在队列里。 */
+    pumpMessages(): void {
+        pumpNet((message) => this.play.receive(message));
+        this.play.pumpSync();
+    }
+
+    private onPersonAction(member: number, action: "open" | "move" | "info" | "whisper"): void {
+        if (action === "open") this.openCharacter(member);
+        else if (action === "info") this.openProfile(member);
+        else if (action === "whisper") this.toggleWhisper(member);
+        else this.placing = member;
+    }
+
+    private openPersonMenu(members: number[]): void {
+        const point = scenePointer();
+        if (!point) return;
+        const people = members.flatMap((member) => {
+            const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+            if (!character) return [];
+            const name = CharacterNickname(character) || String(member);
+            return [{ member, name }];
+        });
+        this.personMenu.show(point.x, point.y, people);
+    }
+
+    private placingLead(): { x: number; z: number } | null {
+        if (this.placing == null) return null;
+        return this.feetOf(this.placing);
+    }
+
+    private feetOf(member: number): { x: number; z: number } | null {
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        if (!character) return null;
+        if (character.IsPlayer()) return { x: this.world.local.x, z: this.world.local.z };
+        const shown = this.world.remoteFeet(member);
+        if (shown) return shown;
+        const saved = readPose(character.MapData);
+        return saved ? { x: saved.x, z: saved.z } : null;
+    }
+
+    private walkMember(member: number, spot: { x: number; z: number }): void {
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        if (!character) return;
+        if (character.IsPlayer()) {
+            this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+            return;
+        }
+        requestWalk(member, spot.x, spot.z);
+    }
+
+    private dismissPeople(): void {
+        this.personMenu.hide();
+        this.placing = null;
+    }
+
+    private liveBook(): RoomBook | null {
+        return this.editing ? this.session.book : readRoomBook();
+    }
+
+    private watchDownloads(book: RoomBook | null, force = false): void {
+        if (this.editing) this.session.commitAssets();
+        const stamp = [
+            this.editing ? "edit" : "play",
+            this.session.revision,
+            this.downloads.stamp(),
+            book?.hash ?? "",
+            book?.main ?? "",
+            book?.scenes.map((slot) => `${slot.id}:${slot.url ?? ""}:${slot.scene ? 1 : 0}`).join(",") ?? "",
+        ].join("|");
+        if (!force && stamp === this.watchStamp) return;
+        this.watchStamp = stamp;
+        this.downloads.watchBook(book);
+        if (this.editing && book) this.downloads.watchScenes(this.downloads.resolvedScenes(book));
+        else if (book) {
+            const play = this.playScene();
+            this.downloads.watchScenes(play ? [play] : null);
+        } else this.downloads.watchScenes(null);
+    }
+
+    /** 下载管线里还有没成功的，就不能保存。 */
+    private downloadsPending(): boolean {
+        const book = this.session.book;
+        if (!book) return false;
+        this.watchDownloads(book, true);
+        return this.downloads.pending();
+    }
+
+    private viewStamp(): string {
+        const shareHash = typeof ChatRoomCharacter === "undefined" ? "" : ChatRoomCharacter.map((character) => {
+            const saved = character.IsPlayer() ? Player.MapData : character.MapData;
+            const hash = (saved as { LianScene?: { hash?: unknown } } | undefined)?.LianScene?.hash;
+            return typeof hash === "string" ? hash : "";
+        }).join(",");
+        return `${this.busyEdit() ? "edit" : "play"}|${this.session.revision}|${this.personal.revision}|${localRevision()}|${this.openedHash}|${shareHash}|${this.downloads.texts.revision}|${this.downloads.files.revision}`;
+    }
+
+    private shownDraft(): SceneData | null {
+        return this.shownMemo.read(`draft|${this.viewMemoStamp()}`, () => this.resolveShown(this.busyEdit() ? this.editScene() : this.draft));
+    }
+
+    private viewScene(): SceneData | null {
+        return this.viewMemo.read(this.viewMemoStamp(), () => this.resolveShown(this.busyEdit() ? this.editScene() : this.playScene()));
+    }
+
+    private resolveShown(scene: SceneData | null): SceneData | null {
+        if (!scene) return null;
+        if (this.editing) this.session.commitAssets();
+        const textOf = (url: string) => this.downloads.texts.current(url);
+        const stamp = this.viewStamp();
+        return this.scriptView.resolve(this.shaderView.resolve(scene, textOf, stamp), textOf, stamp);
+    }
+
+    private viewMemoStamp(): string {
+        const book = readRoomBook();
+        const ready = book && this.downloads.resolveSlot(book, book.main) ? "1" : "0";
+        return `${this.busyEdit() ? 1 : 0}|${this.editing ? 1 : 0}|${this.personalEditing ? 1 : 0}|${ready}|${book?.hash ?? ""}|${this.viewStamp()}`;
+    }
+
+    private playSceneReady(): boolean {
+        const book = readRoomBook();
+        return !book || Boolean(this.downloads.resolveSlot(book, book.main));
+    }
+
+    private clearViewMemo(): void {
+        this.viewMemo.clear();
+        this.shownMemo.clear();
+    }
+
+    /** 已发布场景里消失的节点，清掉只有它写过的本机同步数据。编辑草稿不算。 */
+    private releaseGoneData(): void {
+        if (CurrentScreen !== "ChatRoom" || !ChatRoomData) return;
+        if (!this.playSceneReady()) return;
+        const scene = this.playScene();
+        releaseGonePlayerData(new Set((scene?.nodes ?? []).map((node) => node.id)));
+    }
+
+    private playScene(): SceneData | null {
+        const book = readRoomBook();
+        if (!book) return null;
+        const room = this.downloads.resolveSlot(book, book.main);
+        return room ? mergePlayScene(room, book) : null;
+    }
+
+    private toggleEdit(): void {
+        if (this.personalEditing) {
+            this.togglePersonal();
+            return;
+        }
+        if (!ChatRoomPlayerIsAdmin()) return;
+        this.editing = !this.editing;
+        this.classic = false;
+        this.hovered = null;
+        this.world.setFocusMember(null);
+        this.dismissPeople();
+        this.world.localGoal = null;
+        this.play.hide();
+        if (this.editing) {
+            const existing = readRoomBook();
+            const book = existing ? cloneBook(existing) : emptyBook();
+            this.watchDownloads(book, true);
+            this.session.open(book, !existing);
+            this.world.invalidate();
+            if (!existing) {
+                this.session.beginBackdropSetup();
+            } else {
+                const draft = this.draft;
+                if (draft && !draft.mode) draft.mode = "free";
+                if (draft) this.world.setSceneMode(draft.mode ?? "free");
+                this.panel.message(t("msg.editing"));
+            }
+        } else {
+            this.world.select(null);
+            this.session.close();
+            this.watchStamp = "";
+            this.shaderView.clear();
+            this.scriptView.clear();
+            this.clearViewMemo();
+            this.play.clearNear();
+            this.world.invalidate();
+            this.world.showEditorCanvas(false, this.panel.stage);
+            if (readRoomBook() === null) this.classic = true;
+        }
+    }
+
+    private togglePersonal(): void {
+        if (!shareNodesAllowed() && !this.personalEditing) {
+            this.panel.message(t("msg.shareDenied"));
+            return;
+        }
+        if (this.editing) return;
+        this.personalEditing = !this.personalEditing;
+        this.classic = false;
+        this.hovered = null;
+        this.world.setFocusMember(null);
+        this.dismissPeople();
+        this.play.hide();
+        if (this.personalEditing) {
+            const book = readRoomBook();
+            const room = book ? this.downloads.resolveSlot(book, book.main) : null;
+            if (!room) {
+                this.personalEditing = false;
+                return;
+            }
+            this.personal.open(room);
+            this.world.setTransformHandler((id, position, rotation, scale) => this.personal.applyGizmo(id, position, rotation, scale));
+            this.world.invalidate();
+            this.panel.message(t("msg.editingPersonal"));
+        } else {
+            this.personal.close();
+            this.world.select(null);
+            this.world.setTransformHandler((id, position, rotation, scale) => this.session.applyGizmoPublic(id, position, rotation, scale));
+            this.world.invalidate();
+            this.world.showEditorCanvas(false, this.panel.stage);
+        }
+    }
+
+    private syncShareAccess(): void {
+        if (shareNodesAllowed()) return;
+        const bag = readSelfShare();
+        if (!bag.assets.length && !bag.share.length) {
+            if (this.personalEditing) this.togglePersonal();
+            return;
+        }
+        clearLocalShare();
+        clearShareLayer();
+        if (this.personalEditing) this.togglePersonal();
+        this.panel.message(t("msg.shareCleared"));
+    }
+
+    private dockShares(): DockShare[] {
+        const book = readRoomBook();
+        if (!book) return [];
+        const room = this.downloads.resolveSlot(book, book.main);
+        const items: DockShare[] = [];
+        const self = Player.MemberNumber;
+        for (const character of ChatRoomCharacter) {
+            if (character.MemberNumber == null) continue;
+            const bag = incomingShareBag(character, book, room?.assets ?? []);
+            for (const node of bag.share) {
+                items.push({
+                    id: node.id,
+                    member: character.MemberNumber,
+                    mine: character.MemberNumber === self,
+                    name: node.name?.trim() || node.kind,
+                    detail: node.sceneId === book.main ? node.kind : t("ui.otherScene"),
+                });
+            }
+        }
+        return items;
+    }
+
+    private removeOwnShare(id: string): void {
+        const bag = cloneShareBag(readSelfShare());
+        bag.share = bag.share.filter((item) => item.id !== id);
+        writeLocalShare(bag);
+        clearShareLayer();
+    }
+
+    private adminDropShare(member: number, id: string): void {
+        if (!ChatRoomPlayerIsAdmin()) return;
+        const book = readRoomBook();
+        if (!book) return;
+        const next = cloneBook(book);
+        const row = next.shareRevoked?.find((item) => item.member === member) ?? { member, nodes: [], assets: [] };
+        row.nodes = [...new Set([...(row.nodes ?? []), id])];
+        next.shareRevoked = [...(next.shareRevoked ?? []).filter((item) => item.member !== member), row];
+        if (this.editing && this.session.book) {
+            const draft = cloneBook(this.session.book);
+            const draftRow = draft.shareRevoked?.find((item) => item.member === member) ?? { member, nodes: [], assets: [] };
+            draftRow.nodes = [...new Set([...(draftRow.nodes ?? []), id])];
+            draft.shareRevoked = [...(draft.shareRevoked ?? []).filter((item) => item.member !== member), draftRow];
+            this.session.book = draft;
+        }
+        publishRoomBook(next);
+        sendShareRevoke(member, [], [id]);
+        clearShareLayer();
+    }
+
+    receiveShareRevoke(notice: ShareRevokeNotice): void {
+        const bag = cloneShareBag(readSelfShare());
+        bag.assets = bag.assets.filter((item) => !notice.assets.includes(item.id));
+        bag.share = bag.share.filter((item) => !notice.nodes.includes(item.id));
+        writeLocalShare(bag);
+        clearShareLayer();
+        const book = readRoomBook();
+        const room = book ? this.downloads.resolveSlot(book, book.main) : null;
+        if (this.personalEditing && room) this.personal.open(room);
+    }
+
+    /** 房间设置里的创建按钮：先回到房间，再进入背景模式的创建界面。 */
+    createFromAdmin(): void {
+        hideRoomCreateButton();
+        if (typeof ChatAdminExit === "function") ChatAdminExit();
+        const enter = (): void => {
+            if (CurrentScreen !== "ChatRoom") {
+                requestAnimationFrame(enter);
+                return;
+            }
+            if (!ChatRoomPlayerIsAdmin() || this.editing || readRoomBook() !== null) return;
+            this.toggleEdit();
+        };
+        enter();
+    }
+
+    /** 横排时点三角回到扩展场景。 */
+    private onSceneButton(): void {
+        if (readRoomBook() === null) return;
+        this.classic = !this.classic;
+        if (this.classic) this.editing = false;
+        this.hovered = null;
+        this.world.setFocusMember(null);
+    }
+
+    private roomPictureVisible(): boolean {
+        return ChatRoomCharacterViewIsActive()
+            && CurrentCharacter == null
+            && (Player.ArousalSettings?.OrgasmTimer ?? 0) <= 0;
+    }
+
+    private save(): void {
+        if (this.personalEditing) {
+            if (this.personal.save()) clearShareLayer();
+            return;
+        }
+        const book = this.session.packed();
+        if (!book || !this.session.book) return;
+        if (this.downloadsPending()) {
+            this.panel.message(t("msg.assetsNotReady"));
+            return;
+        }
+        book.hash = fullBookHash(this.session.book, (slot) => {
+            if (slot.url) return this.downloads.files.current(slot.url);
+            return slot.scene ?? null;
+        }, (url) => this.downloads.texts.current(url));
+        const used = roomUpdateBytes(book);
+        if (used > MAX_ROOM_PACKET_BYTES) {
+            this.panel.message(t("msg.packetTooBig", { used, max: MAX_ROOM_PACKET_BYTES }));
+            return;
+        }
+        this.waitingSave = true;
+        if (!publishRoomBook(book)) {
+            this.waitingSave = false;
+            this.panel.message(t("msg.packetTooBig", { used: roomUpdateBytes(book), max: MAX_ROOM_PACKET_BYTES }));
+            return;
+        }
+        this.panel.message(t("msg.sending"));
+    }
+
+    private retryAsset(url: string): void {
+        if (!mayDownload(url)) {
+            const domain = trustDomain(url);
+            if (!domain) return;
+            askTrust(domain, () => this.downloads.trust(url));
+            return;
+        }
+        this.downloads.retry(url);
+    }
+
+    private deleteAsset(url: string): void {
+        if (!this.editing) return;
+        if (!this.session.dropAsset(url)) this.deleteScene();
+    }
+
+    /** 清掉房间上的场景数据，回到横排。没保存过的草稿只在本地丢掉。 */
+    private deleteScene(): void {
+        if (!ChatRoomPlayerIsAdmin()) return;
+        clearRoomScene();
+        this.editing = false;
+        this.classic = true;
+        this.hovered = null;
+        this.world.setFocusMember(null);
+        this.world.localGoal = null;
+        this.world.select(null);
+        this.session.close();
+        this.waitingSave = false;
+        this.world.invalidate();
+        this.world.showEditorCanvas(false, this.panel.stage);
+    }
+
+    /** 服务器对房间更新的答复。Updated 之后其他人才会收到场景。 */
+    onRoomUpdateResponse(data: unknown): void {
+        if (!this.waitingSave) return;
+        this.waitingSave = false;
+        this.panel.message(data === "Updated" ? t("msg.saved") : t("msg.rejected"));
+    }
+
+    private leaveRoom(): void {
+        this.panel.root.style.display = "none";
+        this.hovered = null;
+        this.world.setFocusMember(null);
+        this.dismissPeople();
+        this.dock.hide();
+        this.world.showEditorCanvas(false, this.panel.stage);
+        this.flat.show(false, null);
+        this.anchored = false;
+        this.roomName = "";
+        this.openedHash = "";
+        this.watchStamp = "";
+        this.shaderView.clear();
+        this.scriptView.clear();
+        this.clearViewMemo();
+        this.play.clearNear();
+        this.play.clearMenu();
+        this.play.hide();
+        this.play.hideToast();
+        this.personalEditing = false;
+        this.personal.close();
+        clearLocalBag();
+        clearShareMemory();
+        clearShareLayer();
+        clearDataOwners();
+        clearNet();
+        pauseLocalSceneVisit();
+        this.askingRoom = false;
+        hideRoomCreateButton();
+        dismissConfirm();
+        if (!settingsHeldByPreference()) closeSettingsPanel();
+        clearRoomVisit();
+    }
+
+    /** 房间有功能脚本、又还没允许时，问一次要不要跑。 */
+    private maybeAskRoomScripts(scene: SceneData): void {
+        if (!this.playReady() || this.askingRoom || !sceneHasScripts(scene) || !roomScriptsNeedAsk()) return;
+        this.askingRoom = true;
+        const room = ChatRoomData?.Name ?? "";
+        void askConfirm({
+            title: t("pref.askTitle"),
+            body: t("pref.askBody", { room }),
+            okText: t("pref.allow"),
+        }).then((ok) => {
+            this.askingRoom = false;
+            if (!this.playReady() || (ChatRoomData?.Name ?? "") !== room) return;
+            if (ok) allowCurrentRoom();
+            else denyCurrentRoomVisit();
+        });
+    }
+
+    private anchor(scene: SceneData): void {
+        const name = ChatRoomData?.Name ?? "";
+        if (name !== this.roomName) {
+            this.roomName = name;
+            this.anchored = false;
+        }
+        if (this.anchored) return;
+        ensureLocalScene();
+        const pose = readPose(Player.MapData);
+        const spawn = scene.spawn ?? this.world.groundEntrance();
+        if (!pose || !this.world.walkableAt(pose.x, pose.z)) {
+            if (!spawn) return;
+            const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
+            const index = Math.max(0, roster.findIndex((character) => character.IsPlayer()));
+            const spot = this.world.lineupPoint(spawn, index, roster.length);
+            this.world.local = { x: spot.x, y: 0, z: spot.z, yaw: spawn.rotation.y };
+            writeLocalPose(this.world.local);
+        } else {
+            this.world.local = pose;
+        }
+        this.anchored = true;
+    }
+
+    private sendMotion(): void {
+        const moving = this.world.localGoal !== null;
+        const now = performance.now();
+        if (moving && now - this.lastSend > 500) {
+            writeLocalPose(this.world.local);
+            this.lastSend = now;
+        }
+        if (!moving && this.wasMoving) writeLocalPose(this.world.local);
+        this.wasMoving = moving;
+    }
+
+    private playingFlat(): boolean {
+        if (this.classic || this.busyEdit() || CurrentScreen !== "ChatRoom" || !this.roomPictureVisible()) return false;
+        const scene = this.viewScene();
+        return Boolean(scene && !modeOf(scene.mode).ownsView);
+    }
+
+    private playReady(): boolean {
+        return Boolean(typeof ServerIsConnected !== "undefined" && ServerIsConnected && ChatRoomData && CurrentScreen === "ChatRoom" && !this.busyEdit() && !this.classic);
+    }
+
+    private flatSelf(): { x: number; y: number; z: number } {
+        const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
+        const index = Math.max(0, roster.findIndex((character) => character.IsPlayer()));
+        const u = (index + 0.5) / Math.max(1, roster.length);
+        return { x: u, y: 0, z: 0.82 };
+    }
+
+    private flatHitsPerson(): boolean {
+        let hit = false;
+        ChatRoomCharacterViewLoopCharacters((_charIdx, charX, charY, space, zoom) => {
+            if (MouseIn(charX, charY, space, 1000 * zoom)) hit = true;
+        });
+        return hit;
+    }
+
+    private bindPointers(): void {
+        const main = () => document.getElementById("MainCanvas");
+        const onMainDown = (event: PointerEvent) => {
+            if (!this.active() || this.busyEdit() || !insideLeft(event, main())) return;
+            this.world.dragged = false;
+            (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+        };
+        const onMainMove = (event: PointerEvent) => {
+            if (!this.active() || this.busyEdit() || (event.buttons & 1) === 0 || !this.world.allowsOrbit()) return;
+            if (Math.hypot(event.movementX, event.movementY) > 0) this.world.dragged = true;
+            if (this.world.dragged) this.world.orbit(event.movementX, event.movementY);
+        };
+        const onWheel = (event: WheelEvent) => {
+            if (!this.active() || this.busyEdit() || !insideLeft(event, main())) return;
+            this.world.dolly(event.deltaY);
+            event.preventDefault();
+        };
+        const attachMain = () => {
+            const canvas = main();
+            if (!canvas || canvas.dataset.lianScene) return;
+            canvas.dataset.lianScene = "1";
+            canvas.addEventListener("pointerdown", onMainDown);
+            canvas.addEventListener("pointermove", onMainMove);
+            canvas.addEventListener("wheel", onWheel, { passive: false });
+        };
+        attachMain();
+        setInterval(() => {
+            attachMain();
+            this.refreshChrome();
+        }, 1000);
+
+        const el = this.world.renderer.domElement;
+        let downX = 0;
+        let downY = 0;
+        el.addEventListener("pointerdown", (event) => {
+            if (event.button === 1) event.preventDefault();
+            downX = event.clientX;
+            downY = event.clientY;
+            this.world.dragged = false;
+            if (event.button === 0) this.world.noteGizmoPointer();
+        });
+        el.addEventListener("auxclick", (event) => {
+            if (event.button === 1) event.preventDefault();
+        });
+        el.addEventListener("pointermove", (event) => {
+            if (this.busyEdit() && (event.buttons & 4) !== 0) {
+                if (Math.hypot(event.clientX - downX, event.clientY - downY) > 4) this.world.dragged = true;
+                this.world.panEdit(event.movementX, event.movementY);
+                return;
+            }
+            if (!this.busyEdit() || (event.buttons & 1) === 0) return;
+            if (Math.hypot(event.clientX - downX, event.clientY - downY) > 4) this.world.dragged = true;
+            if (this.world.dragged && this.world.allowsOrbit()) this.world.orbit(event.movementX, event.movementY);
+        });
+        el.addEventListener("pointerup", (event) => {
+            const moved = Math.hypot(event.clientX - downX, event.clientY - downY) > 4;
+            if (!this.busyEdit() || this.world.dragged || moved || this.world.takeGizmoClick()) return;
+            const ndc = ndcFromElement(event, el);
+            const picked = this.world.pickNode(ndc.x, ndc.y);
+            if (this.personalEditing) this.personal.select(picked);
+            else this.session.select(picked);
+        });
+        el.addEventListener("wheel", (event) => {
+            if (!this.busyEdit()) return;
+            this.world.dolly(event.deltaY);
+            event.preventDefault();
+        }, { passive: false });
+        window.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                if (this.play.closeTop()) return;
+                this.dismissPeople();
+                return;
+            }
+            if (!this.busyEdit() || event.key !== "Delete") return;
+            if (this.personalEditing) this.personal.actions().remove(this.selected ?? "");
+            else this.session.remove(this.selected);
+        });
+        document.addEventListener("pointerdown", (event) => {
+            if (!this.personMenu.isOpen()) return;
+            const target = event.target;
+            if (target instanceof Node && this.personMenu.contains(target)) return;
+            const canvas = document.getElementById("MainCanvas");
+            if (canvas && target instanceof Node && canvas.contains(target)) return;
+            this.personMenu.hide();
+        });
+    }
+}
+
+declare const MainCanvas: CanvasRenderingContext2D;
+declare function MouseIn(x: number, y: number, w: number, h: number): boolean;
+declare function ChatRoomCharacterViewLoopCharacters(loop: (charIdx: number, charX: number, charY: number, space: number, zoom: number) => void): void;
+
+function flatPoint(): { u: number; v: number } | null {
+    if (MouseX < 0 || MouseX >= 500 || MouseY < 0 || MouseY > 1000) return null;
+    return { u: MouseX / 500, v: MouseY / 1000 };
+}
+
+function ndcFromGame(): { x: number; y: number } | null {
+    if (MouseX < 0 || MouseX >= 1000 || MouseY < 0 || MouseY > 1000) return null;
+    return { x: (MouseX / 1000) * 2 - 1, y: -((MouseY / 1000) * 2 - 1) };
+}
+
+function ndcFromElement(event: PointerEvent, el: HTMLElement): { x: number; y: number } {
+    const rect = el.getBoundingClientRect();
+    return {
+        x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        y: -(((event.clientY - rect.top) / rect.height) * 2 - 1),
+    };
+}
+
+function contentRect(): DOMRect | null {
+    const main = document.getElementById("MainCanvas");
+    if (!main) return null;
+    const rect = main.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return null;
+    return rect;
+}
+
+function scenePointer(): { x: number; y: number } | null {
+    const rect = contentRect();
+    if (!rect || MouseX < 0 || MouseY < 0) return null;
+    return {
+        x: rect.left + (MouseX / 1000) * (rect.width / 2),
+        y: rect.top + (MouseY / 1000) * rect.height,
+    };
+}
+
+function insideLeft(event: PointerEvent | WheelEvent, canvas: HTMLElement | null): boolean {
+    if (!canvas) return false;
+    const rect = canvas.getBoundingClientRect();
+    return event.clientX >= rect.left && event.clientX <= rect.left + rect.width / 2
+        && event.clientY >= rect.top && event.clientY <= rect.bottom;
+}

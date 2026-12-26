@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "lib": ["ES2022", "DOM"],
+    "types": [],
+    "baseUrl": ".",
+    "paths": {
+      "bc-stubs": ["node_modules/bc-stubs"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.d.ts", "docs/samples/scripts/*.d.ts", "node_modules/bc-stubs/bc/**/*.d.ts"]
+}
