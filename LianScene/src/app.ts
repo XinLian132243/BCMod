@@ -1,5 +1,6 @@
 import { PlayDock, type DockShare } from "./editor/dock";
 import { EditorPanel, type EditorActions } from "./editor/panel";
+import { activeActions } from "./editor/data/favoriteSource";
 import { SceneEditSession } from "./editor/session";
 import { PersonalEditSession } from "./editor/personalSession";
 import { modeOf } from "./scene/modes";
@@ -7,6 +8,7 @@ import { FlatView } from "./scene/flatView";
 import { SceneWorld } from "./scene/world";
 import { ImageHotspot } from "./scene/hotspot";
 import { cloneBook } from "./document/book";
+import { worldNodes } from "./document/transform";
 import { fullBookHash } from "./document/hash";
 import { scriptPointer, ScriptResolveCache } from "./document/scripts";
 import { SceneMemo } from "./document/resolveCache";
@@ -213,8 +215,12 @@ export class SceneApp {
         return this.editing || this.personalEditing;
     }
 
+    private roomActions!: EditorActions;
+    private personalActions!: EditorActions;
+
+    /** 当前编辑的数据源。面板的每个动作都转给它。 */
     private editActions(): EditorActions {
-        return this.personalEditing ? this.personal.actions() : this.session.actions();
+        return this.personalEditing ? this.personalActions : this.roomActions;
     }
 
     constructor() {
@@ -243,21 +249,13 @@ export class SceneApp {
         this.personal = new PersonalEditSession(this.world, {
             message: (text) => this.panel.message(text),
         });
-        const edits = this.session.actions();
-        const routed = { ...edits } as EditorActions;
-        for (const key of Object.keys(edits) as (keyof EditorActions)[]) {
-            const current = edits[key];
-            if (typeof current !== "function") continue;
-            (routed as unknown as Record<string, unknown>)[key] = (...args: unknown[]) => {
-                const action = this.editActions()[key];
-                if (typeof action === "function") return (action as (...items: unknown[]) => unknown)(...args);
-                return undefined;
-            };
-        }
-        const roomRemove = routed.remove;
-        routed.remove = (id) => {
+        this.roomActions = this.session.actions();
+        this.personalActions = this.personal.actions();
+        const roomRemove = this.roomActions.remove;
+        // 房间编辑里删别人的分享节点，走管理员撤回分享。
+        this.roomActions.remove = (id) => {
             const owned = parseOwnedId(id);
-            if (!this.personalEditing && owned?.scope === "share") {
+            if (owned?.scope === "share") {
                 this.adminDropShare(owned.member, owned.id);
                 if (this.session.selected === id) this.session.select(null);
                 return;
@@ -265,7 +263,7 @@ export class SceneApp {
             roomRemove(id);
         };
         this.panel = new EditorPanel({
-            ...routed,
+            ...activeActions(() => this.editActions()),
             toggleEdit: () => this.toggleEdit(),
             save: () => this.save(),
             toggleClassic: () => this.onSceneButton(),
@@ -288,7 +286,7 @@ export class SceneApp {
             retryAsset: (url) => this.downloads.retry(url),
             trustAsset: (url) => this.downloads.trust(url),
             trustChanged: () => this.downloads.releaseTrusted(),
-            togglePersonal: () => this.togglePersonal(),
+            togglePersonal: () => this.personalEditing ? this.toggleEdit() : this.togglePersonal(),
             removeShare: (id) => this.removeOwnShare(id),
             adminDropShare: (member, id) => this.adminDropShare(member, id),
         });
@@ -521,7 +519,7 @@ export class SceneApp {
         if (!scene || modeOf(scene.mode).ownsView) return;
         const point = this.flat.picturePoint(MouseX, MouseY);
         const hoverId = point ? this.pickFlatScript(scene, point) : null;
-        const node = hoverId ? scene.nodes.find((item) => item.id === hoverId) : undefined;
+        const node = hoverId && point ? worldNodes(scene.nodes, { flat: true, aspect: point.aspect }).find((item) => item.id === hoverId) : undefined;
         this.flat.paintHover(scene, hoverId, node && point ? this.world.entityOutlineCanvas(node, point.aspect) : null, MouseX, MouseY);
         this.world.gradeGame(scene);
         this.maybeAskRoomScripts(scene);
@@ -596,8 +594,8 @@ export class SceneApp {
      * 和角色重叠时按轮廓分：落在角色非透明像素上归角色，落在角色框里的透明处归物品。
      */
     private pickFlatScript(scene: SceneData, point: { u: number; v: number; aspect: number }): string | null {
-        const nodes = scene.nodes.filter((node) => scriptPointer(node.scriptSource ?? ""));
-        if (!nodes.length) return null;
+        if (!scene.nodes.some((node) => scriptPointer(node.scriptSource ?? ""))) return null;
+        const nodes = worldNodes(scene.nodes, { flat: true, aspect: point.aspect }).filter((node) => scriptPointer(node.scriptSource ?? ""));
         const id = this.world.pickFlatEntity(point.u, point.v, nodes, point.aspect);
         if (!id || flatPersonPixel()) return null;
         return id;
@@ -769,7 +767,18 @@ export class SceneApp {
         return room ? mergePlayScene(room, book) : null;
     }
 
+    /** 离开编辑前，收藏夹里没保存的改动先问一次。取消时留在编辑里。 */
     private toggleEdit(): void {
+        if (!this.busyEdit()) {
+            this.toggleEditNow();
+            return;
+        }
+        void this.panel.settleFavorites().then((ok) => {
+            if (ok && this.busyEdit()) this.toggleEditNow();
+        });
+    }
+
+    private toggleEditNow(): void {
         if (this.personalEditing) {
             this.togglePersonal();
             return;

@@ -3,24 +3,29 @@ import { SPAWN_ID } from "./panel";
 import { EditHistory, snapshotOf, type EditSnapshot } from "./history";
 import type { JsonLibrary } from "../download/jsonLibrary";
 import type { TextLibrary } from "../download/textLibrary";
-import { bindSceneAssets, nameAsset, nameBoundAsset, readAssetName } from "../document/assets";
+import { bindSceneAssets } from "../document/assets";
 import { packRoomBook, slotOf, cloneBook } from "../document/book";
 import { cloneScene, moveNodeInScene, newLight, newMesh, newNode, newPost, newText, nextNodeName, sceneKey, spawnTransform } from "../document/nodes";
 import { mergeRoomEditScene, parseOwnedId } from "../document/mergeScene";
-import { keptScriptMaps } from "../document/scripts";
 import { ShaderResolveCache } from "../document/shaders";
 import { readPose, writeLocalPose } from "../sync/pose";
-import { assignParams, shadable, withDefaults } from "./params";
+import { assignParams } from "./params";
 import { editBlocks, editCorners, editFarWall } from "./corners";
-import { BACKDROP_FRAGMENT, type RoomMark } from "../scene/roomBox";
+import { type RoomMark } from "../scene/roomBox";
 import { modeOf, keepsKind, sceneModeOf } from "../scene/modes";
 import { SceneWorld } from "../scene/world";
 import { sameAsset } from "../assetUrl";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, DEFAULT_FIXED_PITCH, DEFAULT_FOV, emptyScene, emptySlot, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SCENE_NAME, MAX_SCENE_URL, MAX_SCENES, MAX_SCRIPT_URL, MAX_SHADER_URL, clampRoomScale, defaultCorners, isEntityKind, isInlineSourceKind, isLockedBackdrop, isRoomKind, newGuid, type AssetKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeRole, type RoomBook, type SceneAsset, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSlot, type SceneSpawn, type ScriptParam, type ShaderParam, type TextLook, type WrapMode } from "../types";
+import { DEFAULT_FIXED_PITCH, DEFAULT_FOV, emptyScene, emptySlot, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SCENE_NAME, MAX_SCENE_URL, MAX_SCENES, MAX_SHADER_URL, clampRoomScale, defaultCorners, isLockedBackdrop, isRoomKind, type AssetKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeRole, type RoomBook, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSlot, type SceneSpawn, type ScriptParam, type ShaderParam, type TextLook, type WrapMode } from "../types";
 import { normalizeTextLook } from "../scene/textPlate";
 import { kindLabel, t } from "../locale";
-import { isPostExample, POST_DEFAULTS } from "../scene/postPass";
-import { ENV_RESERVED, keptParams, reservedFor } from "../scene/shaderPlate";
+import { ENV_RESERVED, keptParams } from "../scene/shaderPlate";
+import * as nodeOps from "./data/nodeOps";
+import * as assetOps from "./data/assetOps";
+import * as library from "./data/libraryOps";
+import { NO, type Axis, type FlatPlace, type OpResult, type Part } from "./data/nodeOps";
+import { insertGroup, insertProblem, type NodeGroup } from "./data/insertGroup";
+import { keepWorldDuring, keepWorldOf } from "../document/transform";
+import { nodeTitle, sceneAssetRefLines, sceneHasUrl, sceneRefLines, slotTitle, stripSceneUrl } from "./data/assetRefs";
 
 /** 会话改完场景后通知界面。界面不直接改草稿。 */
 export interface EditSurface {
@@ -259,7 +264,36 @@ export class SceneEditSession {
             retryAsset: () => undefined,
             deleteAsset: () => undefined,
             assetRefs: () => [],
+            groupProblem: (group) => this.groupProblem(group),
+            addGroup: (group) => !this.refuseUrlEdit() && this.addGroup(group),
         };
+    }
+
+    private groupProblem(group: NodeGroup): string | null {
+        if (!this.draft) return t("msg.noDraft");
+        if (this.urlLocked()) return t("msg.urlSceneReadonly");
+        return insertProblem(group, this.draft);
+    }
+
+    /** 从收藏夹添加一组节点。记一步撤销，添加后选中根节点。 */
+    private addGroup(group: NodeGroup): boolean {
+        const problem = this.groupProblem(group);
+        if (problem) {
+            this.ui.message(problem);
+            return false;
+        }
+        const result = this.apply(null, (scene) => {
+            const inserted = insertGroup(group, scene);
+            scene.assets = [...scene.assets ?? [], ...inserted.added];
+            scene.nodes.push(...inserted.nodes);
+            bindSceneAssets(scene);
+            return { changed: true, invalidate: true, id: inserted.rootId, message: t("fav.inserted") };
+        });
+        if (!result.id) return false;
+        this.commitAssets();
+        this.select(result.id);
+        this.syncUi();
+        return true;
     }
 
     undo(): void {
@@ -313,19 +347,38 @@ export class SceneEditSession {
         return snapshotOf(this.book, this.currentId, this.selected);
     }
 
+    private merging(key: string | null): boolean {
+        return key !== null && key === this.strokeKey && performance.now() < this.strokeUntil;
+    }
+
     /** key 相同且还在滑动窗口里时，不再另起一步。null 每次都单独记。 */
     private checkpoint(key: string | null): void {
         if (!this.draft) return;
-        const now = performance.now();
-        const keep = key !== null && key === this.strokeKey && now < this.strokeUntil;
-        if (!keep) this.history.push(this.capture());
+        this.record(key, this.merging(key) ? null : this.capture());
+    }
+
+    private record(key: string | null, before: EditSnapshot | null): void {
+        if (before) this.history.push(before);
         this.markTouched();
         this.revision += 1;
         this.assetsDirty = true;
         this.strokeKey = key;
-        this.strokeUntil = key === null ? 0 : now + STROKE_MS;
+        this.strokeUntil = key === null ? 0 : performance.now() + STROKE_MS;
         this.ui.markUsageDirty();
         this.ui.setHistory(this.history.canUndo, this.history.canRedo);
+    }
+
+    /** 先留快照再改。没改动时丢掉快照，不记这一步。 */
+    private apply(key: string | null, op: (scene: SceneData) => OpResult): OpResult {
+        const scene = this.draft;
+        if (!scene) return NO;
+        const before = this.merging(key) ? null : this.capture();
+        const result = op(scene);
+        if (result.message) this.ui.message(result.message);
+        if (!result.changed) return result;
+        this.record(key, before);
+        if (result.invalidate) this.world.invalidate();
+        return result;
     }
 
     private restore(snap: EditSnapshot): void {
@@ -361,6 +414,12 @@ export class SceneEditSession {
         this.commitAssets();
         if (!scene || !this.book) return null;
         return this.shaderView.resolve(mergeRoomEditScene(scene, this.book), (url) => this.texts.current(url), `${this.revision}|${this.texts.revision}`);
+    }
+
+    /** 当前场景按哪套规则换算父子变换。2D 要背景图宽高比。 */
+    private transformSpace(): { flat: boolean; aspect: number } {
+        const flat = modeOf(this.draft?.mode).flatEdit;
+        return { flat, aspect: flat ? this.world.flatAspect(this.draft) : 1 };
     }
 
     private markTouched(): void {
@@ -501,19 +560,9 @@ export class SceneEditSession {
 
     /** 从当前场景资产库删掉这条，并清空节点上的对应引用。 */
     dropLibraryAsset(id: string): void {
-        if (!this.draft) return;
-        const asset = this.draft.assets?.find((item) => item.id === id);
-        if (!asset) return;
-        this.checkpoint(null);
-        stripSceneAsset(this.draft, asset);
-        const kept = (this.draft.assets ?? []).filter((item) => item.id !== id);
-        if (kept.length) this.draft.assets = kept;
-        else delete this.draft.assets;
-        this.assetsDirty = true;
+        if (!this.apply(null, (scene) => library.dropLibraryAsset(scene, id)).changed) return;
         this.commitAssets();
-        this.world.invalidate();
         this.syncUi();
-        this.ui.message(t("msg.libraryAssetDropped"));
     }
 
     /** 这个网址在房间草稿里的引用位置，以及会受影响的节点。 */
@@ -742,9 +791,13 @@ export class SceneEditSession {
             }
         }
         if (gone.size === 0) return false;
-        for (const node of this.draft.nodes) {
+        const draft = this.draft;
+        const orphans = draft.nodes.filter((node) => node.parent && gone.has(node.parent)).map((node) => node.id);
+        const restore = keepWorldOf(() => draft.nodes, orphans, this.transformSpace());
+        for (const node of draft.nodes) {
             if (node.parent && gone.has(node.parent)) delete node.parent;
         }
+        restore();
         this.draft.nodes = this.draft.nodes.filter((node) => !gone.has(node.id));
         if (this.selected && gone.has(this.selected)) this.select(null);
         return true;
@@ -827,250 +880,41 @@ export class SceneEditSession {
         this.world.invalidate();
     }
 
-    private draftAsset(id: string): SceneAsset | null {
-        if (!this.draft) return null;
-        this.commitAssets();
-        return this.draft.assets?.find((item) => item.id === id) ?? null;
-    }
-
     private setAssetName(id: string, name: string): void {
-        const asset = this.draftAsset(id);
-        if (!asset || !this.draft) return;
-        const next = readAssetName(name);
-        if ((asset.name ?? "") === next) return;
-        this.checkpoint(`asset-name:${id}`);
-        if (next) asset.name = next;
-        else delete asset.name;
+        this.apply(`asset-name:${id}`, (scene) => library.setAssetName(scene, id, name));
     }
 
-    private namePickedAsset(kind: SceneAsset["kind"], url: string, source: string, name: string): void {
-        if (!this.draft) return;
-        this.commitAssets();
-        nameBoundAsset(this.draft, kind, url, source, name);
+    private namePickedAsset(kind: AssetKind, url: string, source: string, name: string): void {
+        this.apply(null, (scene) => library.namePickedAsset(scene, kind, url, source, name));
     }
 
     /** 往资产库加一条，可以先不挂到节点上。已有同内容时沿用原来的 GUID。 */
     private addLibraryAsset(kind: AssetKind, url: string, source: string, wrap: WrapMode, name: string): string {
-        if (!this.draft) return "";
-        this.commitAssets();
-        const nextUrl = url.trim().slice(0, isInlineSourceKind(kind) ? MAX_SHADER_URL : 500);
-        const nextSource = isInlineSourceKind(kind) && !nextUrl ? (kind === "script" ? source : source.slice(0, MAX_ENV_SHADER)) : "";
-        if (!isInlineSourceKind(kind) && !nextUrl) return "";
-        if (isInlineSourceKind(kind) && !nextUrl && !nextSource.trim()) return "";
-        const list = this.draft.assets ? [...this.draft.assets] : [];
-        const found = nextUrl ? list.find((item) => item.kind === kind && Boolean(item.url && sameAsset(item.url, nextUrl))) : undefined;
-        this.checkpoint(null);
-        if (found) {
-            const clean = readAssetName(name);
-            if (clean && !found.name) found.name = clean;
-            if (kind === "image") found.wrap = wrap === "clamp" || wrap === "mirror" ? wrap : "repeat";
-            this.draft.assets = list;
-            if (kind === "image" && found.url) this.writeLibraryWrap(found.url, found.wrap ?? "repeat");
-            this.assetsDirty = true;
-            this.commitAssets();
-            return found.id;
-        }
-        const asset: SceneAsset = { id: newGuid(), kind };
-        const clean = readAssetName(name);
-        if (clean) asset.name = clean;
-        if (nextUrl) asset.url = nextUrl;
-        if (kind === "image") asset.wrap = wrap === "clamp" || wrap === "mirror" ? wrap : "repeat";
-        if (isInlineSourceKind(kind) && nextSource.trim()) asset.source = nextSource;
-        list.push(asset);
-        this.draft.assets = list;
-        if (kind === "image" && nextUrl) this.writeLibraryWrap(nextUrl, asset.wrap ?? "repeat");
-        this.assetsDirty = true;
-        this.commitAssets();
-        this.world.invalidate();
-        return asset.id;
-    }
-
-    private writeLibraryWrap(url: string, wrap: WrapMode): void {
-        if (!this.draft) return;
-        const next = { url, wrap };
-        const textures = this.draft.textures ? [...this.draft.textures] : [];
-        const index = textures.findIndex((item) => sameAsset(item.url, url));
-        if (index >= 0) textures[index] = next;
-        else textures.push(next);
-        this.draft.textures = textures;
+        return this.apply(null, (scene) => library.addLibraryAsset(scene, kind, url, source, wrap, name)).id ?? "";
     }
 
     private setAssetUrl(id: string, url: string): void {
-        const asset = this.draftAsset(id);
-        if (!asset || !this.draft) return;
-        const next = url.trim().slice(0, isInlineSourceKind(asset.kind) ? MAX_SHADER_URL : 500);
-        if (!isInlineSourceKind(asset.kind) && !next) return;
-        if ((asset.url ?? "") === next) return;
-        this.checkpoint(null);
-        const previous = asset.url ?? "";
-        if (next) asset.url = next;
-        else delete asset.url;
-        this.rewriteAssetUrl(asset, previous, next);
-        this.assetsDirty = true;
-        this.commitAssets();
-        this.world.invalidate();
+        this.apply(null, (scene) => library.setAssetUrl(scene, id, url));
     }
 
     private setAssetWrap(id: string, wrap: WrapMode): void {
-        const asset = this.draftAsset(id);
-        if (!asset || asset.kind !== "image" || !asset.url || !this.draft) return;
-        const next = wrap === "clamp" || wrap === "mirror" ? wrap : "repeat";
-        if ((asset.wrap ?? "repeat") === next) return;
-        this.checkpoint(null);
-        asset.wrap = next;
-        this.writeTextureWrap(asset.url, next);
-        this.assetsDirty = true;
-        this.commitAssets();
-        this.world.invalidate();
+        this.apply(null, (scene) => library.setAssetWrap(scene, id, wrap));
     }
 
     private setAssetShader(id: string, source: string): void {
-        const asset = this.draftAsset(id);
-        if (!asset || asset.kind !== "shader" || !this.draft) return;
-        if (asset.url) {
-            this.ui.message(t("msg.shaderUrlReadonly"));
-            return;
-        }
-        this.checkpoint(null);
-        const text = source.slice(0, MAX_ENV_SHADER);
-        if (text.trim()) asset.source = text;
-        else delete asset.source;
-        this.rewriteAssetShader(asset, text);
-        this.assetsDirty = true;
-        this.commitAssets();
-        this.world.invalidate();
-        if (source.length > MAX_ENV_SHADER) this.ui.message(t("msg.shaderTrim", { max: MAX_ENV_SHADER }));
+        this.apply(null, (scene) => library.setAssetShader(scene, id, source));
     }
 
     private setAssetShaderUrl(id: string, url: string): void {
-        const asset = this.draftAsset(id);
-        if (!asset || asset.kind !== "shader" || !this.draft) return;
-        const next = url.trim().slice(0, MAX_SHADER_URL);
-        if ((asset.url ?? "") === next) return;
-        this.checkpoint(null);
-        const previous = asset.url ?? "";
-        if (next) {
-            asset.url = next;
-            delete asset.source;
-        } else delete asset.url;
-        this.rewriteAssetUrl(asset, previous, next);
-        if (!next) this.rewriteAssetShader(asset, asset.source ?? "");
-        this.assetsDirty = true;
-        this.commitAssets();
-        this.world.invalidate();
+        this.apply(null, (scene) => library.setAssetShaderUrl(scene, id, url));
     }
 
     private setAssetScript(id: string, source: string): void {
-        const asset = this.draftAsset(id);
-        if (!asset || asset.kind !== "script" || !this.draft) return;
-        if (asset.url) {
-            this.ui.message(t("msg.scriptUrlReadonly"));
-            return;
-        }
-        this.checkpoint(null);
-        const text = source;
-        if (text.trim()) asset.source = text;
-        else delete asset.source;
-        this.rewriteAssetScript(asset, text);
-        this.assetsDirty = true;
-        this.commitAssets();
-        this.world.invalidate();
+        this.apply(null, (scene) => library.setAssetScript(scene, id, source));
     }
 
     private setAssetScriptUrl(id: string, url: string): void {
-        const asset = this.draftAsset(id);
-        if (!asset || asset.kind !== "script" || !this.draft) return;
-        const next = url.trim().slice(0, MAX_SCRIPT_URL);
-        if ((asset.url ?? "") === next) return;
-        this.checkpoint(null);
-        const previous = asset.url ?? "";
-        if (next) {
-            asset.url = next;
-            delete asset.source;
-        } else delete asset.url;
-        this.rewriteAssetUrl(asset, previous, next);
-        if (!next) this.rewriteAssetScript(asset, asset.source ?? "");
-        this.assetsDirty = true;
-        this.commitAssets();
-        this.world.invalidate();
-    }
-
-    private rewriteAssetScript(asset: SceneAsset, source: string): void {
-        if (!this.draft) return;
-        for (const node of this.draft.nodes) {
-            if (node.script !== asset.id) continue;
-            if (source.trim()) node.scriptSource = source;
-            else delete node.scriptSource;
-            const kept = keptScriptMaps(source, node.scriptMaps);
-            if (kept.length) node.scriptMaps = kept;
-            else delete node.scriptMaps;
-        }
-    }
-
-    private rewriteAssetUrl(asset: SceneAsset, previous: string, next: string): void {
-        if (!this.draft) return;
-        if (asset.kind === "script") {
-            for (const node of this.draft.nodes) {
-                if (node.script !== asset.id) continue;
-                if (next) delete node.scriptSource;
-                else if (asset.source) node.scriptSource = asset.source;
-            }
-            return;
-        }
-        if (asset.kind === "shader") {
-            if (this.draft.envRef === asset.id) {
-                if (next) {
-                    this.draft.envUrl = next;
-                    delete this.draft.env;
-                } else delete this.draft.envUrl;
-            }
-            for (const node of this.draft.nodes) {
-                if (node.shaderRef !== asset.id) continue;
-                if (next) {
-                    node.shaderUrl = next;
-                    delete node.shader;
-                } else delete node.shaderUrl;
-            }
-            return;
-        }
-        for (const node of this.draft.nodes) {
-            if (node.asset === asset.id) node.url = next;
-            if (node.far === asset.id) {
-                if (next) node.farUrl = next;
-                else delete node.farUrl;
-            }
-            for (const item of node.maps ?? []) {
-                if (item.tex === asset.id) item.url = next;
-            }
-        }
-        for (const item of this.draft.envMaps ?? []) {
-            if (item.tex === asset.id) item.url = next;
-        }
-        if (previous && this.draft.textures) {
-            this.draft.textures = this.draft.textures.map((item) => sameAsset(item.url, previous) ? { ...item, url: next } : item).filter((item) => item.url);
-        }
-    }
-
-    private rewriteAssetShader(asset: SceneAsset, source: string): void {
-        if (!this.draft) return;
-        if (this.draft.envRef === asset.id) {
-            if (source.trim()) this.draft.env = source;
-            else delete this.draft.env;
-        }
-        for (const node of this.draft.nodes) {
-            if (node.shaderRef !== asset.id) continue;
-            if (source.trim()) node.shader = source;
-            else delete node.shader;
-        }
-    }
-
-    private writeTextureWrap(url: string, wrap: WrapMode): void {
-        if (!this.draft) return;
-        const list = this.draft.textures ? [...this.draft.textures] : [];
-        const index = list.findIndex((item) => sameAsset(item.url, url));
-        if (index >= 0) list[index] = { url, wrap };
-        else list.push({ url, wrap });
-        this.draft.textures = list;
+        this.apply(null, (scene) => library.setAssetScriptUrl(scene, id, url));
     }
 
     private setEnvMaps(maps: ShaderParam[]): void {
@@ -1082,145 +926,27 @@ export class SceneEditSession {
     }
 
     private setMaterialType(id: string, type: MaterialType): void {
-        const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node || !shadable(node.kind) || node.materialType === type) return;
-        this.checkpoint(null);
-        node.materialType = type;
-        if (type === "shader" && (node.kind === "fixedRoom" || node.kind === "sheet") && !node.shader?.trim() && !node.shaderUrl) {
-            node.shader = BACKDROP_FRAGMENT;
-            this.assetsDirty = true;
-        }
+        this.apply(null, (scene) => assetOps.setMaterialType(scene, id, type));
     }
 
     private setShader(id: string, source: string): void {
-        const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node || !shadable(node.kind)) return;
-        if (node.shaderUrl) {
-            this.ui.message(t("msg.shaderUrlReadonly"));
-            return;
-        }
-        this.checkpoint(null);
-        const text = source.slice(0, MAX_ENV_SHADER);
-        if (text.trim()) node.shader = text;
-        else delete node.shader;
-        this.assetsDirty = true;
-        let params = keptParams(node.shader ?? "", node.maps, reservedFor(node.kind));
-        if (node.kind === "post" && node.shader && isPostExample(node.shader)) params = withDefaults(params, POST_DEFAULTS);
-        const next = assignParams(params);
-        if (next) node.maps = next;
-        else delete node.maps;
-        if (source.length > MAX_ENV_SHADER) this.ui.message(t("msg.shaderTrim", { max: MAX_ENV_SHADER }));
+        this.apply(null, (scene) => assetOps.setShader(scene, id, source));
     }
 
     private setShaderUrl(id: string, url: string): void {
-        const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node || !shadable(node.kind)) return;
-        const next = url.trim().slice(0, MAX_SHADER_URL);
-        if ((node.shaderUrl ?? "") === next) return;
-        this.checkpoint(null);
-        if (next) {
-            node.shaderUrl = next;
-            delete node.shader;
-        } else delete node.shaderUrl;
-        this.assetsDirty = true;
-        this.world.invalidate();
+        this.apply(null, (scene) => assetOps.setShaderUrl(scene, id, url));
     }
 
     private bindNodeShader(id: string, url: string, source: string, name?: string, assetId?: string): void {
-        const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node || !shadable(node.kind) || !this.draft) return;
-        const nextUrl = url.trim().slice(0, MAX_SHADER_URL);
-        const text = source.slice(0, MAX_ENV_SHADER);
-        this.checkpoint(null);
-        this.commitAssets();
-        const linked = this.linkShader(assetId, nextUrl, text);
-        if (linked) node.shaderRef = linked;
-        else delete node.shaderRef;
-        if (nextUrl) {
-            node.shaderUrl = nextUrl;
-            delete node.shader;
-        } else if (text.trim()) {
-            delete node.shaderUrl;
-            node.shader = text;
-        } else {
-            delete node.shaderUrl;
-            delete node.shader;
-        }
-        if (!nextUrl) {
-            let params = keptParams(text, node.maps, reservedFor(node.kind));
-            if (node.kind === "post" && text && isPostExample(text)) params = withDefaults(params, POST_DEFAULTS);
-            const next = assignParams(params);
-            if (next) node.maps = next;
-            else delete node.maps;
-        }
-        this.assetsDirty = true;
-        this.commitAssets();
-        this.world.invalidate();
-        if (name && node.shaderRef) this.nameAsset(node.shaderRef, name);
+        this.apply(null, (scene) => assetOps.bindNodeShader(scene, id, url, source, name, assetId));
     }
 
     private bindEnvShader(url: string, source: string, name?: string, assetId?: string): void {
-        if (!this.draft) return;
-        const nextUrl = url.trim().slice(0, MAX_SHADER_URL);
-        const text = source.slice(0, MAX_ENV_SHADER);
-        this.checkpoint(null);
-        this.commitAssets();
-        const linked = this.linkShader(assetId, nextUrl, text);
-        if (linked) this.draft.envRef = linked;
-        else delete this.draft.envRef;
-        if (nextUrl) {
-            this.draft.envUrl = nextUrl;
-            delete this.draft.env;
-        } else if (text.trim()) {
-            delete this.draft.envUrl;
-            this.draft.env = text;
-        } else {
-            delete this.draft.envUrl;
-            delete this.draft.env;
-        }
-        if (!nextUrl) {
-            const envMaps = assignParams(keptParams(text, this.draft.envMaps, ENV_RESERVED));
-            if (envMaps) this.draft.envMaps = envMaps;
-            else delete this.draft.envMaps;
-        }
-        this.assetsDirty = true;
-        this.commitAssets();
-        this.world.invalidate();
-        if (name && this.draft.envRef) this.nameAsset(this.draft.envRef, name);
-    }
-
-    /** 选已有着色器用原来的 GUID。新建内嵌源码时另开一条，不按正文合并。 */
-    private linkShader(assetId: string | undefined, url: string, source: string): string | undefined {
-        if (!this.draft) return undefined;
-        const list = this.draft.assets ? [...this.draft.assets] : [];
-        const found = assetId
-            ? list.find((item) => item.id === assetId && item.kind === "shader")
-            : url ? list.find((item) => item.kind === "shader" && item.url && sameAsset(item.url, url)) : undefined;
-        if (found) {
-            this.draft.assets = list;
-            return found.id;
-        }
-        if (!url && !source.trim()) return undefined;
-        const asset: SceneAsset = { id: newGuid(), kind: "shader" };
-        if (url) asset.url = url;
-        else asset.source = source;
-        list.push(asset);
-        this.draft.assets = list;
-        return asset.id;
-    }
-
-    private nameAsset(id: string, name: string): void {
-        if (!this.draft) return;
-        nameAsset(this.draft, id, name);
+        this.apply(null, (scene) => assetOps.bindEnvShader(scene, url, source, name, assetId));
     }
 
     private setShaderMaps(id: string, maps: ShaderParam[]): void {
-        const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node || !shadable(node.kind)) return;
-        this.checkpoint(`maps:${id}`);
-        const next = assignParams(maps);
-        if (next) node.maps = next;
-        else delete node.maps;
+        this.apply(`maps:${id}`, (scene) => assetOps.setShaderMaps(scene, id, maps));
     }
 
     private setFixedPitch(pitch: number): void {
@@ -1234,49 +960,11 @@ export class SceneEditSession {
     }
 
     private bindNodeScript(id: string, url: string, source: string, name?: string, assetId?: string): void {
-        const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node || !isEntityKind(node.kind) || !this.draft) return;
-        const nextUrl = url.trim().slice(0, MAX_SCRIPT_URL);
-        const text = source;
-        this.checkpoint(null);
-        this.commitAssets();
-        const list = this.draft.assets ? [...this.draft.assets] : [];
-        if (!assetId && !nextUrl && !text.trim()) {
-            delete node.script;
-            delete node.scriptSource;
-            delete node.scriptMaps;
-            this.assetsDirty = true;
-            this.commitAssets();
-            return;
-        }
-        const found = assetId
-            ? list.find((item) => item.id === assetId && item.kind === "script")
-            : nextUrl ? list.find((item) => item.kind === "script" && item.url && sameAsset(item.url, nextUrl)) : undefined;
-        const asset = found ?? { id: newGuid(), kind: "script" as const };
-        if (!found) {
-            if (nextUrl) asset.url = nextUrl;
-            else asset.source = text;
-            list.push(asset);
-        }
-        this.draft.assets = list;
-        node.script = asset.id;
-        if (asset.url) delete node.scriptSource;
-        else node.scriptSource = asset.source ?? text;
-        const kept = keptScriptMaps(node.scriptSource ?? "", node.scriptMaps);
-        if (kept.length) node.scriptMaps = kept;
-        else delete node.scriptMaps;
-        this.assetsDirty = true;
-        this.commitAssets();
-        this.world.invalidate();
-        if (name && !found) this.nameAsset(asset.id, name);
+        this.apply(null, (scene) => assetOps.bindNodeScript(scene, id, url, source, name, assetId));
     }
 
     private setScriptMaps(id: string, maps: ScriptParam[]): void {
-        const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node || !isEntityKind(node.kind)) return;
-        this.checkpoint(`script-maps:${id}`);
-        if (maps.length) node.scriptMaps = maps;
-        else delete node.scriptMaps;
+        this.apply(`script-maps:${id}`, (scene) => assetOps.setScriptMaps(scene, id, maps));
     }
 
     private setFov(fov: number): void {
@@ -1290,38 +978,15 @@ export class SceneEditSession {
     }
 
     private setRoomScale(id: string, roomScale: number): void {
-        const node = this.draft?.nodes.find((item) => item.id === id && isRoomKind(item.kind));
-        if (!node) return;
-        const next = clampRoomScale(roomScale);
-        if (node.roomScale === next) return;
-        this.checkpoint(`room-scale:${id}`);
-        node.roomScale = next;
+        this.apply(`room-scale:${id}`, (scene) => nodeOps.setRoomScale(scene, id, roomScale));
     }
 
     private setFar(id: string, url: string, name?: string): void {
-        const node = this.draft?.nodes.find((item) => item.id === id && item.kind === "fixedRoom");
-        if (!node) return;
-        const next = url.trim().slice(0, 500);
-        if ((node.farUrl ?? "") === next) return;
-        this.checkpoint(null);
-        if (!next) {
-            delete node.farUrl;
-            this.assetsDirty = true;
-            return;
-        }
-        node.farUrl = next;
-        if (typeof node.farDistance !== "number") node.farDistance = DEFAULT_FAR_DISTANCE;
-        this.assetsDirty = true;
-        if (name) this.namePickedAsset("image", next, "", name);
+        this.apply(null, (scene) => nodeOps.setFar(scene, id, url, name));
     }
 
     private setFarDistance(id: string, distance: number): void {
-        const node = this.draft?.nodes.find((item) => item.id === id && item.kind === "fixedRoom");
-        if (!node || !Number.isFinite(distance)) return;
-        const next = clampFarDistance(distance);
-        if (node.farDistance === next) return;
-        this.checkpoint(`far:${id}`);
-        node.farDistance = next;
+        this.apply(`far:${id}`, (scene) => nodeOps.setFarDistance(scene, id, distance));
     }
 
     private finishSetup(): void {
@@ -1561,78 +1226,38 @@ export class SceneEditSession {
     }
 
     private setRole(id: string, role: NodeRole): void {
-        const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node || isRoomKind(node.kind) || node.kind === "skybox" || node.kind === "light" || node.kind === "text" || node.role === role) return;
-        this.checkpoint(null);
-        node.role = role;
-        this.world.invalidate();
+        this.apply(null, (scene) => nodeOps.setRole(scene, id, role));
     }
 
     private setShape(id: string, shape: MeshShape): void {
-        const node = this.draft?.nodes.find((item) => item.id === id && item.kind === "mesh");
-        if (!node || node.shape === shape) return;
-        this.checkpoint(null);
-        node.shape = shape;
-        this.world.invalidate();
+        this.apply(null, (scene) => nodeOps.setShape(scene, id, shape));
     }
 
     private setMaterial(id: string, material: MeshMaterial): void {
-        const node = this.draft?.nodes.find((item) => item.id === id && (item.kind === "mesh" || item.kind === "image"));
-        if (!node) return;
-        this.checkpoint(`material:${id}`);
-        node.material = {
-            color: material.color,
-            roughness: Math.min(1, Math.max(0, material.roughness)),
-            metalness: Math.min(1, Math.max(0, material.metalness)),
-            emissive: material.emissive,
-        };
+        this.apply(`material:${id}`, (scene) => nodeOps.setMaterial(scene, id, material));
     }
 
     private setLight(id: string, light: LightType, color: string, intensity: number, distance: number, angle: number): void {
-        const node = this.draft?.nodes.find((item) => item.id === id && item.kind === "light");
-        if (!node) return;
-        this.checkpoint(`light:${id}`);
-        const typeChanged = node.light !== light;
-        node.light = light;
-        node.color = color;
-        node.intensity = Number.isFinite(intensity) ? Math.min(40, Math.max(0, intensity)) : node.intensity;
-        node.distance = Number.isFinite(distance) ? Math.min(40, Math.max(0, distance)) : node.distance;
-        node.angle = Number.isFinite(angle) ? Math.min(Math.PI / 2 - 0.02, Math.max(Math.PI / 180, angle)) : node.angle;
-        if (typeChanged) this.world.invalidate();
+        this.apply(`light:${id}`, (scene) => nodeOps.setLight(scene, id, light, color, intensity, distance, angle));
     }
 
     private setUrl(id: string, url: string, name?: string): void {
-        const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node) return;
-        if (node.url === url) return;
-        this.checkpoint(null);
-        node.url = url;
-        this.assetsDirty = true;
-        this.world.invalidate();
-        if (name && url) this.namePickedAsset(node.kind === "model" ? "model" : "image", url, "", name);
+        this.apply(null, (scene) => nodeOps.setUrl(scene, id, url, name));
     }
 
     private setName(id: string, name: string): void {
-        const node = this.draft?.nodes.find((item) => item.id === id);
-        if (!node) return;
-        const typed = name.trim().slice(0, 24);
-        const next = typed || nextNodeName(this.draft?.nodes ?? [], kindLabel(node.kind), node.id);
-        if ((node.name ?? "") === next) return;
-        this.checkpoint(`name:${id}`);
-        node.name = next;
+        this.apply(`name:${id}`, (scene) => nodeOps.setName(scene, id, name));
     }
 
     private nameNode(node: SceneNode): void {
         node.name = nextNodeName(this.draft?.nodes ?? [], kindLabel(node.kind));
     }
 
-    private setTransform(id: string, part: "position" | "rotation" | "scale", axis: "x" | "y" | "z", value: number): void {
+    private setTransform(id: string, part: Part, axis: Axis, value: number): void {
         if (!this.draft || !Number.isFinite(value)) return;
-        if (id !== SPAWN_ID && !this.draft.nodes.some((item) => item.id === id)) return;
-        const locked = this.draft.nodes.find((item) => item.id === id);
-        if (locked && isLockedBackdrop(locked.kind)) return;
-        this.checkpoint(`xform:${id}:${part}:${axis}`);
+        const key = `xform:${id}:${part}:${axis}`;
         if (id === SPAWN_ID) {
+            this.checkpoint(key);
             const spawn = this.ensureSpawn();
             if (part === "position") spawn[axis] = value;
             else spawn[part][axis] = value;
@@ -1640,26 +1265,17 @@ export class SceneEditSession {
             this.world.select(SPAWN_ID);
             return;
         }
+        const result = this.apply(key, (scene) => nodeOps.setTransform(scene, id, part, axis, value));
         const node = this.draft.nodes.find((item) => item.id === id);
-        if (!node) return;
-        node[part][axis] = value;
-        this.world.applyStoredTransform(node);
+        if (result.changed && node) this.world.applyStoredTransform(node);
     }
 
     private closeFront(id: string, closed: boolean): void {
-        const box = this.draft?.nodes.find((node) => node.id === id && isRoomKind(node.kind));
-        if (!box || box.frontClosed === closed) return;
-        this.checkpoint(null);
-        box.frontClosed = closed;
-        this.world.invalidate();
+        this.apply(null, (scene) => nodeOps.closeFront(scene, id, closed));
     }
 
     private setFrontColor(id: string, color: string): void {
-        const box = this.draft?.nodes.find((node) => node.id === id && isRoomKind(node.kind));
-        if (!box) return;
-        this.checkpoint(`front:${id}`);
-        box.frontColor = color;
-        if (box.frontClosed) this.world.invalidate();
+        this.apply(`front:${id}`, (scene) => nodeOps.setFrontColor(scene, id, color));
     }
 
     private addPost(): void {
@@ -1694,28 +1310,22 @@ export class SceneEditSession {
     }
 
     private setTextLook(id: string, look: TextLook): void {
-        const node = this.draft?.nodes.find((item) => item.id === id && item.kind === "text");
-        if (!node) return;
-        this.checkpoint(`text:${id}`);
-        node.textStyle = normalizeTextLook(look);
+        this.apply(`text:${id}`, (scene) => nodeOps.setTextLook(scene, id, look));
     }
 
-    applyFlat(id: string, place: { x: number; y: number; w: number; h: number; rotation: number }): void {
-        const node = this.draft?.nodes.find((item) => item.id === id && (item.kind === "image" || item.kind === "text"));
-        if (!node || !this.draft) return;
+    applyFlat(id: string, place: FlatPlace): void {
+        if (!this.draft) return;
         if (this.refuseUrlEdit()) return;
-        if (!this.flatOpen) {
-            this.checkpoint(null);
+        const before = this.flatOpen ? null : this.capture();
+        if (!nodeOps.placeFlat(this.draft, id, place).changed) return;
+        if (before) {
+            this.record(null, before);
             this.flatOpen = true;
             this.strokeKey = `flat:${id}`;
+        } else {
+            this.revision += 1;
+            this.ui.markUsageDirty();
         }
-        node.position.x = place.x;
-        node.position.y = place.y;
-        node.scale.x = place.w;
-        node.scale.y = place.h;
-        node.rotation.z = place.rotation;
-        this.revision += 1;
-        this.ui.markUsageDirty();
         this.syncUi();
     }
 
@@ -1782,10 +1392,7 @@ export class SceneEditSession {
     }
 
     private setFacing(id: string, facing: ImageFacing): void {
-        const node = this.draft?.nodes.find((item) => item.id === id && (item.kind === "image" || item.kind === "text"));
-        if (!node || node.facing === facing) return;
-        this.checkpoint(null);
-        node.facing = facing;
+        this.apply(null, (scene) => nodeOps.setFacing(scene, id, facing));
     }
 
     private clearSpawn(): void {
@@ -1800,14 +1407,15 @@ export class SceneEditSession {
         if (!this.draft) return;
         const moving = this.draft.nodes.find((item) => item.id === id);
         if (moving && isLockedBackdrop(moving.kind) && parentId) return;
-        const next = moveNodeInScene(this.draft.nodes, id, parentId, index);
+        const draft = this.draft;
+        // 换父节点时画面上不动：先记下实际摆放，换完再换算成新父节点下的本地值。
+        const restore = keepWorldDuring(() => draft.nodes, id, this.transformSpace());
+        const next = moveNodeInScene(draft.nodes.map((node) => ({ ...node })), id, parentId, index);
         if (!next) return;
         this.checkpoint(null);
-        this.draft.nodes = next;
-        const node = next.find((item) => item.id === id);
-        if (!node) return;
-        this.world.keepWorld(node);
-        this.world.sync(this.draft, true);
+        draft.nodes = next;
+        restore();
+        this.world.sync(draft, true);
     }
 
     remove(id: string | null): void {
@@ -1821,188 +1429,8 @@ export class SceneEditSession {
             this.clearSpawn();
             return;
         }
-        if (!this.draft.nodes.some((node) => node.id === id)) return;
-        this.checkpoint(null);
-        const removed = this.draft.nodes.find((node) => node.id === id);
-        for (const node of this.draft.nodes) {
-            if (node.parent === id) node.parent = removed?.parent;
-        }
-        this.draft.nodes = this.draft.nodes.filter((node) => node.id !== id);
+        if (!this.apply(null, (scene) => nodeOps.removeNode(scene, id, this.transformSpace())).changed) return;
         if (this.selected === id) this.selected = null;
         this.world.select(null);
-        this.world.invalidate();
     }
-}
-
-function nodeTitle(node: SceneNode): string {
-    return node.name?.trim() || kindLabel(node.kind);
-}
-
-function sceneAssetRefLines(scene: SceneData, asset: SceneAsset, sceneName: string): string[] {
-    const lines: string[] = [];
-    const push = (line: string) => {
-        if (!lines.includes(line)) lines.push(line);
-    };
-    const url = asset.url?.trim() ?? "";
-    if (asset.kind === "shader" && (scene.envRef === asset.id || (url && scene.envUrl && sameAsset(scene.envUrl, url)))) {
-        push(t("ui.refPlace", { scene: sceneName, place: t("ui.envShader") }));
-    }
-    for (const item of scene.envMaps ?? []) {
-        if (asset.kind === "image" && (item.tex === asset.id || (url && item.url && sameAsset(item.url, url)))) {
-            push(t("ui.refPlace", { scene: sceneName, place: item.name?.trim() || t("label.envMap") }));
-        }
-    }
-    for (const node of scene.nodes) {
-        const nodeName = nodeTitle(node);
-        if (node.asset === asset.id || (url && node.url && sameAsset(node.url, url) && (asset.kind === "image" || asset.kind === "model"))) {
-            push(t("ui.refNodePlace", { scene: sceneName, node: nodeName, place: kindLabel(node.kind) }));
-        }
-        if (asset.kind === "image" && (node.far === asset.id || (url && node.farUrl && sameAsset(node.farUrl, url)))) {
-            push(t("ui.refNodePlace", { scene: sceneName, node: nodeName, place: t("label.far") }));
-        }
-        if (asset.kind === "shader" && (node.shaderRef === asset.id || (url && node.shaderUrl && sameAsset(node.shaderUrl, url)))) {
-            push(t("ui.refNodePlace", { scene: sceneName, node: nodeName, place: t("ui.shaderUrl") }));
-        }
-        if (asset.kind === "script" && node.script === asset.id) {
-            push(t("ui.refNodePlace", { scene: sceneName, node: nodeName, place: t("ui.assetScript") }));
-        }
-        for (const item of node.maps ?? []) {
-            if (asset.kind === "image" && (item.tex === asset.id || (url && item.url && sameAsset(item.url, url)))) {
-                push(t("ui.refNodePlace", { scene: sceneName, node: nodeName, place: item.name?.trim() || t("label.shaderMap") }));
-            }
-        }
-    }
-    return lines;
-}
-
-function stripSceneAsset(scene: SceneData, asset: SceneAsset): void {
-    const url = asset.url?.trim() ?? "";
-    if (asset.kind === "shader" && (scene.envRef === asset.id || (url && scene.envUrl && sameAsset(scene.envUrl, url)))) {
-        delete scene.envRef;
-        delete scene.envUrl;
-        delete scene.env;
-    }
-    if (scene.envMaps) {
-        for (const item of scene.envMaps) {
-            if (asset.kind === "image" && (item.tex === asset.id || (url && item.url && sameAsset(item.url, url)))) {
-                delete item.tex;
-                delete item.url;
-            }
-        }
-    }
-    if (asset.kind === "image" && url && scene.textures) scene.textures = scene.textures.filter((item) => !sameAsset(item.url, url));
-    for (const node of scene.nodes) {
-        if (node.asset === asset.id || (url && node.url && sameAsset(node.url, url) && (asset.kind === "image" || asset.kind === "model"))) {
-            node.url = "";
-            delete node.asset;
-        }
-        if (asset.kind === "image" && (node.far === asset.id || (url && node.farUrl && sameAsset(node.farUrl, url)))) {
-            delete node.far;
-            delete node.farUrl;
-        }
-        if (asset.kind === "shader" && (node.shaderRef === asset.id || (url && node.shaderUrl && sameAsset(node.shaderUrl, url)))) {
-            delete node.shaderRef;
-            delete node.shaderUrl;
-            delete node.shader;
-        }
-        if (asset.kind === "script" && node.script === asset.id) {
-            delete node.script;
-            delete node.scriptSource;
-            delete node.scriptMaps;
-        }
-        if (!node.maps) continue;
-        for (const item of node.maps) {
-            if (asset.kind === "image" && (item.tex === asset.id || (url && item.url && sameAsset(item.url, url)))) {
-                delete item.tex;
-                delete item.url;
-            }
-        }
-    }
-}
-
-function sceneRefLines(scene: SceneData, url: string, sceneName: string): string[] {
-    const lines: string[] = [];
-    const push = (line: string) => {
-        if (!lines.includes(line)) lines.push(line);
-    };
-    if (scene.envUrl && sameAsset(scene.envUrl, url)) push(t("ui.refPlace", { scene: sceneName, place: t("ui.envShader") }));
-    for (const item of scene.envMaps ?? []) {
-        if (item.url && sameAsset(item.url, url)) {
-            push(t("ui.refPlace", { scene: sceneName, place: item.name?.trim() || t("label.envMap") }));
-        }
-    }
-    for (const node of scene.nodes) {
-        const nodeName = nodeTitle(node);
-        if (node.url && sameAsset(node.url, url)) {
-            push(t("ui.refNodePlace", { scene: sceneName, node: nodeName, place: kindLabel(node.kind) }));
-        }
-        if (node.farUrl && sameAsset(node.farUrl, url)) {
-            push(t("ui.refNodePlace", { scene: sceneName, node: nodeName, place: t("label.far") }));
-        }
-        if (node.shaderUrl && sameAsset(node.shaderUrl, url)) {
-            push(t("ui.refNodePlace", { scene: sceneName, node: nodeName, place: t("ui.shaderUrl") }));
-        }
-        const script = node.script ? scene.assets?.find((item) => item.id === node.script) : undefined;
-        if (script?.url && sameAsset(script.url, url)) {
-            push(t("ui.refNodePlace", { scene: sceneName, node: nodeName, place: t("ui.assetScript") }));
-        }
-        for (const item of node.maps ?? []) {
-            if (item.url && sameAsset(item.url, url)) {
-                push(t("ui.refNodePlace", { scene: sceneName, node: nodeName, place: item.name?.trim() || t("label.shaderMap") }));
-            }
-        }
-    }
-    return lines;
-}
-
-function sceneHasUrl(scene: SceneData, url: string): boolean {
-    if (scene.envUrl && sameAsset(scene.envUrl, url)) return true;
-    if (scene.envMaps?.some((item) => item.url && sameAsset(item.url, url))) return true;
-    return scene.nodes.some((node) => {
-        if (node.url && sameAsset(node.url, url)) return true;
-        if (node.farUrl && sameAsset(node.farUrl, url)) return true;
-        if (node.shaderUrl && sameAsset(node.shaderUrl, url)) return true;
-        const script = node.script ? scene.assets?.find((item) => item.id === node.script) : undefined;
-        if (script?.url && sameAsset(script.url, url)) return true;
-        return Boolean(node.maps?.some((item) => item.url && sameAsset(item.url, url)));
-    });
-}
-
-function stripSceneUrl(scene: SceneData, url: string): void {
-    if (scene.envUrl && sameAsset(scene.envUrl, url)) delete scene.envUrl;
-    if (scene.envMaps) {
-        for (const item of scene.envMaps) {
-            if (item.url && sameAsset(item.url, url)) delete item.url;
-        }
-    }
-    if (scene.textures) scene.textures = scene.textures.filter((item) => !sameAsset(item.url, url));
-    const drop = new Set<string>();
-    for (const node of scene.nodes) {
-        if (node.kind === "model" && node.url && sameAsset(node.url, url)) {
-            drop.add(node.id);
-            continue;
-        }
-        if (node.url && sameAsset(node.url, url)) node.url = "";
-        if (node.farUrl && sameAsset(node.farUrl, url)) delete node.farUrl;
-        if (node.shaderUrl && sameAsset(node.shaderUrl, url)) delete node.shaderUrl;
-        const script = node.script ? scene.assets?.find((item) => item.id === node.script) : undefined;
-        if (script?.url && sameAsset(script.url, url)) {
-            delete node.script;
-            delete node.scriptSource;
-            delete node.scriptMaps;
-        }
-        if (!node.maps) continue;
-        for (const item of node.maps) {
-            if (item.url && sameAsset(item.url, url)) delete item.url;
-        }
-    }
-    if (drop.size === 0) return;
-    for (const node of scene.nodes) {
-        if (node.parent && drop.has(node.parent)) node.parent = scene.nodes.find((item) => item.id === node.parent)?.parent;
-    }
-    scene.nodes = scene.nodes.filter((node) => !drop.has(node.id));
-}
-
-function slotTitle(slot: SceneSlot | null): string {
-    return slot?.name?.trim() || t("ui.scene");
 }

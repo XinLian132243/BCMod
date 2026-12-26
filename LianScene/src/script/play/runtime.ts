@@ -133,7 +133,7 @@ export class ScriptPlay {
             if (!isEntityKind(node.kind) || !node.scriptSource?.trim()) continue;
             const source = node.scriptSource;
             if (scriptHas(source, "onNear")) {
-                const inside = nearInside(node, pose, this.host.playingFlat(), this.world);
+                const inside = nearInside(node, pose, this.host.playingFlat(), this.world, scene.nodes);
                 const was = this.nearInside.get(node.id) === true;
                 this.nearInside.set(node.id, inside);
                 if (inside && !was) this.runNode(scene, node, "onNear");

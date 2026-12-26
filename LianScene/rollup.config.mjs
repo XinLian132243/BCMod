@@ -67,6 +67,14 @@ export default {
                 return { code: `export default ${JSON.stringify(code)};`, map: { mappings: "" } };
             },
         },
+        {
+            // 节点范例 docs/samples/nodes/samples.json 整份打进包里。
+            name: "json-data",
+            transform(code, id) {
+                if (!id.endsWith(".json")) return null;
+                return { code: `export default ${JSON.stringify(JSON.parse(code))};`, map: { mappings: "" } };
+            },
+        },
         resolve(),
         commonjs(),
         typescript({

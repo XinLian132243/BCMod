@@ -13,6 +13,9 @@ const STYLE = `
 .lse-ask-ok{background:#e7b15a;color:#241c10;font-weight:650;border-color:transparent}
 .lse-ask-ok:hover{background:#f0c27a;border-color:transparent}
 .lse-ask-danger{color:#ff7a7a;font-weight:650}
+.lse-ask-input{width:100%;border:1px solid rgba(255,255,255,.18);border-radius:7px;padding:6px 8px;background:#0e0e11;color:inherit;font:13px/1.4 "Segoe UI",sans-serif;outline:none}
+.lse-ask-input:focus{border-color:#e7b15a}
+.lse-ask-area{height:180px;resize:vertical;font:11px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
 `;
 
 export interface ConfirmOptions {
@@ -40,6 +43,79 @@ export function dismissConfirm(): void {
     open?.close(false);
 }
 
+/** 背板、对话框、标题和说明。 */
+function frame(titleText: string, bodyText: string): { back: HTMLDivElement; box: HTMLDivElement; title: HTMLHeadingElement; note: HTMLParagraphElement } {
+    const back = document.createElement("div");
+    back.className = "lse-ask-back";
+    const box = document.createElement("div");
+    box.className = "lse-ask";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    const title = document.createElement("h2");
+    title.textContent = titleText;
+    const note = document.createElement("p");
+    note.textContent = bodyText;
+    back.append(box);
+    return { back, box, title, note };
+}
+
+function askButton(label: string, kind: "ok" | "danger" | "plain", onClick: () => void): HTMLButtonElement {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = kind === "danger" ? "lse-ask-btn lse-ask-danger" : kind === "plain" ? "lse-ask-btn" : "lse-ask-btn lse-ask-ok";
+    item.textContent = label;
+    item.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onClick();
+    });
+    return item;
+}
+
+export interface ChoiceOption {
+    id: string;
+    label: string;
+    kind?: "primary" | "danger" | "plain";
+}
+
+/** 多个选项的提示。返回选中的 id；取消、点空白或按 Escape 返回 null。 */
+export function askChoice(options: { title: string; body: string; choices: ChoiceOption[] }): Promise<string | null> {
+    dismissConfirm();
+    ensureStyle();
+    return new Promise((resolve) => {
+        const { back, box, title, note } = frame(options.title, options.body);
+        const row = document.createElement("div");
+        row.className = "lse-ask-row";
+        const finish = (id: string | null): void => {
+            if (open?.close !== close) return;
+            open = null;
+            back.remove();
+            document.removeEventListener("keydown", onKey);
+            resolve(id);
+        };
+        const close = (): void => finish(null);
+        const onKey = (event: KeyboardEvent): void => {
+            if (event.key === "Escape") finish(null);
+        };
+        row.append(askButton(t("ui.cancel"), "plain", () => finish(null)));
+        let first: HTMLButtonElement | null = null;
+        for (const choice of options.choices) {
+            const kind = choice.kind === "danger" ? "danger" : choice.kind === "plain" ? "plain" : "ok";
+            const item = askButton(choice.label, kind, () => finish(choice.id));
+            row.append(item);
+            if (kind === "ok") first = item;
+        }
+        box.append(title, note, row);
+        back.addEventListener("pointerdown", (event) => {
+            if (event.target === back) finish(null);
+        });
+        document.addEventListener("keydown", onKey);
+        document.body.append(back);
+        open = { close };
+        first?.focus();
+    });
+}
+
 /**
  * 通用确认提示。字号写死，不跟游戏页面的 html 字号走。
  * 点确定返回 true，取消、点空白或按 Escape 返回 false。
@@ -48,16 +124,7 @@ export function askConfirm(options: ConfirmOptions): Promise<boolean> {
     dismissConfirm();
     ensureStyle();
     return new Promise((resolve) => {
-        const back = document.createElement("div");
-        back.className = "lse-ask-back";
-        const box = document.createElement("div");
-        box.className = "lse-ask";
-        box.setAttribute("role", "dialog");
-        box.setAttribute("aria-modal", "true");
-        const title = document.createElement("h2");
-        title.textContent = options.title;
-        const note = document.createElement("p");
-        note.textContent = options.body;
+        const { back, box, title, note } = frame(options.title, options.body);
         const list = document.createElement("ul");
         list.className = "lse-ask-list";
         for (const line of options.lines ?? []) {
@@ -77,29 +144,12 @@ export function askConfirm(options: ConfirmOptions): Promise<boolean> {
         const onKey = (event: KeyboardEvent): void => {
             if (event.key === "Escape") finish(false);
         };
-        const cancel = document.createElement("button");
-        cancel.type = "button";
-        cancel.className = "lse-ask-btn";
-        cancel.textContent = options.cancelText ?? t("ui.cancel");
-        cancel.addEventListener("click", (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            finish(false);
-        });
-        const ok = document.createElement("button");
-        ok.type = "button";
-        ok.className = options.danger ? "lse-ask-btn lse-ask-danger" : options.primary === false ? "lse-ask-btn" : "lse-ask-btn lse-ask-ok";
-        ok.textContent = options.okText;
-        ok.addEventListener("click", (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            finish(true);
-        });
+        const cancel = askButton(options.cancelText ?? t("ui.cancel"), "plain", () => finish(false));
+        const ok = askButton(options.okText, options.danger ? "danger" : options.primary === false ? "plain" : "ok", () => finish(true));
         row.append(cancel, ok);
         box.append(title, note);
         if ((options.lines?.length ?? 0) > 0) box.append(list);
         box.append(row);
-        back.append(box);
         back.addEventListener("pointerdown", (event) => {
             if (event.target === back) finish(false);
         });
@@ -107,5 +157,56 @@ export function askConfirm(options: ConfirmOptions): Promise<boolean> {
         document.body.append(back);
         open = { close: finish };
         ok.focus();
+    });
+}
+
+/**
+ * 让用户填一行字。回车或点确定返回填的内容（去掉两头空白），取消、点空白或按 Escape 返回 null。
+ */
+export function askText(options: { title: string; body: string; okText: string; value?: string; placeholder?: string; maxLength?: number; multiline?: boolean }): Promise<string | null> {
+    dismissConfirm();
+    ensureStyle();
+    return new Promise((resolve) => {
+        const { back, box, title, note } = frame(options.title, options.body);
+        // 多行时回车换行，Ctrl+回车确定。
+        const field = options.multiline ? document.createElement("textarea") : document.createElement("input");
+        field.className = options.multiline ? "lse-ask-input lse-ask-area" : "lse-ask-input";
+        field.spellcheck = false;
+        field.value = options.value ?? "";
+        field.placeholder = options.placeholder ?? "";
+        field.maxLength = options.maxLength ?? 120;
+        const row = document.createElement("div");
+        row.className = "lse-ask-row";
+        const finish = (value: string | null): void => {
+            if (open?.close !== close) return;
+            open = null;
+            back.remove();
+            document.removeEventListener("keydown", onKey, true);
+            resolve(value);
+        };
+        const close = (): void => finish(null);
+        const submit = (): void => finish(field.value.trim());
+        // 捕获阶段拦下，免得游戏把按键当成聊天或快捷键。
+        const onKey = (event: KeyboardEvent): void => {
+            if (event.key === "Escape") finish(null);
+            else if (event.key === "Enter" && (!options.multiline || event.ctrlKey || event.metaKey)) submit();
+            else {
+                // 别的键留给输入框，但不让游戏收到。
+                if (event.target === field) event.stopPropagation();
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+        };
+        row.append(askButton(t("ui.cancel"), "plain", () => finish(null)), askButton(options.okText, "ok", submit));
+        box.append(title, note, field, row);
+        back.addEventListener("pointerdown", (event) => {
+            if (event.target === back) finish(null);
+        });
+        document.addEventListener("keydown", onKey, true);
+        document.body.append(back);
+        open = { close };
+        field.focus();
+        field.select();
     });
 }

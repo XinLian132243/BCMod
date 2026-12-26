@@ -4,6 +4,7 @@ import { readLianScene, readPose } from "../../sync/pose";
 import { readRoomBook } from "../../sync/roomStore";
 import { isEntityKind, type SceneData, type SceneNode } from "../../types";
 import type { SceneWorld } from "../../scene/world";
+import { worldPosition } from "../../document/transform";
 import type { ScriptCharacter, ScriptLook, ScriptSnapshot } from "./types";
 
 export function buildSnapshot(
@@ -34,7 +35,7 @@ export function sceneEntities(
     scene: SceneData,
     world: SceneWorld,
 ): { id: string; name: string; kind: string; x: number; y: number; z: number }[] {
-    return scene.nodes.filter((node) => isEntityKind(node.kind)).map((node) => entityOf(node, world));
+    return scene.nodes.filter((node) => isEntityKind(node.kind)).map((node) => entityOf(node, world, scene.nodes));
 }
 
 export function sceneBook(): unknown {
@@ -77,15 +78,16 @@ export function characterData(member: number, key: string): unknown {
     return data[name];
 }
 
-function entityOf(node: SceneNode, world: SceneWorld): { id: string; name: string; kind: string; x: number; y: number; z: number } {
-    const spot = world.nodeSpot(node.id);
+/** 脚本看到的是场景里的实际位置。三维有画面时取画面里的，没有时按父子关系算。 */
+function entityOf(node: SceneNode, world: SceneWorld, nodes: readonly SceneNode[]): { id: string; name: string; kind: string; x: number; y: number; z: number } {
+    const spot = world.nodeSpot(node.id) ?? worldPosition(nodes, node.id);
     return {
         id: node.id,
         name: node.name?.trim() || node.kind,
         kind: node.kind,
-        x: spot?.x ?? node.position.x,
-        y: spot?.y ?? node.position.y,
-        z: spot?.z ?? node.position.z,
+        x: spot.x,
+        y: spot.y,
+        z: spot.z,
     };
 }
 

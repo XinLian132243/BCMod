@@ -1,5 +1,6 @@
 import { t } from "../locale";
 import type { SceneData, SceneNode } from "../types";
+import { flatToLocal, flatWorld } from "../document/transform";
 
 const HANDLES = [
     { id: "nw", sx: -1, sy: -1 },
@@ -169,7 +170,10 @@ export class FlatBoard {
         }
         const drag = this.drag;
         const next = gesture(drag, point.x, point.y, this.fit);
-        this.actions.apply(drag.id, next);
+        // 拖动按画面上的实际摆放算，写回节点时换成相对父节点的值。
+        const nodes = this.scene?.nodes ?? [];
+        const parent = nodes.find((node) => node.id === drag.id)?.parent;
+        this.actions.apply(drag.id, flatToLocal(nodes, parent, next, this.aspect()));
         event.preventDefault();
     }
 
@@ -187,15 +191,19 @@ export class FlatBoard {
             handle,
             pointerX: x,
             pointerY: y,
-            place: {
-                x: node.position.x,
-                y: node.position.y,
-                w: node.scale.x,
-                h: node.scale.y,
-                rotation: node.rotation.z,
-            },
+            place: this.worldPlace(node),
             grab,
         };
+    }
+
+    /** 背景图宽高比。fit 按背景图等比放进画框，所以就是 fit 的宽高比。 */
+    private aspect(): number {
+        return this.fit.h > 0 ? this.fit.w / this.fit.h : 1;
+    }
+
+    /** 节点在背景图上的实际摆放，已经乘上全部父节点。 */
+    private worldPlace(node: SceneNode): Place {
+        return flatWorld(this.scene?.nodes ?? [node], node.id, this.aspect());
     }
 
     private cursorAt(x: number, y: number): string {
@@ -226,12 +234,13 @@ export class FlatBoard {
     }
 
     private screenPlace(node: SceneNode, fit: Fit): ScreenPlace {
+        const place = this.worldPlace(node);
         return {
-            x: fit.x + node.position.x * fit.w,
-            y: fit.y + node.position.y * fit.h,
-            w: Math.max(1, node.scale.x * fit.w),
-            h: Math.max(1, node.scale.y * fit.h),
-            rotation: node.rotation.z || 0,
+            x: fit.x + place.x * fit.w,
+            y: fit.y + place.y * fit.h,
+            w: Math.max(1, Math.abs(place.w) * fit.w),
+            h: Math.max(1, Math.abs(place.h) * fit.h),
+            rotation: place.rotation || 0,
         };
     }
 

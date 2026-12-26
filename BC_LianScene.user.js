@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         BC LianScene
+// @name         LianScene 房间场景扩展
 // @namespace    https://www.bondageprojects.com/
 // @version      0.1.0
-// @description  Lian 扩展场景
+// @description  Lian 房间场景扩展
 // @author       XinLian
 // @match https://*.bondageprojects.elementfx.com/R*/*
 // @match https://*.bondage-europe.com/R*/*

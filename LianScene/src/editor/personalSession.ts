@@ -10,6 +10,7 @@ import {
     MAX_SHARE_NODES,
     MAX_SHARE_PACKET_BYTES,
     newGuid,
+    SHARE_KINDS,
     type AssetKind,
     type MeshShape,
     type NodeRole,
@@ -23,6 +24,10 @@ import {
 import { t } from "../locale";
 import type { SceneWorld } from "../scene/world";
 import { defaultTextLook } from "../scene/textPlate";
+import { insertGroup, insertProblem, type NodeGroup, type PersonalRules } from "./data/insertGroup";
+import * as nodeOps from "./data/nodeOps";
+import * as assetOps from "./data/assetOps";
+import type { OpResult } from "./data/nodeOps";
 
 export interface PersonalSurface {
     message(text: string): void;
@@ -121,13 +126,13 @@ export class PersonalEditSession {
             addLight: noop,
             reconfigureRoom: noop,
             markBlocks: noop,
-            setRole: mine((id, role) => this.patch(id, (node) => { node.role = role; })),
-            setShape: mine((id, shape) => this.patch(id, (node) => { node.shape = shape; })),
-            setMaterial: mine((id, material) => this.patch(id, (node) => { node.material = material; })),
+            setRole: mine((id, role) => this.run(id, (scene, raw) => nodeOps.setRole(scene, raw, role))),
+            setShape: mine((id, shape) => this.run(id, (scene, raw) => nodeOps.setShape(scene, raw, shape))),
+            setMaterial: mine((id, material) => this.run(id, (scene, raw) => nodeOps.setMaterial(scene, raw, material))),
             setLight: noop,
             setUrl: mine((id, url, name) => this.setUrl(id, url, name)),
             setTransform: mine((id, part, axis, value) => this.setTransform(id, part, axis, value)),
-            setName: mine((id, name) => this.patch(id, (node) => { node.name = name.trim().slice(0, 24) || undefined; })),
+            setName: mine((id, name) => this.run(id, (scene, raw) => nodeOps.setName(scene, raw, name))),
             closeFront: noop,
             setFrontColor: noop,
             setMode: (mode) => this.world.setMode(mode),
@@ -143,7 +148,7 @@ export class PersonalEditSession {
             placeSpawn: noop,
             clearSpawn: noop,
             resetLineup: noop,
-            setFacing: mine((id, facing) => this.patch(id, (node) => { node.facing = facing; })),
+            setFacing: mine((id, facing) => this.run(id, (scene, raw) => nodeOps.setFacing(scene, raw, facing))),
             replaceScene: noop,
             deleteScene: noop,
             selectScene: noop,
@@ -165,19 +170,25 @@ export class PersonalEditSession {
             namePickedAsset: (kind, url, source, name) => { this.addLibraryAsset(kind, url, source, "repeat", name); },
             addLibraryAsset: (kind, url, source, wrap, name) => this.addLibraryAsset(kind, url, source, wrap, name),
             setEnvMaps: noop,
-            setMaterialType: mine((id, type) => this.patch(id, (node) => { node.materialType = type; })),
+            setMaterialType: mine((id, type) => this.run(id, (scene, raw) => assetOps.setMaterialType(scene, raw, type))),
             setShader: mine((id, source) => this.bindShader(id, "", source)),
             setShaderUrl: mine((id, url) => this.bindShader(id, url, "")),
             bindNodeShader: mine((id, url, source, name) => this.bindShader(id, url, source, name)),
             bindEnvShader: noop,
-            setShaderMaps: mine((id, maps) => this.patch(id, (node) => { node.maps = maps; })),
+            setShaderMaps: mine((id, maps) => this.run(id, (scene, raw) => {
+                const node = scene.nodes[0];
+                if (!node) return nodeOps.NO;
+                if (maps.length) node.maps = maps;
+                else delete node.maps;
+                return nodeOps.done();
+            })),
             bindNodeScript: mine((id, url, source, name, assetId) => this.bindScript(id, url, source, name, assetId)),
-            setScriptMaps: mine((id, maps) => this.patch(id, (node) => { node.scriptMaps = maps; })),
+            setScriptMaps: mine((id, maps) => this.run(id, (scene, raw) => assetOps.setScriptMaps(scene, raw, maps))),
             setAssetScript: (id, source) => this.setAssetScript(id, source),
             setAssetScriptUrl: (id, url) => this.setAssetScriptUrl(id, url),
             addText: (text) => this.addText(text),
             addPost: () => this.addPost(),
-            setTextLook: mine((id, look) => this.patch(id, (node) => { node.textStyle = look; })),
+            setTextLook: mine((id, look) => this.run(id, (scene, raw) => nodeOps.setTextLook(scene, raw, look))),
             setSharePerm: noop,
             setShareKind: noop,
             setShareLibrary: noop,
@@ -187,7 +198,47 @@ export class PersonalEditSession {
             retryAsset: noop,
             deleteAsset: noop,
             assetRefs: () => [],
+            groupProblem: (group) => this.groupProblem(group),
+            addGroup: (group) => this.addGroup(group),
         };
+    }
+
+    private rules(): PersonalRules {
+        return {
+            allowed: shareNodesAllowed(),
+            kinds: SHARE_KINDS.filter((kind) => shareKindAllowed(kind)),
+            nodeCount: this.bag.share.length,
+            assetCount: this.bag.assets.length,
+            maxNodes: MAX_SHARE_NODES,
+            maxAssets: MAX_SHARE_ASSETS,
+            library: shareLibraryAllowed(),
+            scripts: shareScriptsAllowed(),
+            roomAssets: this.room?.assets ?? [],
+        };
+    }
+
+    private groupProblem(group: NodeGroup): string | null {
+        if (!this.room || !this.sceneId()) return t("msg.noDraft");
+        return insertProblem(group, { ...this.room, assets: this.bag.assets }, this.rules());
+    }
+
+    /** 个人节点不分父子，整组拆平后各自存成分享节点。资产先复用房间和个人资产库里已有的。 */
+    private addGroup(group: NodeGroup): boolean {
+        const problem = this.groupProblem(group);
+        if (problem || !this.room) {
+            if (problem) this.ui.message(problem);
+            return false;
+        }
+        const target = { ...this.room, assets: this.bag.assets };
+        const result = insertGroup(group, target, { reuse: this.room.assets ?? [], flatten: true, aspect: this.world.flatAspect(this.room) });
+        const owned = result.nodes.map((node) => sceneNodeToOwned(node, this.sceneId())).filter((item): item is OwnedNode => item !== null);
+        if (owned.length !== result.nodes.length) return false;
+        this.bag.assets = [...this.bag.assets, ...result.added];
+        this.bag.share = [...this.bag.share, ...owned];
+        this.commit();
+        this.select(`mine:${result.rootId}`);
+        this.ui.message(t("fav.inserted"));
+        return true;
     }
 
     private mineId(id: string): boolean {
@@ -208,11 +259,7 @@ export class PersonalEditSession {
         if (!node || (node.kind !== "image" && node.kind !== "text")) return;
         const owned = this.bag.share.find((item) => item.id === node.id);
         if (!owned || owned.sceneId !== this.sceneId()) return;
-        node.position.x = place.x;
-        node.position.y = place.y;
-        node.scale.x = place.w;
-        node.scale.y = place.h;
-        node.rotation.z = place.rotation;
+        if (!nodeOps.placeFlat({ v: 1, nodes: [node] }, node.id, place).changed) return;
         const next = sceneNodeToOwned(node, owned.sceneId);
         if (!next) return;
         this.bag.share = this.bag.share.map((item) => item.id === next.id ? next : item);
@@ -236,7 +283,22 @@ export class PersonalEditSession {
         return ownedToSceneNode(owned, this.bag.assets, this.room.assets ?? []);
     }
 
-    private patch(id: string, edit: (node: SceneNode) => void): void {
+    /**
+     * 用共用的节点操作改自己的一个分享节点：转成场景节点放进一份小场景，改完再转回分享节点。
+     * 小场景只带这个节点和它能引用的资产，所以操作看不到也改不了房间里的东西。
+     */
+    private run(id: string, op: (scene: SceneData, raw: string) => OpResult): void {
+        let result: OpResult = nodeOps.NO;
+        this.patch(id, (node) => {
+            const scene: SceneData = { v: 1, mode: this.room?.mode, nodes: [node], assets: [...this.bag.assets, ...this.room?.assets ?? []] };
+            result = op(scene, node.id);
+            const edited = scene.nodes[0];
+            if (edited && edited !== node) Object.assign(node, edited);
+        }, () => result.changed);
+        if (result.message) this.ui.message(result.message);
+    }
+
+    private patch(id: string, edit: (node: SceneNode) => void, keep: () => boolean = () => true): void {
         if (!this.mineId(id)) {
             this.ui.message(t("msg.roomNodeReadonly"));
             return;
@@ -249,6 +311,7 @@ export class PersonalEditSession {
             return;
         }
         edit(node);
+        if (!keep()) return;
         const next = sceneNodeToOwned(node, owned.sceneId);
         if (!next) return;
         this.bag.share = this.bag.share.map((item) => item.id === next.id ? next : item);
@@ -328,9 +391,7 @@ export class PersonalEditSession {
     }
 
     private setTransform(id: string, part: "position" | "rotation" | "scale", axis: "x" | "y" | "z", value: number): void {
-        this.patch(id, (node) => {
-            node[part][axis] = value;
-        });
+        this.run(id, (scene, raw) => nodeOps.setTransform(scene, raw, part, axis, value));
     }
 
     private setUrl(id: string, url: string, name?: string): void {

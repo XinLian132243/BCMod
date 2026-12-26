@@ -1,6 +1,8 @@
 import {
     AmbientLight,
     Box3,
+    Matrix4,
+    Quaternion,
     BoxGeometry,
     BufferGeometry,
     CanvasTexture,
@@ -54,12 +56,13 @@ import { FlatLayer } from "./flatLayer";
 import { PostPass } from "./postPass";
 import { kindLabel, t } from "../locale";
 import { scriptPointer } from "../document/scripts";
+import { decomposeMatrix } from "../document/transform";
 import { modeOf } from "./modes";
 import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlate";
 import { sceneModeOf } from "./modes";
 import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, writeTime } from "./shaderPlate";
 import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
-import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isEntityKind, isLockedBackdrop, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam } from "../types";
+import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isEntityKind, isLockedBackdrop, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam, type Vec3 } from "../types";
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
 /** 画布是 1:2，按原样贴会又高又瘦。再放大宽度，接近聊天室里看到的身形。 */
@@ -328,6 +331,7 @@ export class SceneWorld {
     readonly target = new Vector3(0, 1.1, 0);
     private readonly focus = new Vector3();
     private readonly facePoint = new Vector3();
+    private readonly faceTurn = new Quaternion();
     private readonly desired = new Vector3();
     private readonly camDir = new Vector3();
     dragged = false;
@@ -912,6 +916,8 @@ export class SceneWorld {
         this.sun.visible = false;
         this.ambient.intensity = hasLights ? 0.35 : 0;
         this.shaderLabels.clear();
+        // 先挂好父子，朝向相机这类按世界坐标算的步骤才拿得到父物体。
+        this.place(data);
         for (const node of data.nodes) {
             if (node.kind === "skybox") this.scene.backgroundRotation.set(0, node.rotation.y, 0);
             const obj = this.nodes.get(node.id);
@@ -933,7 +939,6 @@ export class SceneWorld {
                 });
             }
         }
-        this.place(data);
         const spawn = data.spawn ?? (editing ? this.groundEntrance() : null);
         if (spawn) {
             this.applySpawn(spawn);
@@ -1213,31 +1218,38 @@ export class SceneWorld {
         if (node.kind === "skybox") this.scene.backgroundRotation.set(0, node.rotation.y, 0);
     }
 
-    /** 改父节点时保持世界坐标，再把新的本地变换写回节点。 */
-    keepWorld(node: SceneNode): void {
-        const obj = this.nodes.get(node.id);
-        if (!obj) return;
-        const parent = node.parent ? this.nodes.get(node.parent) ?? this.content : this.content;
-        const selected = this.transform.object === obj;
-        if (selected) this.transform.detach();
-        if (obj.parent !== parent) parent.attach(obj);
-        node.position = { x: obj.position.x, y: obj.position.y, z: obj.position.z };
-        node.rotation = { x: obj.rotation.x, y: obj.rotation.y, z: obj.rotation.z };
-        node.scale = { x: obj.scale.x, y: obj.scale.y, z: obj.scale.z };
-        if (node.kind === "skybox") this.scene.backgroundRotation.set(0, node.rotation.y, 0);
-        if (selected) this.transform.attach(obj);
-    }
-
+    /**
+     * 按 parent 把三维物体挂到父物体下面。物体上的位置、旋转、缩放就是节点上存的本地值，
+     * three.js 渲染时一路乘上父物体，所以父节点动了子节点跟着动。
+     * 锁定的背景不当父节点，挂在它下面的节点挂到场景根上。
+     */
     private place(data: SceneData): void {
         const key = data.nodes.map((node) => `${node.id}:${node.parent ?? ""}`).join("|");
         if (key === this.hierarchyKey) return;
         this.hierarchyKey = key;
+        const kinds = new Map(data.nodes.map((node) => [node.id, node.kind]));
         for (const node of data.nodes) {
             const obj = this.nodes.get(node.id);
             if (!obj) continue;
-            const parent = node.parent ? this.nodes.get(node.parent) ?? this.content : this.content;
-            parent.add(obj);
+            const parentKind = node.parent ? kinds.get(node.parent) : undefined;
+            const usable = node.parent && parentKind && !isLockedBackdrop(parentKind) && !isLockedBackdrop(node.kind);
+            const parent = usable ? this.nodes.get(node.parent!) ?? this.content : this.content;
+            if (obj.parent !== parent) parent.add(obj);
         }
+    }
+
+    /** 节点在三维画面里的世界矩阵。物体还没建好时按父子关系从数据算。 */
+    nodeWorldMatrix(id: string): Matrix4 | null {
+        const obj = this.nodes.get(id);
+        if (!obj) return null;
+        obj.updateWorldMatrix(true, false);
+        return obj.matrixWorld.clone();
+    }
+
+    /** 节点在三维画面里的世界旋转（XYZ 欧拉角，弧度）和缩放。 */
+    nodeWorldPose(id: string): { position: Vec3; rotation: Vec3; scale: Vec3 } | null {
+        const matrix = this.nodeWorldMatrix(id);
+        return matrix ? decomposeMatrix(matrix) : null;
     }
 
     updatePeople(entries: { member: number; pose: ScenePose; canvas: HTMLCanvasElement; mine: boolean; heightRatio: number; yOffset: number; dirty: boolean }[]): void {
@@ -2485,7 +2497,10 @@ export class SceneWorld {
     private syncText(node: SceneNode, obj: Object3D): void {
         if (node.kind !== "text") return;
         const look = node.textStyle ?? defaultTextLook();
-        const aspect = plateAspect(node.scale.x, node.scale.y);
+        // 排字按画面上的实际宽高比，父节点不等比缩放时也不会把字压扁。
+        obj.updateWorldMatrix(true, false);
+        const shown = obj.getWorldScale(this.facePoint.clone());
+        const aspect = plateAspect(Math.abs(shown.x) || node.scale.x, Math.abs(shown.y) || node.scale.y);
         const key = textKey(look, aspect);
         if (obj.userData.textKey === key) return;
         const canvas = obj.userData.textCanvas as HTMLCanvasElement | undefined;
@@ -2499,17 +2514,21 @@ export class SceneWorld {
     private faceImage(node: SceneNode, obj: Object3D): void {
         if ((node.kind !== "image" && node.kind !== "text") || node.role === "ground") return;
         if (node.facing === "plane") return;
+        // 子节点的朝向按场景里的实际位置和父节点的旋转算，父节点转了，图仍然对着相机。
+        obj.parent?.updateWorldMatrix(true, false);
         if (modeOf(this.mode).imageFacing === "billboard") {
-            obj.quaternion.copy(this.camera.quaternion);
+            const parentTurn = obj.parent ? obj.parent.getWorldQuaternion(this.faceTurn).invert() : this.faceTurn.identity();
+            obj.quaternion.copy(parentTurn.multiply(this.camera.quaternion));
             return;
         }
-        const facing = node.facing;
+        const at = obj.position.clone();
+        if (obj.parent) at.applyMatrix4(obj.parent.matrixWorld);
         this.facePoint.set(
             this.camera.position.x,
-            facing === "upright" ? obj.position.y : this.camera.position.y,
+            node.facing === "upright" ? at.y : this.camera.position.y,
             this.camera.position.z,
         );
-        if (this.facePoint.distanceToSquared(obj.position) < 0.0025) return;
+        if (this.facePoint.distanceToSquared(at) < 0.0025) return;
         obj.lookAt(this.facePoint);
     }
 

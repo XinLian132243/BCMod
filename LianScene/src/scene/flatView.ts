@@ -2,6 +2,7 @@ import { FlatBoard } from "../editor/flatBoard";
 import type { SceneData, SceneNode } from "../types";
 import { modeOf } from "./modes";
 import { paintOfficialBackground } from "./flatPlay";
+import { flatWorld } from "../document/transform";
 
 declare function RectMakeRect(x: number, y: number, w: number, h: number): { x: number; y: number; w: number; h: number };
 declare function RectFitIntoRect(source: { x: number; y: number; w: number; h: number }, dest: { x: number; y: number; w: number; h: number }, mode: number): [[number, number, number, number], [number, number, number, number]];
@@ -89,8 +90,10 @@ export class FlatView {
         if (!id || !outline || !MainCanvas) return;
         const map = this.mapAt(mouseX, mouseY);
         if (!map) return;
-        const node = scene.nodes.find((item) => item.id === id);
-        if (!node || (node.kind !== "image" && node.kind !== "text")) return;
+        const raw = scene.nodes.find((item) => item.id === id);
+        if (!raw || (raw.kind !== "image" && raw.kind !== "text")) return;
+        const place = flatWorld(scene.nodes, id, map.size.w / Math.max(1, map.size.h));
+        const node = { ...raw, position: { ...raw.position, x: place.x, y: place.y }, scale: { ...raw.scale, x: place.w, y: place.h }, rotation: { ...raw.rotation, z: place.rotation } };
         const box = nodeBox(node, map.size);
         const x = map.dest[0] + ((box.x - map.source[0]) / map.source[2]) * map.dest[2];
         const y = map.dest[1] + ((box.y - map.source[1]) / map.source[3]) * map.dest[3];

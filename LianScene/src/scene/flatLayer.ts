@@ -21,6 +21,7 @@ import { BACKDROP_FRAGMENT } from "./roomBox";
 import type { ImageLibrary } from "./imageAssets";
 import { applyShaderParams, bindingKey, ensureUv, IMAGE_FRAGMENT, PLATE_VERTEX, reservedFor, writeTime } from "./shaderPlate";
 import { defaultTextLook, drawTextPlate, plateAspect } from "./textPlate";
+import { worldNodes } from "../document/transform";
 
 const MAX_EDGE = 1024;
 
@@ -51,11 +52,13 @@ export class FlatLayer {
         if (!sheet || !this.ctx) return null;
         const map = images.current(sheet.url, "背景图");
         if (!map) return null;
-        const overlays = data.nodes.filter((node) => node.kind === "image" || node.kind === "text");
-        const plain = sheet.materialType !== "shader" && overlays.length === 0;
         const sourceImage = map.image as (HTMLImageElement | undefined);
-        if (plain && sourceImage && sourceImage.width > 1 && sourceImage.height > 1) return sourceImage;
         const size = imageSize(map);
+        // 子节点存的是相对父节点的值，画之前换成背景图上的实际摆放。
+        const placed = worldNodes(data.nodes, { flat: true, aspect: size.w / size.h });
+        const overlays = placed.filter((node) => node.kind === "image" || node.kind === "text");
+        const plain = sheet.materialType !== "shader" && overlays.length === 0;
+        if (plain && sourceImage && sourceImage.width > 1 && sourceImage.height > 1) return sourceImage;
         const time = (performance.now() - this.started) / 1000;
         const animated = [sheet, ...overlays].some((node) => /uTime|uClock/.test(node.shader ?? ""));
         const key = `${size.w}x${size.h}\n${images.revision}\n${stamp(sheet, overlays)}${animated ? `\n${Math.floor(time * 30)}` : ""}`;
