@@ -7,6 +7,7 @@
   "scripts": {
     "build": "rollup -c",
     "dev": "rollup -c -w",
+    "release": "rollup -c --environment RELEASE",
     "serve": "node serve.mjs",
     "typecheck": "tsc --noEmit"
   },

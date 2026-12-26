@@ -38,12 +38,15 @@ export default bytes;`;
     };
 }
 
+// npm run release 产出发布到 GitHub Pages 的单文件，放在仓库 Source/LianScene 下，不带 sourcemap。
+const release = process.env.RELEASE === "true";
+
 export default {
     input: "src/main.ts",
     output: {
-        file: "dist/assets/main.js",
+        file: release ? "../Source/LianScene/main.js" : "dist/assets/main.js",
         format: "es",
-        sourcemap: true,
+        sourcemap: !release,
         inlineDynamicImports: true,
     },
     plugins: [
@@ -68,7 +71,7 @@ export default {
         commonjs(),
         typescript({
             tsconfig: "./tsconfig.json",
-            compilerOptions: { noEmit: false, declaration: false, sourceMap: true },
+            compilerOptions: { noEmit: false, declaration: false, sourceMap: !release },
         }),
     ],
 };
