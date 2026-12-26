@@ -278,6 +278,32 @@ const Store = {
     },
 };
 
+// 本机每个节点最多 32 个 local 键，新键写不进会静默失败（画笔颜色、笔迹都会丢）。
+// 各种"同一回合只发一次 / 1 秒内只发一次"的节流合成一个键，每项存 [回合, 时间]。
+const Gate = {
+    all() {
+        return Store.asObj(LSPlayer.getLocal("gate")) || {};
+    },
+    /** every 毫秒内同一回合只放行一次；every 为 0 时同一回合只放行一次。 */
+    pass(kind, turn, now, every) {
+        const all = this.all();
+        const last = all[kind];
+        if (Array.isArray(last) && last[0] === turn && (!every || now - Number(last[1] || 0) < every)) return false;
+        all[kind] = [turn, now];
+        LSPlayer.setLocal("gate", all);
+        return true;
+    },
+    clear(kind) {
+        const all = this.all();
+        if (!(kind in all)) return;
+        delete all[kind];
+        LSPlayer.setLocal("gate", all);
+    },
+    reset() {
+        LSPlayer.deleteLocal("gate");
+    },
+};
+
 const Lobby = {
     members() {
         const list = [];
@@ -880,18 +906,10 @@ const Draw = {
         LSPlayer.deleteLocal("wordN");
         LSPlayer.deleteLocal("hinted");
         LSPlayer.deleteLocal("hintText");
-        LSPlayer.deleteLocal("hintPub");
-        LSPlayer.deleteLocal("hintAt");
-        LSPlayer.deleteLocal("announced");
-        LSPlayer.deleteLocal("ansAt");
-        LSPlayer.deleteLocal("lenPub");
-        LSPlayer.deleteLocal("lenAt");
         LSPlayer.deleteLocal("inkSync");
         LSPlayer.deleteLocal("inkHist");
         LSPlayer.deleteLocal("inkAdd");
-        LSPlayer.deleteLocal("lostN");
-        LSPlayer.deleteLocal("lostAt");
-        LSPlayer.deleteLocal("askAns");
+        Gate.reset();
     },
     paintAll(text) {
         const strokes = Pack.unpack(text);
@@ -1068,7 +1086,7 @@ const Match = {
         LSPlayer.setLocal("word", word);
         LSPlayer.setLocal("wordN", game.n);
         LSPlayer.deleteLocal("hinted");
-        LSPlayer.deleteLocal("announced");
+        Gate.clear("a");
         this.publishLen(game);
     },
     publishLen(game) {
@@ -1078,12 +1096,8 @@ const Match = {
             if (!game.L) Store.saveHost(this.copyHost(game, { L: word.length }));
             return;
         }
-        const now = LSEvent.time;
-        if (LSPlayer.getLocal("lenPub") === game.n && now - Number(LSPlayer.getLocal("lenAt") || 0) < 1000) return;
         const host = Lobby.hostId();
-        if (!host) return;
-        LSPlayer.setLocal("lenPub", game.n);
-        LSPlayer.setLocal("lenAt", now);
+        if (!host || !Gate.pass("L", game.n, LSEvent.time, 1000)) return;
         LSChatRoom.sendMessage(host, { k: "L", n: game.n, L: word.length });
     },
     takeLen(member, params) {
@@ -1104,9 +1118,7 @@ const Match = {
             LSPlayer.deleteLocal("guessText");
             LSPlayer.deleteLocal("pending");
             LSPlayer.deleteLocal("pendingAt");
-            LSPlayer.deleteLocal("askAns");
-            LSPlayer.deleteLocal("lostN");
-            LSPlayer.deleteLocal("lostAt");
+            Gate.reset();
             Draw.clearBoard();
             if (game.s === "d" && game.d === Room.me()) Draw.clearInk(game.n);
             else Draw.dropIdle();
@@ -1199,7 +1211,7 @@ const Match = {
         LSPlayer.deleteLocal("word");
         LSPlayer.deleteLocal("wordN");
         LSPlayer.deleteLocal("hintText");
-        LSPlayer.deleteLocal("lostN");
+        Gate.clear("z");
         if (game.d === Room.me()) {
             this.pickWord(Store.host() || game);
             Draw.clearInk(game.n);
@@ -1245,10 +1257,7 @@ const Match = {
             this.announceWord(Lobby.hostId());
             return;
         }
-        if (LSPlayer.getLocal("askAns") !== game.n) {
-            LSPlayer.setLocal("askAns", game.n);
-            if (game.d) LSChatRoom.sendMessage(game.d, { k: "A", n: game.n });
-        }
+        if (game.d && Gate.pass("A", game.n, now, 0)) LSChatRoom.sendMessage(game.d, { k: "A", n: game.n });
         if (now >= (game.t || 0) + 5000) this.openShow(game, now, "");
     },
     openShow(game, now, word) {
@@ -1285,12 +1294,8 @@ const Match = {
             this.takeAnswer(Room.me(), { k: "a", n: game.n, w: word });
             return;
         }
-        const now = LSEvent.time;
-        if (LSPlayer.getLocal("announced") === game.n && now - Number(LSPlayer.getLocal("ansAt") || 0) < 1000) return;
         const host = Lobby.hostId();
-        if (!host) return;
-        LSPlayer.setLocal("announced", game.n);
-        LSPlayer.setLocal("ansAt", now);
+        if (!host || !Gate.pass("a", game.n, LSEvent.time, 1000)) return;
         LSChatRoom.sendMessage(host, { k: "a", n: game.n, w: word });
     },
     takeAnswer(member, params) {
@@ -1315,12 +1320,8 @@ const Match = {
             this.openShow(game, LSEvent.time, "");
             return;
         }
-        const now = LSEvent.time;
-        if (LSPlayer.getLocal("lostN") === game.n && now - Number(LSPlayer.getLocal("lostAt") || 0) < 1000) return;
         const host = Lobby.hostId();
-        if (!host) return;
-        LSPlayer.setLocal("lostN", game.n);
-        LSPlayer.setLocal("lostAt", now);
+        if (!host || !Gate.pass("z", game.n, LSEvent.time, 1000)) return;
         LSChatRoom.sendMessage(host, { k: "z", n: game.n });
     },
     validAnswer(game, word) {
@@ -1368,12 +1369,8 @@ const Match = {
             Store.saveHost(this.copyHost(game, { H: hint }));
             return;
         }
-        const now = LSEvent.time;
-        if (LSPlayer.getLocal("hintPub") === game.n && now - Number(LSPlayer.getLocal("hintAt") || 0) < 1000) return;
         const host = Lobby.hostId();
-        if (!host) return;
-        LSPlayer.setLocal("hintPub", game.n);
-        LSPlayer.setLocal("hintAt", now);
+        if (!host || !Gate.pass("h", game.n, LSEvent.time, 1000)) return;
         LSChatRoom.sendMessage(host, { k: "h", n: game.n, H: hint });
     },
     takeHint(member, params) {

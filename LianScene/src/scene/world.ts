@@ -152,15 +152,18 @@ function bodyWidth(heightRatio: number): number {
     return PORTRAIT_H * (500 * ratio) / 1000;
 }
 
+/**
+ * 照原作 DrawCharacter 在聊天室里的取图窗口：从 700 - YOffset/HR 起取 1000/HR 高、整张画布宽。
+ * 窗口超出画布时不夹紧，越界部分留空，缩小身高（HeightRatio 很小）时人才会照原样变小、站在原位。
+ * 画布宽度不写死 500：有的插件会把立绘画布加宽（比如两侧多留 250 给大体型服饰），按实际宽度取。
+ */
 function paintPortrait(scratch: HTMLCanvasElement, source: HTMLCanvasElement, heightRatio: number, yOffset: number): void {
     const ratio = Number.isFinite(heightRatio) && heightRatio > 0 ? heightRatio : 1;
-    const srcH = Math.min(source.height, Math.max(1, 1000 / ratio));
-    const shift = Number.isFinite(yOffset) ? yOffset / ratio : 0;
-    let srcY = CANVAS_UPPER - shift;
-    if (srcY < 0) srcY = 0;
-    if (srcY + srcH > source.height) srcY = Math.max(0, source.height - srcH);
-    const srcW = source.width;
-    const th = 640;
+    const srcW = Math.max(1, source.width);
+    const srcH = 1000 / ratio;
+    const srcY = CANVAS_UPPER - (Number.isFinite(yOffset) ? yOffset / ratio : 0);
+    // 人变小时窗口变高，按比例加高贴图，保住人物本身的清晰度。
+    const th = Math.min(2048, Math.max(640, Math.round(640 / ratio)));
     const tw = Math.max(1, Math.round(th * srcW / srcH));
     if (scratch.width !== tw || scratch.height !== th) {
         scratch.width = tw;
@@ -169,7 +172,15 @@ function paintPortrait(scratch: HTMLCanvasElement, source: HTMLCanvasElement, he
     const ctx = scratch.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
     ctx.clearRect(0, 0, tw, th);
-    ctx.drawImage(source, 0, srcY, srcW, srcH, 0, 0, tw, th);
+    const top = Math.max(0, srcY);
+    const bottom = Math.min(source.height, srcY + srcH);
+    if (bottom <= top) return;
+    ctx.drawImage(source, 0, top, srcW, bottom - top, 0, ((top - srcY) / srcH) * th, tw, ((bottom - top) / srcH) * th);
+}
+
+/** 立绘画布比原作 500 宽多少倍。加宽画布的插件会让人物框跟着变宽。 */
+function portraitWiden(source: HTMLCanvasElement): number {
+    return source.width > 0 ? source.width / 500 : 1;
 }
 
 export interface PortraitRect {
@@ -236,7 +247,7 @@ export class SceneWorld {
         this.images.remember(urls.filter((url) => url.trim()).map((url) => ({ url, label: "界面" })));
     }
     private readonly modelStates: ModelState[] = [];
-    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: number; hotspot: ImageHotspot }>();
+    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: string; hotspot: ImageHotspot }>();
     private readonly nodes = new Map<string, Object3D>();
     private readonly surfaces: Object3D[] = [];
     private fallback: Mesh;
@@ -1268,7 +1279,7 @@ export class SceneWorld {
             const pose = entry.mine ? this.local : this.approach(entry.member, entry.pose, dt);
             const ratio = Number.isFinite(entry.heightRatio) && entry.heightRatio > 0 ? entry.heightRatio : 1;
             const worldH = this.bodyHeight(pose.x, pose.z);
-            const worldW = worldH * (500 * ratio) / 1000 * PORTRAIT_WIDEN;
+            const worldW = worldH * (500 * ratio) / 1000 * PORTRAIT_WIDEN * portraitWiden(entry.canvas);
             let slot = this.portraits.get(entry.member);
             if (!slot) {
                 const scratch = document.createElement("canvas");
@@ -1295,12 +1306,14 @@ export class SceneWorld {
                 shadow.renderOrder = -1;
                 shadow.frustumCulled = false;
                 this.shadows.add(shadow);
-                slot = { mesh, shadow, texture, scratch, updated: 0, crop: Number.NaN, hotspot: new ImageHotspot() };
+                slot = { mesh, shadow, texture, scratch, updated: 0, crop: "", hotspot: new ImageHotspot() };
                 this.portraits.set(entry.member, slot);
             }
-            if (slot.updated === 0 || entry.dirty || slot.crop !== entry.yOffset || slot.scratch.width === 0) {
+            // 身高比例、上下偏移、画布尺寸任一变了都要重取（缩放类服饰、加宽画布的插件会改这些）。
+            const crop = `${entry.yOffset}|${ratio}|${entry.canvas.width}x${entry.canvas.height}`;
+            if (slot.updated === 0 || entry.dirty || slot.crop !== crop || slot.scratch.width === 0) {
                 paintPortrait(slot.scratch, entry.canvas, ratio, entry.yOffset);
-                slot.crop = entry.yOffset;
+                slot.crop = crop;
                 slot.texture.needsUpdate = true;
                 slot.updated = now;
                 slot.hotspot.bind(slot.scratch, slot.updated);

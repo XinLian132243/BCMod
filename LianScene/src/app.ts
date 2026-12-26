@@ -522,7 +522,7 @@ export class SceneApp {
         const point = this.flat.picturePoint(MouseX, MouseY);
         const hoverId = point ? this.pickFlatScript(scene, point) : null;
         const node = hoverId ? scene.nodes.find((item) => item.id === hoverId) : undefined;
-        this.flat.paintHover(scene, hoverId, node && point ? this.world.entityOutlineCanvas(node, point.aspect) : null);
+        this.flat.paintHover(scene, hoverId, node && point ? this.world.entityOutlineCanvas(node, point.aspect) : null, MouseX, MouseY);
         this.world.gradeGame(scene);
         this.maybeAskRoomScripts(scene);
         this.play.tick(scene);
@@ -1223,10 +1223,12 @@ function flatPersonPixel(): boolean {
             hit = true;
             return;
         }
-        // 聊天室里 DrawCharacter 总是裁顶：目标框 500*HR*Zoom × 1000*Zoom，源从 700 - YOffset/HR 起取 1000/HR 高。
+        // 聊天室里 DrawCharacter 总是裁顶：源从 700 - YOffset/HR 起取 1000/HR 高，目标高 1000*Zoom。
+        // 目标宽是画布宽 * HR * Zoom，水平居中在 charX + 250*Zoom。加宽画布的插件（画布 1000 宽）也是这样居中。
         const ratio = character.HeightRatio || 1;
-        const left = charX + CharacterAppearanceXOffset(character, ratio) * zoom;
-        let fx = (MouseX - left) / (500 * ratio * zoom);
+        const drawW = canvas.width * ratio * zoom;
+        const left = charX + 250 * zoom - drawW / 2;
+        let fx = (MouseX - left) / drawW;
         let fy = (MouseY - charY) / (1000 * zoom);
         if (CharacterAppearsInverted(character)) {
             fx = 1 - fx;
@@ -1244,6 +1246,7 @@ function flatPersonPixel(): boolean {
             hit = true;
             return;
         }
+        if (fx < 0 || fx > 1) return;
         hit = hotspot.hit(x / canvas.width, y / canvas.height, false);
     });
     return hit;
