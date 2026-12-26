@@ -11,12 +11,10 @@ let countSeconds = 10; // @param 开局倒计时 [3, 30]
 // 笔迹走大数据 ink。画手本地抽词，公开数据只写长度和提示。猜词由画手判定。
 
 function onClick() {
-    Tick.begin();
     Ui.open();
 }
 
 function onTick() {
-    Tick.begin();
     if (!Match.live()) return;
     Store.holdSeat();
     Match.tick();
@@ -26,13 +24,12 @@ function onTick() {
 }
 
 function onPlayerLeave(member) {
-    Tick.begin();
     if (!Match.live()) return;
     Match.remoteLeave(member);
 }
 
 function onMessage(member, params) {
-    Tick.begin();
+    if (LSEvent.node !== LSEvent.entity) return;   // 只收本节点发出的消息
     if (!Match.live()) return;
     if (!params || typeof params !== "object") return;
     if (params.k === "L") Match.takeLen(member, params);
@@ -48,13 +45,11 @@ function onMessage(member, params) {
 }
 
 function onBigData(member, key, text) {
-    Tick.begin();
     if (!Match.live()) return;
     Draw.takeInk(member, key, text);
 }
 
 function onUi(id, value) {
-    Tick.begin();
     if (id === "close") return Ui.askLeave();
     if (id === "leaveAsk") {
         if (value) return Ui.leave();
@@ -80,7 +75,6 @@ function onUi(id, value) {
 }
 
 function uiTree() {
-    Tick.begin();
     return Ui.tree();
 }
 
@@ -161,30 +155,10 @@ const Content = {
     },
 };
 
-const Tick = {
-    me: 0,
-    meOk: false,
-    members: null,
-    host: undefined,
-    hostOk: false,
-    begin() {
-        this.meOk = false;
-        this.members = null;
-        this.hostOk = false;
-    },
-    dropMembers() {
-        this.members = null;
-        this.hostOk = false;
-    },
-};
-
 const Room = {
     me() {
-        if (Tick.meOk) return Tick.me;
         const self = LSCharacter.self();
-        Tick.me = self ? self.member : 0;
-        Tick.meOk = true;
-        return Tick.me;
+        return self ? self.member : 0;
     },
     person(member) {
         return LSCharacter.get(member);
@@ -247,22 +221,16 @@ const Store = {
         return this.asObj(LSCharacter.getData(member, Content.key));
     },
     save(next) {
-        LSPlayer.setData(Content.key, next);
-        Tick.dropMembers();
+        return LSPlayer.setData(Content.key, next);
     },
     host() {
-        if (Tick.hostOk) return Tick.host;
         const id = Lobby.hostId();
         let game = null;
         if (id) game = id === Room.me() ? this.asObj(LSPlayer.getData(Content.hostKey)) : this.asObj(LSCharacter.getData(id, Content.hostKey));
-        Tick.host = game;
-        Tick.hostOk = true;
         return game;
     },
     saveHost(next) {
-        LSPlayer.setData(Content.hostKey, next);
-        Tick.host = next;
-        Tick.hostOk = true;
+        return LSPlayer.setData(Content.hostKey, next);
     },
     localInk() {
         return this.asObj(LSPlayer.getLocal("ink"));
@@ -277,7 +245,6 @@ const Store = {
     joinLobby() {
         if (LSPlayer.getLocal("left")) return;
         LSPlayer.setLocal("joined", 1);
-        Tick.dropMembers();
         const mine = this.mine();
         if (mine && mine.j) return;
         if (LSPlayer.getData(Content.inkKey) != null) LSPlayer.deleteData(Content.inkKey);
@@ -301,7 +268,6 @@ const Store = {
         LSPlayer.setLocal("left", 1);
         LSPlayer.deleteLocal("joined");
         LSPlayer.deleteData(Content.key);
-        Tick.dropMembers();
         if (LSPlayer.getData(Content.inkKey) != null) LSPlayer.deleteData(Content.inkKey);
         LSPlayer.deleteLocal("ink");
     },
@@ -314,7 +280,6 @@ const Store = {
 
 const Lobby = {
     members() {
-        if (Tick.members) return Tick.members;
         const list = [];
         const people = LSCharacter.list();
         for (let i = 0; i < people.length; i++) {
@@ -324,7 +289,6 @@ const Lobby = {
             const data = Store.of(member);
             if (data && data.j) list.push(member);
         }
-        Tick.members = list;
         return list;
     },
     hostId() {
@@ -994,12 +958,9 @@ const Draw = {
             LSUi.line(Content.board, dot.x, dot.y, dot.x, dot.y, color, Content.pen);
             return;
         }
-        const start = Math.max(1, from || 1);
-        for (let p = start; p < stroke.points.length; p++) {
-            const a = stroke.points[p - 1];
-            const b = stroke.points[p];
-            LSUi.line(Content.board, a.x, a.y, b.x, b.y, color, Content.pen);
-        }
+        const flat = [];
+        for (let p = Math.max(1, from || 1) - 1; p < stroke.points.length; p++) flat.push(stroke.points[p].x, stroke.points[p].y);
+        LSUi.lines(Content.board, flat, color, Content.pen);
     },
     drawDelta(before, after) {
         const prev = Pack.unpack(before);

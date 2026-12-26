@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "聊天室左侧简易 3D 场景",
+  "description": "Lian 扩展场景",
   "scripts": {
     "build": "rollup -c",
     "dev": "rollup -c -w",

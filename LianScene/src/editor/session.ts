@@ -1714,6 +1714,7 @@ export class SceneEditSession {
         node.scale.x = place.w;
         node.scale.y = place.h;
         node.rotation.z = place.rotation;
+        this.revision += 1;
         this.ui.markUsageDirty();
         this.syncUi();
     }

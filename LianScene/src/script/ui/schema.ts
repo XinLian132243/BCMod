@@ -82,6 +82,7 @@ export function applyPatch(node: UiNode, fields: Record<string, unknown>): void 
     if (typeof fields.value === "number" && Number.isFinite(fields.value)) node.value = fields.value;
     if (typeof fields.value === "boolean") node.value = fields.value;
     if (typeof fields.hidden === "boolean") node.hidden = fields.hidden;
+    if (typeof fields.disabled === "boolean") node.disabled = fields.disabled;
     if (typeof fields.min === "number" && Number.isFinite(fields.min)) node.min = fields.min;
     if (typeof fields.max === "number" && Number.isFinite(fields.max)) node.max = fields.max;
     if (typeof fields.color === "string" && COLOR_OK.test(fields.color.trim())) node.color = fields.color.trim();

@@ -125,6 +125,37 @@ export function lineOnCanvas(canvas: HTMLCanvasElement, x1: number, y1: number, 
     strokePixels(canvas, gridToPixel(x1, canvas.width), gridToPixel(y1, canvas.height), gridToPixel(x2, canvas.width), gridToPixel(y2, canvas.height), color, width);
 }
 
+/** 最多 4096 个点。points 为 [x1, y1, x2, y2, ...]，一次画成一条折线；只有一个点时画圆点。 */
+export const MAX_CANVAS_POINTS = 4096;
+
+export function linesOnCanvas(canvas: HTMLCanvasElement, points: number[], color: string, width = 3): void {
+    if (!Array.isArray(points) || points.length < 2) return;
+    const count = Math.min(MAX_CANVAS_POINTS, Math.floor(points.length / 2));
+    const x0 = gridToPixel(points[0], canvas.width);
+    const y0 = gridToPixel(points[1], canvas.height);
+    if (count === 1) {
+        strokePixels(canvas, x0, y0, x0, y0, color, width);
+        return;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    setPen(ctx, inkOf(canvas, color), width);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    for (let i = 1; i < count; i += 1) ctx.lineTo(gridToPixel(points[i * 2], canvas.width), gridToPixel(points[i * 2 + 1], canvas.height));
+    ctx.stroke();
+}
+
+function setPen(ctx: CanvasRenderingContext2D, ink: string, width: number): number {
+    const pen = Math.max(1, Math.min(24, Number(width) || 3));
+    ctx.strokeStyle = ink;
+    ctx.fillStyle = ink;
+    ctx.lineWidth = pen;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    return pen;
+}
+
 function inkOf(canvas: HTMLCanvasElement, color: string): string {
     const ink = COLOR_OK.test(color.trim()) ? color.trim() : "#111111";
     canvas.dataset.ink = ink;
@@ -134,13 +165,7 @@ function inkOf(canvas: HTMLCanvasElement, color: string): string {
 function strokePixels(canvas: HTMLCanvasElement, x1: number, y1: number, x2: number, y2: number, color: string, width = 3): void {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const ink = inkOf(canvas, color);
-    const pen = Math.max(1, Math.min(24, Number(width) || 3));
-    ctx.strokeStyle = ink;
-    ctx.fillStyle = ink;
-    ctx.lineWidth = pen;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
+    const pen = setPen(ctx, inkOf(canvas, color), width);
     if (Math.hypot(x2 - x1, y2 - y1) < 0.5) {
         ctx.beginPath();
         ctx.arc(x2, y2, pen / 2, 0, Math.PI * 2);

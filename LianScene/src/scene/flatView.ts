@@ -63,6 +63,24 @@ export class FlatView {
         return true;
     }
 
+    /** 把左侧画面坐标换成背景图上的 0 到 1。铺法跟刚才那次背景绘制一致。 */
+    picturePoint(mouseX: number, mouseY: number): { u: number; v: number; aspect: number } | null {
+        if (mouseX < 0 || mouseX >= 1000 || mouseY < 0 || mouseY > 1000) return null;
+        const map = this.hoverMap;
+        if (!map || map.dest[2] <= 0 || map.dest[3] <= 0 || map.size.w <= 0 || map.size.h <= 0) {
+            return { u: mouseX / 1000, v: mouseY / 1000, aspect: 1 };
+        }
+        const dx = map.dest[0];
+        const dy = map.dest[1];
+        const dw = map.dest[2];
+        const dh = map.dest[3];
+        if (mouseX < dx || mouseY < dy || mouseX > dx + dw || mouseY > dy + dh) return null;
+        const sx = map.source[0] + ((mouseX - dx) / dw) * map.source[2];
+        let sy = map.source[1] + ((mouseY - dy) / dh) * map.source[3];
+        if (map.inverted) sy = map.size.h - sy;
+        return { u: sx / map.size.w, v: sy / map.size.h, aspect: map.size.w / map.size.h };
+    }
+
     /** 背景模式里，可点的图和文字用角色同一套描边。 */
     paintHover(scene: SceneData, id: string | null, outline: HTMLCanvasElement | null): void {
         if (!id || !outline || !this.hoverMap || !MainCanvas) return;

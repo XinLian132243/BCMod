@@ -18,6 +18,8 @@ let selfReady = false;
 let broadcastRoom = "";
 let pendingTimer = 0;
 let pendingScene: CharacterLianScene | null = null;
+/** 本次页面里确实离开过房间。之后进的新房间不该沿用旧房间的脚本数据。 */
+let leftRoom = false;
 
 function currentRoom(): string {
     const name = typeof ChatRoomData !== "undefined" ? ChatRoomData?.Name : "";
@@ -107,6 +109,7 @@ export function rememberLocalScene(): void {
 /** 离开房间或换到别的房间时丢掉快照。掉线重连不清。 */
 export function clearLocalSceneHold(): void {
     writeHold(null);
+    leftRoom = true;
     visitRoom = "";
     selfReady = false;
     broadcastRoom = "";
@@ -168,13 +171,18 @@ export function ensureLocalScene(): void {
         rememberLocalScene();
         return;
     }
+    const hold = loadHold();
+    const sameVisit = Boolean(hold && hold.member === member && hold.room === room);
     const current = readLianScene(Player.MapData);
     if (current) {
+        // 脚本数据只属于写下它的房间。离房后再进别的房间时丢掉，免得旧对局状态带进来。
+        // 刷新页面后第一次进房没有离房记录，保留数据，方便同房接着玩。
+        if (!sameVisit && leftRoom) delete current.data;
+        leftRoom = false;
         restoreLocal(current);
         return;
     }
-    const hold = loadHold();
-    if (hold && hold.member === member && hold.room === room) {
+    if (hold && sameVisit) {
         restoreLocal(hold.scene);
         return;
     }

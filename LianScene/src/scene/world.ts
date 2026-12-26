@@ -1700,13 +1700,21 @@ export class SceneWorld {
         return null;
     }
 
-    pickFlatEntity(u: number, v: number, nodes: { id: string; kind: string; position: { x: number; y: number }; scale: { x: number; y: number } }[]): string | null {
+    pickFlatEntity(u: number, v: number, nodes: { id: string; kind: string; position: { x: number; y: number }; scale: { x: number; y: number }; rotation?: { z: number } }[], aspect = 1): string | null {
+        const ratio = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
         for (let index = nodes.length - 1; index >= 0; index--) {
             const node = nodes[index]!;
             if (node.kind !== "image" && node.kind !== "text") continue;
-            const hw = Math.abs(node.scale.x) / 2;
+            const rot = node.rotation?.z ?? 0;
+            const dx = (u - node.position.x) * ratio;
+            const dy = v - node.position.y;
+            const c = Math.cos(-rot);
+            const s = Math.sin(-rot);
+            const lx = dx * c - dy * s;
+            const ly = dx * s + dy * c;
+            const hw = Math.abs(node.scale.x) * ratio / 2;
             const hh = Math.abs(node.scale.y) / 2;
-            if (u >= node.position.x - hw && u <= node.position.x + hw && v >= node.position.y - hh && v <= node.position.y + hh) return node.id;
+            if (Math.abs(lx) <= hw && Math.abs(ly) <= hh) return node.id;
         }
         return null;
     }

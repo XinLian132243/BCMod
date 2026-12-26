@@ -1,5 +1,5 @@
 import { askOpen, askOwner, dismissAsk, showAsk } from "./ask";
-import { clearCanvasEl, fitScriptCanvases, lineOnCanvas } from "./canvas";
+import { clearCanvasEl, fitScriptCanvases, lineOnCanvas, linesOnCanvas } from "./canvas";
 import { cssUrls, ensureStyle, scopedCss } from "./css";
 import { refreshImages, sizeImages } from "./images";
 import { placeWindow, type ViewBox } from "./layout";
@@ -202,6 +202,11 @@ export class ScriptUi {
     line(entityId: string, id: string, x1: number, y1: number, x2: number, y2: number, color: string, width = 3): void {
         const canvas = this.findCanvas(entityId, id);
         if (canvas) lineOnCanvas(canvas, x1, y1, x2, y2, color, width);
+    }
+
+    lines(entityId: string, id: string, points: number[], color: string, width = 3): void {
+        const canvas = this.findCanvas(entityId, id);
+        if (canvas) linesOnCanvas(canvas, points, color, width);
     }
 
     clearCanvas(entityId: string, id: string): void {

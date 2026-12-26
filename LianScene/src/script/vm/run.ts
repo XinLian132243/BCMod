@@ -38,9 +38,9 @@ export function runScript(
     const cached = nodeId ? cache.get(nodeId) : undefined;
     if (cached && cached.hash !== hash) dropScriptContext(nodeId);
     const live = nodeId ? cache.get(nodeId) : undefined;
-    const slot: InjectSlot = live?.slot ?? { host, budget: createSendBudget() };
+    const slot: InjectSlot = live?.slot ?? { host, budget: createSendBudget(nodeId) };
     slot.host = host;
-    slot.budget = createSendBudget();
+    slot.budget = createSendBudget(nodeId);
     let vm = live?.vm;
     try {
         if (!vm) {
@@ -69,7 +69,8 @@ export function runScript(
         if (call.error) {
             const dumped = vm.dump(call.error);
             call.error.dispose();
-            if (nodeId) dropScriptContext(nodeId);
+            // 普通异常保留上下文和脚本状态；超时或爆内存后上下文可能半残，直接丢掉下次重建。
+            if (nodeId && fatalError(dumped)) dropScriptContext(nodeId);
             return { ok: false, error: errorLine(dumped), menus, value: undefined };
         }
         const value = hook === "uiTree" ? vm.dump(call.value) : undefined;
@@ -101,6 +102,15 @@ export function syncScriptContexts(live: Iterable<{ id: string; hash: string }>)
 
 export function dropAllScriptContexts(): void {
     for (const id of [...cache.keys()]) dropScriptContext(id);
+}
+
+function fatalError(dumped: unknown): boolean {
+    const text = typeof dumped === "string"
+        ? dumped
+        : dumped && typeof dumped === "object"
+            ? `${String((dumped as { name?: unknown }).name ?? "")} ${String((dumped as { message?: unknown }).message ?? "")}`
+            : "";
+    return /interrupted|out of memory|stack overflow/i.test(text);
 }
 
 function disposeVm(vm: QuickJSContext): void {

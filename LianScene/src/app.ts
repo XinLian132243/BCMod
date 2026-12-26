@@ -320,9 +320,9 @@ export class SceneApp {
         this.play.bindTrust(() => this.downloads.releaseTrusted());
         this.flat = new FlatView((scene) => this.world.paintFlat(scene), (scene, source) => this.world.gradePicture(scene, source), {
             select: (id) => this.personalEditing ? this.personal.select(id) : this.session.select(id),
-            apply: (id, place) => { if (!this.personalEditing) this.session.applyFlat(id, place); },
+            apply: (id, place) => { if (this.personalEditing) this.personal.applyFlat(id, place); else this.session.applyFlat(id, place); },
             begin: () => { if (!this.personalEditing) this.session.beginFlat(); },
-            end: () => { if (!this.personalEditing) this.session.endFlat(); },
+            end: () => { if (this.personalEditing) this.personal.endFlat(); else this.session.endFlat(); },
             refuse: () => this.personalEditing ? false : this.session.refuseUrlEdit(),
         });
         this.bindPointers();

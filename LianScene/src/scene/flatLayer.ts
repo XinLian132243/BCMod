@@ -1,6 +1,7 @@
 import {
     BufferGeometry,
     CanvasTexture,
+    Color,
     Float32BufferAttribute,
     LinearFilter,
     Mesh,
@@ -75,13 +76,17 @@ export class FlatLayer {
         this.camera.bottom = size.h;
         this.camera.updateProjectionMatrix();
         renderer.initTexture(images.white);
+        const previous = renderer.getRenderTarget();
+        const clear = renderer.getClearColor(new Color());
+        const alpha = renderer.getClearAlpha();
         renderer.setRenderTarget(this.target);
         renderer.setClearColor(0x000000, 1);
         renderer.render(this.scene, this.camera);
         const count = size.w * size.h * 4;
         if (this.pixels.length !== count) this.pixels = new Uint8Array(count);
         renderer.readRenderTargetPixels(this.target, 0, 0, size.w, size.h, this.pixels);
-        renderer.setRenderTarget(null);
+        renderer.setRenderTarget(previous);
+        renderer.setClearColor(clear, alpha);
         this.blit(size.w, size.h);
         this.key = key;
         return this.canvas;
@@ -158,10 +163,24 @@ export class FlatLayer {
         const image = this.ctx.createImageData(width, height);
         const row = width * 4;
         for (let y = 0; y < height; y++) {
-            image.data.set(this.pixels.subarray((height - 1 - y) * row, (height - y) * row), y * row);
+            const src = (height - 1 - y) * row;
+            const dst = y * row;
+            for (let x = 0; x < row; x += 4) {
+                image.data[dst + x] = linearByte(this.pixels[src + x]!);
+                image.data[dst + x + 1] = linearByte(this.pixels[src + x + 1]!);
+                image.data[dst + x + 2] = linearByte(this.pixels[src + x + 2]!);
+                image.data[dst + x + 3] = this.pixels[src + x + 3]!;
+            }
         }
         this.ctx.putImageData(image, 0, 0);
     }
+}
+
+/** 离屏目标按线性写出。贴回画面前要编回 sRGB，否则会比原图暗一截。 */
+function linearByte(value: number): number {
+    const c = value / 255;
+    const s = c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
+    return Math.max(0, Math.min(255, Math.round(s * 255)));
 }
 
 function sheetGeometry(): BufferGeometry {

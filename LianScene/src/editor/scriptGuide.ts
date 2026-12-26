@@ -23,6 +23,8 @@ export function openScriptGuide(): boolean {
         h1{font-size:22px;margin:20px 0 8px}
         h2{font-size:17px;margin:22px 0 8px}
         p{margin:8px 0}
+        ul{margin:8px 0;padding-left:22px}
+        li{margin:3px 0}
         pre{margin:8px 0;padding:10px 12px;overflow:auto;background:#fff;border:1px solid #e4ddd0;border-radius:8px;font:13px/1.45 ui-monospace,monospace}
     `;
     const header = doc.createElement("header");
@@ -100,6 +102,18 @@ function renderGuide(doc: Document, main: HTMLElement, source: string): void {
             el.textContent = heading[2];
             main.append(el);
             index += 1;
+            continue;
+        }
+        if (/^\s*[-*]\s+/.test(line)) {
+            flush();
+            const list = doc.createElement("ul");
+            while (index < lines.length && /^\s*[-*]\s+/.test(lines[index])) {
+                const item = doc.createElement("li");
+                item.textContent = lines[index].replace(/^\s*[-*]\s+/, "");
+                list.append(item);
+                index += 1;
+            }
+            main.append(list);
             continue;
         }
         paragraph.push(line.trim());

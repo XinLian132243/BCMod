@@ -28,6 +28,8 @@ export interface ScriptPlayHost {
     requestTrust(url: string): void;
 }
 
+const FAILURE_COOLDOWN_MS = 5000;
+
 /** 播放时跑功能脚本、画本地界面和提示。编辑态不跑。 */
 export class ScriptPlay {
     private readonly ui: ScriptUi;
@@ -38,6 +40,7 @@ export class ScriptPlay {
     private knownMembers: Set<number> | null = null;
     private liveIds = new Set<string>();
     private menu: { nodeId: string; items: ScriptMenuItem[] } | null = null;
+    private readonly failures = new Map<string, { text: string; at: number }>();
     private onTrust: () => void = () => undefined;
 
     constructor(private readonly world: SceneWorld, private readonly host: ScriptPlayHost) {
@@ -64,6 +67,7 @@ export class ScriptPlay {
         dropPlayNet();
         this.knownMembers = null;
         this.liveIds.clear();
+        this.failures.clear();
         dropAllScriptContexts();
     }
 
@@ -224,6 +228,7 @@ export class ScriptPlay {
             this.locals.delete(id);
             this.bigData.dropNode(id);
             this.nearInside.delete(id);
+            this.failures.delete(id);
             if (this.menu?.nodeId === id) {
                 this.menu = null;
                 this.host.hidePersonMenu();
@@ -296,9 +301,18 @@ export class ScriptPlay {
             },
             bigData: this.bigData,
         }, scene, node, hook, entry, label, ui, message), entry, ui ? { id: ui.id, value: ui.value } : undefined, message ? { from: message.from, params: message.params } : undefined, bigData ? { from: bigData.from, key: bigData.key, text: bigData.text } : undefined);
-        if (!result.ok && result.error) this.host.panelMessage(t("msg.scriptFail", { line: result.error }));
+        if (!result.ok && result.error) this.reportFailure(node.id, result.error);
         if (refresh && hook !== "uiTree" && hook !== "menuItems") this.refreshTree(scene, node);
         return { menus: result.menus, ok: result.ok, value: result.value };
+    }
+
+    /** onTick 每帧都会跑，同一节点的同一条报错 5 秒内只提示一次，避免刷屏。 */
+    private reportFailure(nodeId: string, error: string): void {
+        const now = nowMs();
+        const last = this.failures.get(nodeId);
+        if (last && last.text === error && now - last.at < FAILURE_COOLDOWN_MS) return;
+        this.failures.set(nodeId, { text: error, at: now });
+        this.host.panelMessage(t("msg.scriptFail", { line: error }));
     }
 
     private assetUrl(id: string): string {

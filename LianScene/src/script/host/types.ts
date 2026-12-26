@@ -33,6 +33,8 @@ export interface ScriptEvent {
     from: number;
     target: number;
     params: unknown;
+    /** 收到消息时，发送方脚本所在节点 id；宿主或旧版消息为空。 */
+    node: string;
     member: number;
 }
 
@@ -68,12 +70,13 @@ export interface ScriptRunHost {
     patchUi: (id: string, fields: unknown, key: string) => void;
     shownUi: (key: string) => boolean;
     lineUi: (id: string, x1: number, y1: number, x2: number, y2: number, color: string, width?: number) => void;
+    linesUi: (id: string, points: number[], color: string, width?: number) => void;
     clearCanvas: (id: string) => void;
     confirmUi: (id: string, text: string, alert: boolean) => void;
     localBag: () => Record<string, unknown>;
     setLocalBag: (bag: Record<string, unknown>) => void;
-    setData: (key: string, value: unknown) => void;
-    deleteData: (key: string) => void;
+    setData: (key: string, value: unknown) => boolean;
+    deleteData: (key: string) => boolean;
     getData: (key: string) => unknown;
     setBigData: (key: string, text: string) => boolean;
     getBigData: (key: string) => string;
@@ -117,6 +120,7 @@ export function emptyEvent(): ScriptEvent {
         from: 0,
         target: 0,
         params: null,
+        node: "",
         member: 0,
     };
 }

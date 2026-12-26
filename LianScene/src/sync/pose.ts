@@ -17,14 +17,16 @@ export function writeLocalPose(pose: ScenePose): void {
     publishCharacterMap();
 }
 
-export function writeLocalData(data: Record<string, unknown> | undefined): void {
+/** 写脚本数据并广播。整包超过上限时回滚并返回假。 */
+export function writeLocalData(data: Record<string, unknown> | undefined): boolean {
     const previous = readLianScene(Player.MapData)?.data;
     writeDataLocal(data);
     if (Player.MapData && shareUpdateBytes(Player.MapData) > MAX_SHARE_PACKET_BYTES) {
         writeDataLocal(previous);
-        return;
+        return false;
     }
     publishCharacterMap();
+    return true;
 }
 
 /** 把整份角色 LianScene 写回本机。send 为假时只恢复本地，不立刻广播。 */

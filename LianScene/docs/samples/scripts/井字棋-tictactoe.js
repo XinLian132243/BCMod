@@ -19,6 +19,7 @@ function onTick() {
 }
 
 function onMessage(member, params) {
+    if (LSEvent.node !== LSEvent.entity) return;   // 只收本节点发出的消息
     if (!params || typeof params !== "object") return;
     const mine = Store.mine();
     if (!mine || !Store.sameRoom(mine)) return;

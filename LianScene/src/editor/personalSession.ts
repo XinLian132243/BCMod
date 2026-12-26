@@ -202,6 +202,27 @@ export class PersonalEditSession {
         return this.book?.main ?? "";
     }
 
+    applyFlat(id: string, place: { x: number; y: number; w: number; h: number; rotation: number }): void {
+        if (!this.mineId(id)) return;
+        const node = this.nodeOf(id);
+        if (!node || (node.kind !== "image" && node.kind !== "text")) return;
+        const owned = this.bag.share.find((item) => item.id === node.id);
+        if (!owned || owned.sceneId !== this.sceneId()) return;
+        node.position.x = place.x;
+        node.position.y = place.y;
+        node.scale.x = place.w;
+        node.scale.y = place.h;
+        node.rotation.z = place.rotation;
+        const next = sceneNodeToOwned(node, owned.sceneId);
+        if (!next) return;
+        this.bag.share = this.bag.share.map((item) => item.id === next.id ? next : item);
+        this.revision += 1;
+    }
+
+    endFlat(): void {
+        this.commit();
+    }
+
     private commit(): boolean {
         this.revision += 1;
         this.world.invalidate();

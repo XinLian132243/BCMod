@@ -47,9 +47,25 @@ export function inject(vm: QuickJSContext, slot: InjectSlot): void {
         deleteBigData: (key) => slot.host.deleteBigData(String(key ?? "")),
         requestBigData: (member, key) => slot.host.requestBigData(Number(member), String(key ?? "")),
         getLocal: (key) => readLocalValue(slot.host.localBag(), String(key ?? "")),
-        setLocal: (key, value) => slot.host.setLocalBag(writeLocalValue(slot.host.localBag(), String(key ?? ""), value, false)),
-        deleteLocal: (key) => slot.host.setLocalBag(writeLocalValue(slot.host.localBag(), String(key ?? ""), null, true)),
+        setLocal: (key, value) => writeLocal(slot, String(key ?? ""), value, false),
+        deleteLocal: (key) => writeLocal(slot, String(key ?? ""), null, true),
     });
+    // 自己的数据改了，同一钩子里随后读 LSCharacter.getData 要看到新值。
+    vm.unwrapResult(vm.evalCode(`
+        (function() {
+            var set = LSPlayer.setData, del = LSPlayer.deleteData, read = LSPlayer.getData;
+            var memo = { event: null, data: {} };
+            function forget() { memo.data = {}; LSCharacter._forget(); }
+            LSPlayer.getData = function(key) {
+                if (memo.event !== LSEvent) { memo.event = LSEvent; memo.data = {}; }
+                var id = String(key);
+                if (!Object.prototype.hasOwnProperty.call(memo.data, id)) memo.data[id] = read(key);
+                return LSCharacter._copy(memo.data[id]);
+            };
+            LSPlayer.setData = function(key, value) { forget(); return set(key, value); };
+            LSPlayer.deleteData = function(key) { forget(); return del(key); };
+        })();
+    `)).dispose();
     bind(vm, "LSUi", {
         toast: (text) => slot.host.toast(String(text ?? "")),
         show: (tree) => slot.host.showUi(tree),
@@ -58,6 +74,7 @@ export function inject(vm: QuickJSContext, slot: InjectSlot): void {
         patch: (id, fields, key) => slot.host.patchUi(String(id ?? ""), fields, typeof key === "string" ? key : ""),
         shown: (key) => slot.host.shownUi(typeof key === "string" ? key : ""),
         line: (id, x1, y1, x2, y2, color, width) => slot.host.lineUi(String(id ?? ""), Number(x1), Number(y1), Number(x2), Number(y2), String(color ?? ""), Number(width)),
+        lines: (id, points, color, width) => slot.host.linesUi(String(id ?? ""), numberList(points), String(color ?? ""), Number(width)),
         clearCanvas: (id) => slot.host.clearCanvas(String(id ?? "")),
         alert: (text) => slot.host.confirmUi("alert", String(text ?? ""), true),
         confirm: (id, text) => slot.host.confirmUi(String(id ?? ""), String(text ?? ""), false),
@@ -105,12 +122,29 @@ function wrapCharacters(vm: QuickJSContext): void {
                 Object.defineProperty(person, "lianScene", { enumerable: true, configurable: true, get: function() { return LSCharacter._lianScene(this.member); } });
                 return person;
             }
-            var list = LSCharacter.list;
-            var self = LSCharacter.self;
-            var get = LSCharacter.get;
-            LSCharacter.list = function() { return list().map(wrap); };
-            LSCharacter.self = function() { return wrap(self()); };
-            LSCharacter.get = function(member) { return wrap(get(member)); };
+            // 同一次钩子调用内（LSEvent 不变）只跨一次边界取名单，其余读都在虚拟机里查。
+            var rawList = LSCharacter.list, rawData = LSCharacter.getData;
+            var memo = { event: null, list: null, byMember: null, data: null };
+            function fresh() {
+                if (memo.event === LSEvent && memo.list) return memo;
+                memo.event = LSEvent; memo.list = rawList().map(wrap); memo.byMember = {}; memo.data = {};
+                for (var i = 0; i < memo.list.length; i++) memo.byMember[memo.list[i].member] = memo.list[i];
+                return memo;
+            }
+            LSCharacter.list = function() { return fresh().list.slice(); };
+            LSCharacter.self = function() { var l = fresh().list; for (var i = 0; i < l.length; i++) if (l[i].self) return l[i]; return null; };
+            LSCharacter.get = function(member) { return fresh().byMember[member] || null; };
+            LSCharacter.online = function(member) { return !!fresh().byMember[member]; };
+            LSCharacter.dataReady = function(member) { var p = fresh().byMember[member]; return !!(p && p.dataReady); };
+            LSCharacter.getData = function(member, key) {
+                var m = fresh(), id = member + ":" + key;
+                if (!Object.prototype.hasOwnProperty.call(m.data, id)) m.data[id] = rawData(member, key);
+                return copy(m.data[id]);
+            };
+            // 数据读每次给一份副本：脚本改了返回值但没保存，不会污染同一钩子里随后的读取。
+            function copy(value) { return value && typeof value === "object" ? JSON.parse(JSON.stringify(value)) : value; }
+            LSCharacter._copy = copy;
+            LSCharacter._forget = function() { memo.data = {}; };
         })();
     `)).dispose();
 }
@@ -128,6 +162,19 @@ function bindSceneLocals(vm: QuickJSContext, slot: InjectSlot): void {
         localList: () => slot.host.localList(),
     });
     object.dispose();
+}
+
+function writeLocal(slot: InjectSlot, key: string, value: unknown, remove: boolean): boolean {
+    const result = writeLocalValue(slot.host.localBag(), key, value, remove);
+    if (result.ok) slot.host.setLocalBag(result.bag);
+    return result.ok;
+}
+
+function numberList(value: unknown): number[] {
+    if (!Array.isArray(value)) return [];
+    const out: number[] = [];
+    for (const item of value) out.push(Number(item) || 0);
+    return out;
 }
 
 function findCharacter(characters: ScriptCharacter[], member: unknown): ScriptCharacter | null {

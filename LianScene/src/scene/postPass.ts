@@ -285,10 +285,24 @@ export class PostPass {
         const image = this.outputCtx.createImageData(width, height);
         const row = width * 4;
         for (let y = 0; y < height; y += 1) {
-            image.data.set(this.pixels.subarray((height - 1 - y) * row, (height - y) * row), y * row);
+            const src = (height - 1 - y) * row;
+            const dst = y * row;
+            for (let x = 0; x < row; x += 4) {
+                image.data[dst + x] = linearByte(this.pixels[src + x]!);
+                image.data[dst + x + 1] = linearByte(this.pixels[src + x + 1]!);
+                image.data[dst + x + 2] = linearByte(this.pixels[src + x + 2]!);
+                image.data[dst + x + 3] = this.pixels[src + x + 3]!;
+            }
         }
         this.outputCtx.putImageData(image, 0, 0);
     }
+}
+
+/** 离屏目标按线性写出。贴回画面前要编回 sRGB。 */
+function linearByte(value: number): number {
+    const c = value / 255;
+    const s = c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
+    return Math.max(0, Math.min(255, Math.round(s * 255)));
 }
 
 function canvasTexture(canvas: HTMLCanvasElement): CanvasTexture {

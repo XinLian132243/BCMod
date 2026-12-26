@@ -34,7 +34,8 @@ function sendBeep(type: "Action" | "Activity", text: string): boolean {
     });
 }
 
-export function createSendBudget(): {
+/** 一次脚本执行的发送额度。nodeId 写进 Hidden 信封，接收方作为 LSEvent.node 交给脚本。 */
+export function createSendBudget(nodeId = ""): {
     action: (text: string) => boolean;
     activity: (text: string) => boolean;
     message: (member: number, params: unknown) => boolean;
@@ -57,7 +58,7 @@ export function createSendBudget(): {
     return {
         action: (text) => takeChat(() => sendRoomAction(text)),
         activity: (text) => takeChat(() => sendRoomActivity(text)),
-        message: (member, params) => takeHidden(() => sendSceneMessage(member, params)),
-        messageAll: (params) => takeHidden(() => sendSceneMessageAll(params)),
+        message: (member, params) => takeHidden(() => sendSceneMessage(member, params, nodeId)),
+        messageAll: (params) => takeHidden(() => sendSceneMessageAll(params, nodeId)),
     };
 }

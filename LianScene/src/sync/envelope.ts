@@ -13,12 +13,17 @@ export interface SceneMessage {
     from: number;
     target: number;
     params: unknown;
+    /** 发送方脚本所在节点，作为 LSEvent.node 交给脚本。消息投递给所有写了 onMessage 的节点，由脚本自己筛选。 */
+    node: string;
 }
+
+const NODE_TAG = "LianSceneNode";
+const NODE_ID_MAX = 64;
 
 export function isBigDataProtocol(params: unknown): params is { __bd: ProtocolMark } {
     if (!params || typeof params !== "object") return false;
     const mark = (params as { __bd?: unknown }).__bd;
-    return mark === "c" || mark === "a" || mark === "n" || mark === "w";
+    return mark === "c" || mark === "h" || mark === "w";
 }
 
 export function protocolMark(params: unknown): ProtocolMark | null {
@@ -73,10 +78,22 @@ export function readSceneMessage(data: ServerChatRoomMessage | undefined, self: 
         from: data.Sender,
         target,
         params: readScenePayload(data.Dictionary),
+        node: readSceneNode(data.Dictionary),
     };
 }
 
-export function buildScenePacket(text: string, target: number): ServerChatRoomMessage | null {
+function readSceneNode(dictionary: ChatMessageDictionary | undefined): string {
+    if (!Array.isArray(dictionary)) return "";
+    for (const entry of dictionary) {
+        if (!entry || typeof entry !== "object") continue;
+        const record = entry as { Tag?: unknown; Text?: unknown };
+        if (record.Tag !== NODE_TAG || typeof record.Text !== "string") continue;
+        return record.Text.length <= NODE_ID_MAX ? record.Text : "";
+    }
+    return "";
+}
+
+export function buildScenePacket(text: string, target: number, node = ""): ServerChatRoomMessage | null {
     if (!Player || typeof Player.MemberNumber !== "number") return null;
     const packet: ServerChatRoomMessage = {
         Content: SCENE_MESSAGE,
@@ -86,6 +103,7 @@ export function buildScenePacket(text: string, target: number): ServerChatRoomMe
             { Tag: PAYLOAD_TAG, Text: text },
         ],
     };
+    if (node && node.length <= NODE_ID_MAX) packet.Dictionary!.push({ Tag: NODE_TAG, Text: node });
     if (target) packet.Target = target;
     return packet;
 }

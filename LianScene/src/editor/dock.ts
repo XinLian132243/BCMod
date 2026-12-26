@@ -62,9 +62,11 @@ const DOCK_STYLE = `
 .lse-tab{position:relative;margin:0;padding:6px 10px;border:1px solid rgba(255,255,255,.16);border-radius:8px;background:#3a3a44;color:#ddd8d0;font:inherit;cursor:pointer;white-space:nowrap}
 .lse-tab.on{background:#7ee0d6;color:#102422;font-weight:600;border-color:transparent}
 .lse-tab.bad,.lse-tab.bad.on{color:#ff7a7a}
-.lse-gear{margin-left:auto;width:28px;height:28px;padding:0;border:1px solid rgba(255,255,255,.18);border-radius:7px;background:transparent;color:#c8c2b8;display:grid;place-items:center;cursor:pointer}
-.lse-gear:hover{background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.28)}
-.lse-gear svg{width:16px;height:16px;display:block}
+.lse-gear,.lse-close{width:28px;height:28px;padding:0;border:1px solid rgba(255,255,255,.18);border-radius:7px;background:transparent;color:#c8c2b8;display:grid;place-items:center;cursor:pointer}
+.lse-gear{flex:0 0 auto;width:30px;height:30px}
+.lse-close{margin-left:auto}
+.lse-gear:hover,.lse-close:hover{background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.28)}
+.lse-gear svg,.lse-close svg{width:16px;height:16px;display:block}
 .lse-dot{position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:#e23b3b;box-shadow:0 0 0 2px #16161a;pointer-events:none}
 .lse-handle .lse-dot{top:4px;right:2px}
 .lse-asset{display:flex;align-items:center;gap:6px;padding:4px 2px;border-radius:7px}
@@ -207,6 +209,8 @@ export class PlayDock {
             if (!list) this.setHot(null);
         }
         this.paintOpen();
+        this.close.title = t("ui.close");
+        this.close.setAttribute("aria-label", t("ui.close"));
     }
 
     place(rect: DOMRect | null): void {
