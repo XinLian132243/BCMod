@@ -8,7 +8,7 @@ const raw = json as unknown as { id: string; nodes: unknown[] }[];
 
 // 测试里范例脚本按普通模块加载，拿不到正文，这里换成一段占位正文。
 const scripts = [{ id: "count", source: "function onClick() { LSPlayer.getData('count'); }" }];
-// 范例图片随仓库提交。vite 的 glob 列出目录里实有的文件。
+// vite 的 glob 列出范例图片目录里实有的文件。目录可以是空的。
 const files = Object.keys((import.meta as unknown as { glob(pattern: string): Record<string, unknown> }).glob("../../../docs/samples/nodes/assets/*"));
 
 describe("节点范例", () => {

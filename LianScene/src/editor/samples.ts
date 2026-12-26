@@ -4,8 +4,8 @@ import { useEnglish } from "../locale";
 import { parseFavorite, type Favorite } from "./favorites";
 
 /**
- * 官方节点范例。文件在 docs/samples/nodes/samples.json，图片在同目录的 assets 下，
- * 跟着仓库发到 GitHub Pages。资产里的相对网址按这个地址补全。
+ * 官方节点范例。文件在 docs/samples/nodes/samples.json，图片在同目录的 assets 下。
+ * 资产里的相对网址按这个地址补全。
  */
 export const SAMPLE_BASE = "https://xinlian132243.github.io/BCMod/LianScene/docs/samples/nodes/";
 

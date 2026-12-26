@@ -659,7 +659,7 @@ export const messages = {
     "fav.keepItems": { zh: "收藏移到上一层", en: "Move favorites up" },
     "fav.tabSamples": { zh: "范例", en: "Samples" },
     "fav.samplesTitle": { zh: "官方范例", en: "Official samples" },
-    "fav.samplesNote": { zh: "随扩展发布的节点范例，图片从 GitHub Pages 下载。范例不能直接改，先存进我的收藏再改。", en: "Node samples shipped with the extension. Images load from GitHub Pages. Save a sample to your favorites to edit it." },
+    "fav.samplesNote": { zh: "随扩展发布的节点范例。范例不能直接改，先存进我的收藏再改。", en: "Node samples shipped with the extension. Save a sample to your favorites to edit it." },
     "fav.noSamples": { zh: "没有可用的范例。", en: "No samples available." },
     "fav.keepSample": { zh: "存进我的收藏", en: "Save to my favorites" },
     "fav.sampleKept": { zh: "已存进我的收藏。", en: "Saved to your favorites." },
