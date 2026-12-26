@@ -577,6 +577,26 @@ export class SceneWorld {
         return this.modelStates.some((job) => job.needed && job.state !== "ready");
     }
 
+    /** 背景图的宽高比。背景模式新建物品时用它把默认大小换成画面上的正方形。图还没到时当 1。 */
+    flatAspect(data: SceneData | null): number {
+        const sheet = data?.nodes.find((node) => node.kind === "sheet" && node.url.trim());
+        if (!sheet) return 1;
+        const image = this.images.current(sheet.url, sheet.name?.trim() || "背景图")?.image as { width?: number; height?: number } | undefined;
+        const w = image?.width ?? 0;
+        const h = image?.height ?? 0;
+        return w > 1 && h > 1 ? w / h : 1;
+    }
+
+    /** 背景模式新建物品用：背景宽高比，加上这张图自己的宽高比（已下到时）。 */
+    flatShape(data: SceneData | null, url = ""): { aspect: number; image?: number } {
+        const shape: { aspect: number; image?: number } = { aspect: this.flatAspect(data) };
+        const clean = url.trim();
+        if (!clean) return shape;
+        const image = this.images.current(clean, clean)?.image as { width?: number; height?: number } | undefined;
+        if (image?.width && image.height && image.width > 1 && image.height > 1) shape.image = image.width / image.height;
+        return shape;
+    }
+
     /** 按原图比例画出 2D 背景。背景图还没下到时返回 null。 */
     paintFlat(data: SceneData): HTMLCanvasElement | HTMLImageElement | null {
         this.shaderLabels.clear();
@@ -1387,16 +1407,27 @@ export class SceneWorld {
         this.goalRing.visible = true;
     }
 
+    /** 描边画布是复用的同一个对象。换了画布，或者同一画布重画过，都要重新上传，不然显示的是旧姿势的轮廓。 */
+    private syncOutlineTexture(texture: CanvasTexture, outline: HTMLCanvasElement, hotspot: ImageHotspot): void {
+        const version = hotspot.outlineVersion;
+        const known = texture.userData.outlineVersion as number | undefined;
+        const sizeKey = `${outline.width}x${outline.height}`;
+        if (texture.image === outline && known === version && texture.userData.outlineSize === sizeKey) return;
+        // 尺寸变了时 three 不会重新分配显存，只能丢掉旧的 GPU 贴图。
+        if (texture.userData.outlineSize && texture.userData.outlineSize !== sizeKey) texture.dispose();
+        texture.image = outline;
+        texture.userData.outlineVersion = version;
+        texture.userData.outlineSize = sizeKey;
+        texture.needsUpdate = true;
+    }
+
     private showFocus(member: number): void {
         const slot = this.portraits.get(member);
         if (!slot) return;
         slot.hotspot.bind(slot.scratch, slot.updated);
         const outline = slot.hotspot.outline();
         if (!outline) return;
-        if (this.focusTexture.image !== outline) {
-            this.focusTexture.image = outline;
-            this.focusTexture.needsUpdate = true;
-        }
+        this.syncOutlineTexture(this.focusTexture, outline, slot.hotspot);
         this.focusOutline.position.copy(slot.mesh.position);
         this.focusOutline.quaternion.copy(slot.mesh.quaternion);
         this.focusOutline.scale.copy(slot.mesh.scale);
@@ -1414,10 +1445,7 @@ export class SceneWorld {
             this.entityHotspot.bind(mask, this.entityStamp(node, mask));
             const outline = this.entityHotspot.outline();
             if (!outline) return;
-            if (this.entityTexture.image !== outline) {
-                this.entityTexture.image = outline;
-                this.entityTexture.needsUpdate = true;
-            }
+            this.syncOutlineTexture(this.entityTexture, outline, this.entityHotspot);
             if (this.entityOutline.geometry !== body.geometry) this.entityOutline.geometry = body.geometry;
             body.updateWorldMatrix(true, false);
             this.entityOutline.matrix.copy(body.matrixWorld);
@@ -1457,21 +1485,24 @@ export class SceneWorld {
         return mask.width * 10000 + mask.height + (node.kind === "text" ? (node.textStyle?.text.length ?? 0) : this.images.revision);
     }
 
-    entityOutlineCanvas(node: SceneNode): HTMLCanvasElement | null {
+    /** flatAspect 是背景图宽高比。背景模式下节点大小按背景图归一，文字要乘上它才是真实比例。 */
+    entityOutlineCanvas(node: SceneNode, flatAspect?: number): HTMLCanvasElement | null {
         const mask = node.kind === "text"
-            ? this.textMask(node)
+            ? this.textMask(node, flatAspect)
             : this.imageMask(node.url);
         if (!mask) return null;
         this.entityHotspot.bind(mask, this.entityStamp(node, mask));
         return this.entityHotspot.outline();
     }
 
-    private textMask(node: SceneNode): HTMLCanvasElement | null {
-        const obj = this.nodes.get(node.id);
-        const live = obj?.userData.textCanvas as HTMLCanvasElement | undefined;
-        if (live && live.width > 0) return live;
+    private textMask(node: SceneNode, flatAspect?: number): HTMLCanvasElement | null {
+        if (flatAspect == null) {
+            const obj = this.nodes.get(node.id);
+            const live = obj?.userData.textCanvas as HTMLCanvasElement | undefined;
+            if (live && live.width > 0) return live;
+        }
         const canvas = this.entityMask;
-        drawTextPlate(canvas, node.textStyle ?? defaultTextLook(), plateAspect(node.scale.x, node.scale.y));
+        drawTextPlate(canvas, node.textStyle ?? defaultTextLook(), plateAspect(node.scale.x * (flatAspect ?? 1), node.scale.y));
         return canvas.width > 0 ? canvas : null;
     }
 
@@ -1552,10 +1583,7 @@ export class SceneWorld {
         this.entityHotspot.bind(canvas, this.solidStamp);
         const outline = this.entityHotspot.outline();
         if (!outline) return;
-        if (this.entityTexture.image !== outline) {
-            this.entityTexture.image = outline;
-            this.entityTexture.needsUpdate = true;
-        }
+        this.syncOutlineTexture(this.entityTexture, outline, this.entityHotspot);
         const autoClear = this.renderer.autoClear;
         this.renderer.autoClear = false;
         this.renderer.render(this.overlayScene, this.overlayCamera);
@@ -1719,13 +1747,18 @@ export class SceneWorld {
         return null;
     }
 
-    pickNode(ndcX: number, ndcY: number): string | null {
+    /** accept 拒绝的节点当作不存在，点击穿过它找后面的节点。 */
+    pickNode(ndcX: number, ndcY: number, accept?: (id: string) => boolean): string | null {
         this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
         const hits = this.raycaster.intersectObjects(this.content.children, true);
         for (const hit of hits) {
             let obj: Object3D | null = hit.object;
             while (obj) {
-                if (typeof obj.userData.nodeId === "string") return obj.userData.nodeId;
+                const id = obj.userData.nodeId;
+                if (typeof id === "string") {
+                    if (!accept || accept(id)) return id;
+                    break;
+                }
                 obj = obj.parent;
             }
         }

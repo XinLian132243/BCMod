@@ -1358,7 +1358,7 @@ export class SceneEditSession {
             return;
         }
         this.checkpoint(null);
-        const node = newNode(kind, url, role, this.draft.mode);
+        const node = newNode(kind, url, role, this.draft.mode, this.world.flatShape(this.draft, url));
         this.nameNode(node);
         this.draft.nodes.push(node);
         this.select(node.id);
@@ -1684,7 +1684,7 @@ export class SceneEditSession {
             return;
         }
         this.checkpoint(null);
-        const node = newText(this.draft.mode);
+        const node = newText(this.draft.mode, this.world.flatShape(this.draft));
         this.nameNode(node);
         node.textStyle = normalizeTextLook({ ...(node.textStyle ?? {}), text });
         this.draft.nodes.push(node);

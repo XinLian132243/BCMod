@@ -54,6 +54,8 @@ export class FlatBoard {
         begin?(): void;
         end?(): void;
         refuse?(): void;
+        /** 返回假的节点点不中，也拖不动。个人编辑时只放行自己的节点。 */
+        pickable?(id: string): boolean;
     }) {
         this.root.className = "lse-flat";
         this.canvas.className = "lse-flat-canvas";
@@ -215,6 +217,7 @@ export class FlatBoard {
         for (let i = scene.nodes.length - 1; i >= 0; i--) {
             const node = scene.nodes[i];
             if (!node || !isPlaced(node)) continue;
+            if (this.actions.pickable && !this.actions.pickable(node.id)) continue;
             const place = this.screenPlace(node, this.fit);
             const local = toLocal(x, y, place);
             if (Math.abs(local.x) <= place.w / 2 && Math.abs(local.y) <= place.h / 2) return node;

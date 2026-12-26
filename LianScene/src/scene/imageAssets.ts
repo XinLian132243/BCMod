@@ -27,9 +27,14 @@ interface ImageJob {
     state: ImageAssetState | "idle";
     texture: Texture | null;
     token: number;
+    /** 这一轮已经自动重下了几次。 */
+    tries: number;
     needed: boolean;
     waiters: ((texture: Texture) => void)[];
 }
+
+/** 下载失败后自动重下的等待时间（毫秒）。用完才算失败。 */
+const AUTO_RETRY = [1500, 4000, 10000];
 
 /** 房间里的图片统一在这里下载。没下完时画面用占位图，下完再换成这张。 */
 export class ImageLibrary {
@@ -168,6 +173,7 @@ export class ImageLibrary {
             state: "idle",
             texture: null,
             token: 0,
+            tries: 0,
             needed: false,
             waiters: [],
         };
@@ -179,7 +185,9 @@ export class ImageLibrary {
         return this.jobs.find((job) => sameAsset(job.url, url));
     }
 
-    private start(job: ImageJob): void {
+    /** auto 为真时是失败后的自动重下，保留已用的次数；手动重下或新任务从头计数。 */
+    private start(job: ImageJob, auto = false): void {
+        if (!auto) job.tries = 0;
         if (!mayDownload(job.url)) {
             if (job.state !== "blocked") {
                 job.state = "blocked";
@@ -197,6 +205,7 @@ export class ImageLibrary {
             if (!imageReady(texture)) {
                 texture.dispose();
                 job.state = "failed";
+                this.revision += 1;
                 return;
             }
             texture.colorSpace = SRGBColorSpace;
@@ -209,6 +218,15 @@ export class ImageLibrary {
             for (const apply of waiters) apply(texture);
         }, undefined, () => {
             if (token !== job.token) return;
+            // 网络抖动或服务器一时忙时自动再下，几次都不行才标失败。
+            if (job.tries < AUTO_RETRY.length) {
+                const wait = AUTO_RETRY[job.tries]!;
+                job.tries += 1;
+                window.setTimeout(() => {
+                    if (token === job.token && job.needed) this.start(job, true);
+                }, wait);
+                return;
+            }
             job.state = "failed";
             this.revision += 1;
         });

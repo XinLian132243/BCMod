@@ -5,6 +5,7 @@ import { PersonalEditSession } from "./editor/personalSession";
 import { modeOf } from "./scene/modes";
 import { FlatView } from "./scene/flatView";
 import { SceneWorld } from "./scene/world";
+import { ImageHotspot } from "./scene/hotspot";
 import { cloneBook } from "./document/book";
 import { fullBookHash } from "./document/hash";
 import { scriptPointer, ScriptResolveCache } from "./document/scripts";
@@ -324,6 +325,7 @@ export class SceneApp {
             begin: () => { if (!this.personalEditing) this.session.beginFlat(); },
             end: () => { if (this.personalEditing) this.personal.endFlat(); else this.session.endFlat(); },
             refuse: () => this.personalEditing ? false : this.session.refuseUrlEdit(),
+            pickable: (id) => !this.personalEditing || isMineId(id),
         });
         this.bindPointers();
     }
@@ -517,11 +519,10 @@ export class SceneApp {
         if (this.classic || this.busyEdit() || CurrentScreen !== "ChatRoom" || !ChatRoomCharacterViewIsActive()) return;
         const scene = this.viewScene();
         if (!scene || modeOf(scene.mode).ownsView) return;
-        const point = flatPoint();
-        const id = point && !this.flatHitsPerson() ? this.world.pickFlatEntity(point.u, point.v, scene.nodes) : null;
-        const node = id ? scene.nodes.find((item) => item.id === id) : undefined;
-        const hoverId = node && scriptPointer(node.scriptSource ?? "") ? node.id : null;
-        this.flat.paintHover(scene, hoverId, hoverId && node ? this.world.entityOutlineCanvas(node) : null);
+        const point = this.flat.picturePoint(MouseX, MouseY);
+        const hoverId = point ? this.pickFlatScript(scene, point) : null;
+        const node = hoverId ? scene.nodes.find((item) => item.id === hoverId) : undefined;
+        this.flat.paintHover(scene, hoverId, node && point ? this.world.entityOutlineCanvas(node, point.aspect) : null);
         this.world.gradeGame(scene);
         this.maybeAskRoomScripts(scene);
         this.play.tick(scene);
@@ -581,14 +582,25 @@ export class SceneApp {
     clickFlat(): boolean {
         if (!this.playingFlat()) return false;
         if (this.play.holdsClick()) return true;
-        if (this.flatHitsPerson()) return false;
         const scene = this.viewScene();
         if (!scene) return false;
-        const point = flatPoint();
+        const point = this.flat.picturePoint(MouseX, MouseY);
         if (!point) return false;
-        const id = this.world.pickFlatEntity(point.u, point.v, scene.nodes);
+        const id = this.pickFlatScript(scene, point);
         if (!id) return false;
         return this.play.trigger(scene, id);
+    }
+
+    /**
+     * 背景模式下光标指着的玩法物品。只看挂了可点脚本的图和文字，没脚本的装饰图不挡。
+     * 和角色重叠时按轮廓分：落在角色非透明像素上归角色，落在角色框里的透明处归物品。
+     */
+    private pickFlatScript(scene: SceneData, point: { u: number; v: number; aspect: number }): string | null {
+        const nodes = scene.nodes.filter((node) => scriptPointer(node.scriptSource ?? ""));
+        if (!nodes.length) return null;
+        const id = this.world.pickFlatEntity(point.u, point.v, nodes, point.aspect);
+        if (!id || flatPersonPixel()) return null;
+        return id;
     }
 
     /** 右键，或移动端长按，让自己走向光标下的地面。点在角色身上也照地面落点走。 */
@@ -1102,14 +1114,6 @@ export class SceneApp {
         return { x: u, y: 0, z: 0.82 };
     }
 
-    private flatHitsPerson(): boolean {
-        let hit = false;
-        ChatRoomCharacterViewLoopCharacters((_charIdx, charX, charY, space, zoom) => {
-            if (MouseIn(charX, charY, space, 1000 * zoom)) hit = true;
-        });
-        return hit;
-    }
-
     private bindPointers(): void {
         const main = () => document.getElementById("MainCanvas");
         const onMainDown = (event: PointerEvent) => {
@@ -1168,7 +1172,7 @@ export class SceneApp {
             const moved = Math.hypot(event.clientX - downX, event.clientY - downY) > 4;
             if (!this.busyEdit() || this.world.dragged || moved || this.world.takeGizmoClick()) return;
             const ndc = ndcFromElement(event, el);
-            const picked = this.world.pickNode(ndc.x, ndc.y);
+            const picked = this.world.pickNode(ndc.x, ndc.y, this.personalEditing ? isMineId : undefined);
             if (this.personalEditing) this.personal.select(picked);
             else this.session.select(picked);
         });
@@ -1202,9 +1206,47 @@ declare const MainCanvas: CanvasRenderingContext2D;
 declare function MouseIn(x: number, y: number, w: number, h: number): boolean;
 declare function ChatRoomCharacterViewLoopCharacters(loop: (charIdx: number, charX: number, charY: number, space: number, zoom: number) => void): void;
 
-function flatPoint(): { u: number; v: number } | null {
-    if (MouseX < 0 || MouseX >= 500 || MouseY < 0 || MouseY > 1000) return null;
-    return { u: MouseX / 500, v: MouseY / 1000 };
+const personHotspots = new WeakMap<Character, ImageHotspot>();
+
+/**
+ * 背景模式下光标是否压在某个角色的非透明像素上。
+ * 坐标换算照原作 DrawCharacter：立绘按 HeightRatio * Zoom 缩放，上方多出 CanvasUpperOverflow。
+ * 读不到像素时退回整个角色框，和原版点击范围一致。
+ */
+function flatPersonPixel(): boolean {
+    let hit = false;
+    ChatRoomCharacterViewLoopCharacters((charIdx, charX, charY, space, zoom) => {
+        if (hit || !MouseIn(charX, charY, space, 1000 * zoom)) return;
+        const character = ChatRoomCharacterDrawlist[charIdx];
+        const canvas = character?.Canvas;
+        if (!character || !(canvas instanceof HTMLCanvasElement) || canvas.width < 1 || canvas.height < 1) {
+            hit = true;
+            return;
+        }
+        // 聊天室里 DrawCharacter 总是裁顶：目标框 500*HR*Zoom × 1000*Zoom，源从 700 - YOffset/HR 起取 1000/HR 高。
+        const ratio = character.HeightRatio || 1;
+        const left = charX + CharacterAppearanceXOffset(character, ratio) * zoom;
+        let fx = (MouseX - left) / (500 * ratio * zoom);
+        let fy = (MouseY - charY) / (1000 * zoom);
+        if (CharacterAppearsInverted(character)) {
+            fx = 1 - fx;
+            fy = 1 - fy;
+        }
+        const x = fx * canvas.width;
+        const y = CanvasUpperOverflow - CharacterAppearanceYOffset(character, ratio) / ratio + fy * (1000 / ratio);
+        let hotspot = personHotspots.get(character);
+        if (!hotspot) {
+            hotspot = new ImageHotspot();
+            personHotspots.set(character, hotspot);
+        }
+        hotspot.bind(canvas, portraitGeneration.get(character) ?? 0);
+        if (!hotspot.readable()) {
+            hit = true;
+            return;
+        }
+        hit = hotspot.hit(x / canvas.width, y / canvas.height, false);
+    });
+    return hit;
 }
 
 function ndcFromGame(): { x: number; y: number } | null {
@@ -1226,6 +1268,11 @@ function contentRect(): DOMRect | null {
     const rect = main.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return null;
     return rect;
+}
+
+/** 个人编辑草稿里，自己的节点 id 带 mine: 前缀。 */
+function isMineId(id: string): boolean {
+    return parseOwnedId(id)?.scope === "mine";
 }
 
 function scenePointer(): { x: number; y: number } | null {

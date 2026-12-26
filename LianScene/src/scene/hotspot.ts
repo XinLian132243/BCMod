@@ -12,6 +12,12 @@ export class ImageHotspot {
     private outlineStamp = Number.NaN;
     private outlineColor = "";
     private outlineWidth = 0;
+    private drawn = 0;
+
+    /** 描边画布会复用同一个对象。每重画一次这个数加一，贴图靠它判断要不要重新上传。 */
+    get outlineVersion(): number {
+        return this.drawn;
+    }
 
     /** stamp 变了才重新读像素。同一张画布内容更新时把 stamp 加上去。 */
     bind(source: HTMLCanvasElement, stamp: number): void {
@@ -21,6 +27,11 @@ export class ImageHotspot {
         this.alpha = null;
         this.outlineCanvas = null;
         this.read();
+    }
+
+    /** 读到了像素。跨域或 WebGL 画布读不到时为假，调用方要自己退回整框判定。 */
+    readable(): boolean {
+        return Boolean(this.alpha && this.width > 0 && this.height > 0);
     }
 
     /** u、v 是 0 到 1。flipY 为真时，v=1 对应画布顶部，和 Three 平面一致。 */
@@ -58,6 +69,7 @@ export class ImageHotspot {
             image.data[at + 3] = 255;
         }
         ctx.putImageData(image, 0, 0);
+        this.drawn += 1;
         this.outlineCanvas = canvas;
         this.outlineStamp = this.stamp;
         this.outlineColor = color;

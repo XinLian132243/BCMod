@@ -154,6 +154,7 @@ export function mergeRoomEditScene(room: SceneData, book: RoomBook): SceneData {
 
 /** 个人编辑时，自己的分享节点用 mine: 前缀，方便和房间节点分开。 */
 export function mergePersonalScene(room: SceneData, book: RoomBook, mine: { assets: SceneAsset[]; share: import("../types").OwnedNode[] }): SceneData {
+    // 场景照常全量绘制，只把自己的分享换成 mine: 版本。列表和点选另行只放行 mine: 节点。
     const next = mergePlayScene(room, book);
     const self = typeof Player !== "undefined" ? Player.MemberNumber : 0;
     next.nodes = next.nodes.filter((node) => !node.id.startsWith(`share:${self}:`));

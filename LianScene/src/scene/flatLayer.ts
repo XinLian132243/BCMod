@@ -65,7 +65,7 @@ export class FlatLayer {
         this.scene.add(this.plate(sheet, map, images, 0, size, noteShader));
         overlays.forEach((node, index) => {
             const texture = node.kind === "text"
-                ? this.textMap(node)
+                ? this.textMap(node, size)
                 : node.url.trim() ? images.current(node.url, node.name?.trim() || "图片") ?? images.white : images.white;
             this.scene.add(this.plate(node, texture, images, index + 1, size, noteShader));
         });
@@ -92,9 +92,10 @@ export class FlatLayer {
         return this.canvas;
     }
 
-    private textMap(node: SceneNode): CanvasTexture {
+    /** 节点大小按背景图归一。排字要用画面上的真实宽高比，不然字会被压扁。 */
+    private textMap(node: SceneNode, frame: { w: number; h: number }): CanvasTexture {
         const canvas = document.createElement("canvas");
-        drawTextPlate(canvas, node.textStyle ?? defaultTextLook(), plateAspect(node.scale.x, node.scale.y));
+        drawTextPlate(canvas, node.textStyle ?? defaultTextLook(), plateAspect(node.scale.x * frame.w, node.scale.y * frame.h));
         const texture = new CanvasTexture(canvas);
         texture.colorSpace = SRGBColorSpace;
         texture.generateMipmaps = false;

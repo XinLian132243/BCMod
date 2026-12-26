@@ -20,7 +20,7 @@ import {
     type Vec3,
 } from "../types";
 
-export function newNode(kind: NodeKind, url: string, role: NodeRole, mode?: SceneMode): SceneNode {
+export function newNode(kind: NodeKind, url: string, role: NodeRole, mode?: SceneMode, flat?: FlatShape): SceneNode {
     const node: SceneNode = {
         id: newGuid(),
         kind,
@@ -51,7 +51,7 @@ export function newNode(kind: NodeKind, url: string, role: NodeRole, mode?: Scen
         node.distance = 0;
         node.angle = Math.PI / 6;
     }
-    applyModeDefaults(node, mode);
+    applyModeDefaults(node, mode, flat);
     return node;
 }
 
@@ -70,28 +70,39 @@ export function newPost(): SceneNode {
     return node;
 }
 
-export function newText(mode?: SceneMode): SceneNode {
+export function newText(mode?: SceneMode, flat?: FlatShape): SceneNode {
     const node = newNode("text", "", "prop");
     node.position.y = 1.1;
     node.scale = { x: 1.8, y: 0.7, z: 1 };
     node.facing = "camera";
-    applyModeDefaults(node, mode);
+    applyModeDefaults(node, mode, flat);
     return node;
 }
 
+/**
+ * 背景模式新建时用的比例。节点宽高按背景图归一，宽背景上同样的数会变扁，所以要除掉背景宽高比。
+ * aspect 是背景图宽 / 高，image 是图片自身宽 / 高（还没下到时不填）。
+ */
+export interface FlatShape {
+    aspect: number;
+    image?: number;
+}
+
 /** 按场景模式补新建节点的位置、大小和朝向。固定视角的图片默认面向相机。 */
-function applyModeDefaults(node: SceneNode, mode?: SceneMode): void {
+function applyModeDefaults(node: SceneNode, mode?: SceneMode, flat?: FlatShape): void {
     if (!mode) return;
     const profile = modeOf(mode);
+    const aspect = flat && Number.isFinite(flat.aspect) && flat.aspect > 0 ? flat.aspect : 1;
     if (profile.flatEdit && node.kind === "image") {
+        const own = flat?.image && Number.isFinite(flat.image) && flat.image > 0 ? flat.image : 1;
         node.position = { x: 0.5, y: 0.5, z: 0 };
-        node.scale = { x: 0.25, y: 0.25, z: 1 };
+        node.scale = { x: Math.min(0.9, 0.25 * own / aspect), y: 0.25, z: 1 };
         node.role = "prop";
     }
     if (profile.flatEdit && node.kind === "text") {
         node.position = { x: 0.5, y: 0.5, z: 0 };
         node.rotation = { x: 0, y: 0, z: 0 };
-        node.scale = { x: 0.46, y: 0.16, z: 1 };
+        node.scale = { x: Math.min(0.9, 0.46 / aspect), y: 0.16, z: 1 };
         node.facing = "plane";
     }
     if (mode === "fixed" && node.kind === "image") node.facing = "camera";

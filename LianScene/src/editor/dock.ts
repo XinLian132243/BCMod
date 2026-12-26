@@ -46,7 +46,7 @@ export interface DockState {
 }
 
 const DOCK_STYLE = `
-.lse-dock{position:fixed;z-index:100000;display:flex;flex-direction:row;align-items:center;gap:6px;color:#ece8e1;font:13px/1.4 "Segoe UI",sans-serif}
+.lse-dock{position:fixed;z-index:35;display:flex;flex-direction:row;align-items:center;gap:6px;color:#ece8e1;font:13px/1.4 "Segoe UI",sans-serif}
 .lse-dock *{box-sizing:border-box}
 .lse-rail{position:relative;display:flex;flex-direction:column;align-items:flex-end}
 .lse-handle{position:relative;width:14px;height:32px;padding:0;border:1px solid rgba(255,255,255,.16);border-right:0;border-radius:7px 0 0 7px;background:rgba(22,22,26,.92);display:grid;place-items:center;cursor:pointer}

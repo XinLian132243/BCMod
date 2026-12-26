@@ -33,6 +33,7 @@ export class FlatView {
             begin?(): void;
             end?(): void;
             refuse?(): void;
+            pickable?(id: string): boolean;
         },
     ) {
         this.board = new FlatBoard(actions);

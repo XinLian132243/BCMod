@@ -259,7 +259,7 @@ export class PersonalEditSession {
         if (!this.canAdd(kind)) return;
         const asset = this.ensureAsset(kind, url, "", "repeat", "");
         if (!asset) return;
-        const node = newNode(kind, url, role, this.room?.mode);
+        const node = newNode(kind, url, role, this.room?.mode, this.world.flatShape(this.room, url));
         node.asset = asset.id;
         node.name = nextNodeName(this.draft?.nodes ?? [], kind);
         this.pushNode(node);
@@ -274,7 +274,7 @@ export class PersonalEditSession {
 
     private addText(text: string): void {
         if (!this.canAdd("text")) return;
-        const node = newText(this.room?.mode);
+        const node = newText(this.room?.mode, this.world.flatShape(this.room));
         node.textStyle = { ...defaultTextLook(), text: text.slice(0, 200) };
         node.name = nextNodeName(this.draft?.nodes ?? [], "text");
         this.pushNode(node);

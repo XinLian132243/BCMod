@@ -717,10 +717,35 @@ function gameRoot() {
     rootCache = new URL("./", document.baseURI).href;
     return rootCache;
 }
-/** 相对路径补成当前站点上的完整地址。已经是网址的保持原样。 */
+const GAME_HOSTS = /(^|\.)(bondageprojects\.elementfx\.com|bondage-europe\.com|bondageprojects\.com|bondage-asia\.com)$/i;
+// 例：/R120/BondageClub/Backgrounds/X.jpg、/club/R121/Assets/...；版本目录和资源目录之间可以隔几层。
+const GAME_PATH = /\/R\d+[^/]*\/(?:[^/]+\/)*?((?:Backgrounds|Assets|Icons|Screens|Audio)\/.+)$/;
+/**
+ * 原作资源的完整地址换回游戏目录下的相对路径。
+ * 别的镜像站、旧版本号目录存下的地址，在别人那里会跨域或已经下线，换成相对路径后都从当前站点下。
+ * 不是原作资源时返回 null。
+ */
+function gamePath(url) {
+    const clean = url.trim();
+    if (!/^https?:/i.test(clean))
+        return null;
+    try {
+        const parsed = new URL(clean);
+        if (!GAME_HOSTS.test(parsed.hostname))
+            return null;
+        const match = GAME_PATH.exec(parsed.pathname);
+        return match ? `${match[1]}${parsed.search}` : null;
+    }
+    catch {
+        return null;
+    }
+}
+/** 相对路径补成当前站点上的完整地址。原作资源的完整地址也改到当前站点，其余网址保持原样。 */
 function onlineAsset(path) {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(path))
-        return path;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(path)) {
+        const game = gamePath(path);
+        return game ? new URL(game, gameRoot()).href : path;
+    }
     return new URL(path.replace(/^\.\//, ""), gameRoot()).href;
 }
 function assetPath(url) {
@@ -1744,7 +1769,7 @@ function registerPreferenceScreen() {
 }
 
 const DOCK_STYLE = `
-.lse-dock{position:fixed;z-index:100000;display:flex;flex-direction:row;align-items:center;gap:6px;color:#ece8e1;font:13px/1.4 "Segoe UI",sans-serif}
+.lse-dock{position:fixed;z-index:35;display:flex;flex-direction:row;align-items:center;gap:6px;color:#ece8e1;font:13px/1.4 "Segoe UI",sans-serif}
 .lse-dock *{box-sizing:border-box}
 .lse-rail{position:relative;display:flex;flex-direction:column;align-items:flex-end}
 .lse-handle{position:relative;width:14px;height:32px;padding:0;border:1px solid rgba(255,255,255,.16);border-right:0;border-radius:7px 0 0 7px;background:rgba(22,22,26,.92);display:grid;place-items:center;cursor:pointer}
@@ -43310,7 +43335,7 @@ function nodesForMode(mode, nodes) {
     });
 }
 
-function newNode(kind, url, role, mode) {
+function newNode(kind, url, role, mode, flat) {
     const node = {
         id: newGuid(),
         kind,
@@ -43344,7 +43369,7 @@ function newNode(kind, url, role, mode) {
         node.distance = 0;
         node.angle = Math.PI / 6;
     }
-    applyModeDefaults(node, mode);
+    applyModeDefaults(node, mode, flat);
     return node;
 }
 function newMesh(shape, role, mode) {
@@ -43360,28 +43385,30 @@ function newPost() {
     node.maps = POST_DEFAULTS.map((item) => ({ ...item, value: item.value ? [...item.value] : undefined }));
     return node;
 }
-function newText(mode) {
+function newText(mode, flat) {
     const node = newNode("text", "", "prop");
     node.position.y = 1.1;
     node.scale = { x: 1.8, y: 0.7, z: 1 };
     node.facing = "camera";
-    applyModeDefaults(node, mode);
+    applyModeDefaults(node, mode, flat);
     return node;
 }
 /** 按场景模式补新建节点的位置、大小和朝向。固定视角的图片默认面向相机。 */
-function applyModeDefaults(node, mode) {
+function applyModeDefaults(node, mode, flat) {
     if (!mode)
         return;
     const profile = modeOf(mode);
+    const aspect = flat && Number.isFinite(flat.aspect) && flat.aspect > 0 ? flat.aspect : 1;
     if (profile.flatEdit && node.kind === "image") {
+        const own = flat?.image && Number.isFinite(flat.image) && flat.image > 0 ? flat.image : 1;
         node.position = { x: 0.5, y: 0.5, z: 0 };
-        node.scale = { x: 0.25, y: 0.25, z: 1 };
+        node.scale = { x: Math.min(0.9, 0.25 * own / aspect), y: 0.25, z: 1 };
         node.role = "prop";
     }
     if (profile.flatEdit && node.kind === "text") {
         node.position = { x: 0.5, y: 0.5, z: 0 };
         node.rotation = { x: 0, y: 0, z: 0 };
-        node.scale = { x: 0.46, y: 0.16, z: 1 };
+        node.scale = { x: Math.min(0.9, 0.46 / aspect), y: 0.16, z: 1 };
         node.facing = "plane";
     }
     if (mode === "fixed" && node.kind === "image")
@@ -52153,6 +52180,7 @@ function mergeRoomEditScene(room, book) {
 }
 /** 个人编辑时，自己的分享节点用 mine: 前缀，方便和房间节点分开。 */
 function mergePersonalScene(room, book, mine) {
+    // 场景照常全量绘制，只把自己的分享换成 mine: 版本。列表和点选另行只放行 mine: 节点。
     const next = mergePlayScene(room, book);
     const self = typeof Player !== "undefined" ? Player.MemberNumber : 0;
     next.nodes = next.nodes.filter((node) => !node.id.startsWith(`share:${self}:`));
@@ -54388,7 +54416,7 @@ class SceneEditSession {
             return;
         }
         this.checkpoint(null);
-        const node = newNode(kind, url, role, this.draft.mode);
+        const node = newNode(kind, url, role, this.draft.mode, this.world.flatShape(this.draft, url));
         this.nameNode(node);
         this.draft.nodes.push(node);
         this.select(node.id);
@@ -54730,7 +54758,7 @@ class SceneEditSession {
             return;
         }
         this.checkpoint(null);
-        const node = newText(this.draft.mode);
+        const node = newText(this.draft.mode, this.world.flatShape(this.draft));
         this.nameNode(node);
         node.textStyle = normalizeTextLook({ ...(node.textStyle ?? {}), text });
         this.draft.nodes.push(node);
@@ -55308,7 +55336,7 @@ class PersonalEditSession {
         const asset = this.ensureAsset(kind, url, "", "repeat", "");
         if (!asset)
             return;
-        const node = newNode(kind, url, role, this.room?.mode);
+        const node = newNode(kind, url, role, this.room?.mode, this.world.flatShape(this.room, url));
         node.asset = asset.id;
         node.name = nextNodeName(this.draft?.nodes ?? [], kind);
         this.pushNode(node);
@@ -55323,7 +55351,7 @@ class PersonalEditSession {
     addText(text) {
         if (!this.canAdd("text"))
             return;
-        const node = newText(this.room?.mode);
+        const node = newText(this.room?.mode, this.world.flatShape(this.room));
         node.textStyle = { ...defaultTextLook(), text: text.slice(0, 200) };
         node.name = nextNodeName(this.draft?.nodes ?? [], "text");
         this.pushNode(node);
@@ -55703,6 +55731,8 @@ class FlatBoard {
         for (let i = scene.nodes.length - 1; i >= 0; i--) {
             const node = scene.nodes[i];
             if (!node || !isPlaced(node))
+                continue;
+            if (this.actions.pickable && !this.actions.pickable(node.id))
                 continue;
             const place = this.screenPlace(node, this.fit);
             const local = toLocal(x, y, place);
@@ -62351,6 +62381,8 @@ function addPrimitiveAttributes( geometry, primitiveDef, parser ) {
 
 }
 
+/** 下载失败后自动重下的等待时间（毫秒）。用完才算失败。 */
+const AUTO_RETRY = [1500, 4000, 10000];
 /** 房间里的图片统一在这里下载。没下完时画面用占位图，下完再换成这张。 */
 class ImageLibrary {
     blank;
@@ -62488,6 +62520,7 @@ class ImageLibrary {
             state: "idle",
             texture: null,
             token: 0,
+            tries: 0,
             needed: false,
             waiters: [],
         };
@@ -62497,7 +62530,10 @@ class ImageLibrary {
     find(url) {
         return this.jobs.find((job) => sameAsset(job.url, url));
     }
-    start(job) {
+    /** auto 为真时是失败后的自动重下，保留已用的次数；手动重下或新任务从头计数。 */
+    start(job, auto = false) {
+        if (!auto)
+            job.tries = 0;
         if (!mayDownload(job.url)) {
             if (job.state !== "blocked") {
                 job.state = "blocked";
@@ -62515,6 +62551,7 @@ class ImageLibrary {
             if (!imageReady(texture)) {
                 texture.dispose();
                 job.state = "failed";
+                this.revision += 1;
                 return;
             }
             texture.colorSpace = SRGBColorSpace;
@@ -62530,6 +62567,16 @@ class ImageLibrary {
         }, undefined, () => {
             if (token !== job.token)
                 return;
+            // 网络抖动或服务器一时忙时自动再下，几次都不行才标失败。
+            if (job.tries < AUTO_RETRY.length) {
+                const wait = AUTO_RETRY[job.tries];
+                job.tries += 1;
+                window.setTimeout(() => {
+                    if (token === job.token && job.needed)
+                        this.start(job, true);
+                }, wait);
+                return;
+            }
             job.state = "failed";
             this.revision += 1;
         });
@@ -62617,6 +62664,11 @@ class ImageHotspot {
     outlineStamp = Number.NaN;
     outlineColor = "";
     outlineWidth = 0;
+    drawn = 0;
+    /** 描边画布会复用同一个对象。每重画一次这个数加一，贴图靠它判断要不要重新上传。 */
+    get outlineVersion() {
+        return this.drawn;
+    }
     /** stamp 变了才重新读像素。同一张画布内容更新时把 stamp 加上去。 */
     bind(source, stamp) {
         if (this.source === source && this.stamp === stamp && this.alpha && this.width === source.width && this.height === source.height)
@@ -62626,6 +62678,10 @@ class ImageHotspot {
         this.alpha = null;
         this.outlineCanvas = null;
         this.read();
+    }
+    /** 读到了像素。跨域或 WebGL 画布读不到时为假，调用方要自己退回整框判定。 */
+    readable() {
+        return Boolean(this.alpha && this.width > 0 && this.height > 0);
     }
     /** u、v 是 0 到 1。flipY 为真时，v=1 对应画布顶部，和 Three 平面一致。 */
     hit(u, v, flipY = true) {
@@ -62666,6 +62722,7 @@ class ImageHotspot {
             image.data[at + 3] = 255;
         }
         ctx.putImageData(image, 0, 0);
+        this.drawn += 1;
         this.outlineCanvas = canvas;
         this.outlineStamp = this.stamp;
         this.outlineColor = color;
@@ -62804,7 +62861,7 @@ class FlatLayer {
         this.scene.add(this.plate(sheet, map, images, 0, size, noteShader));
         overlays.forEach((node, index) => {
             const texture = node.kind === "text"
-                ? this.textMap(node)
+                ? this.textMap(node, size)
                 : node.url.trim() ? images.current(node.url, node.name?.trim() || "图片") ?? images.white : images.white;
             this.scene.add(this.plate(node, texture, images, index + 1, size, noteShader));
         });
@@ -62832,9 +62889,10 @@ class FlatLayer {
         this.key = key;
         return this.canvas;
     }
-    textMap(node) {
+    /** 节点大小按背景图归一。排字要用画面上的真实宽高比，不然字会被压扁。 */
+    textMap(node, frame) {
         const canvas = document.createElement("canvas");
-        drawTextPlate(canvas, node.textStyle ?? defaultTextLook(), plateAspect(node.scale.x, node.scale.y));
+        drawTextPlate(canvas, node.textStyle ?? defaultTextLook(), plateAspect(node.scale.x * frame.w, node.scale.y * frame.h));
         const texture = new CanvasTexture(canvas);
         texture.colorSpace = SRGBColorSpace;
         texture.generateMipmaps = false;
@@ -63432,6 +63490,27 @@ class SceneWorld {
         if (this.modelLoads.some((job) => job.generation === this.loadGeneration && job.state !== "ready"))
             return true;
         return this.modelStates.some((job) => job.needed && job.state !== "ready");
+    }
+    /** 背景图的宽高比。背景模式新建物品时用它把默认大小换成画面上的正方形。图还没到时当 1。 */
+    flatAspect(data) {
+        const sheet = data?.nodes.find((node) => node.kind === "sheet" && node.url.trim());
+        if (!sheet)
+            return 1;
+        const image = this.images.current(sheet.url, sheet.name?.trim() || "背景图")?.image;
+        const w = image?.width ?? 0;
+        const h = image?.height ?? 0;
+        return w > 1 && h > 1 ? w / h : 1;
+    }
+    /** 背景模式新建物品用：背景宽高比，加上这张图自己的宽高比（已下到时）。 */
+    flatShape(data, url = "") {
+        const shape = { aspect: this.flatAspect(data) };
+        const clean = url.trim();
+        if (!clean)
+            return shape;
+        const image = this.images.current(clean, clean)?.image;
+        if (image?.width && image.height && image.width > 1 && image.height > 1)
+            shape.image = image.width / image.height;
+        return shape;
     }
     /** 按原图比例画出 2D 背景。背景图还没下到时返回 null。 */
     paintFlat(data) {
@@ -64269,6 +64348,21 @@ class SceneWorld {
         this.goalRing.position.set(x1, GROUND_Y, z1);
         this.goalRing.visible = true;
     }
+    /** 描边画布是复用的同一个对象。换了画布，或者同一画布重画过，都要重新上传，不然显示的是旧姿势的轮廓。 */
+    syncOutlineTexture(texture, outline, hotspot) {
+        const version = hotspot.outlineVersion;
+        const known = texture.userData.outlineVersion;
+        const sizeKey = `${outline.width}x${outline.height}`;
+        if (texture.image === outline && known === version && texture.userData.outlineSize === sizeKey)
+            return;
+        // 尺寸变了时 three 不会重新分配显存，只能丢掉旧的 GPU 贴图。
+        if (texture.userData.outlineSize && texture.userData.outlineSize !== sizeKey)
+            texture.dispose();
+        texture.image = outline;
+        texture.userData.outlineVersion = version;
+        texture.userData.outlineSize = sizeKey;
+        texture.needsUpdate = true;
+    }
     showFocus(member) {
         const slot = this.portraits.get(member);
         if (!slot)
@@ -64277,10 +64371,7 @@ class SceneWorld {
         const outline = slot.hotspot.outline();
         if (!outline)
             return;
-        if (this.focusTexture.image !== outline) {
-            this.focusTexture.image = outline;
-            this.focusTexture.needsUpdate = true;
-        }
+        this.syncOutlineTexture(this.focusTexture, outline, slot.hotspot);
         this.focusOutline.position.copy(slot.mesh.position);
         this.focusOutline.quaternion.copy(slot.mesh.quaternion);
         this.focusOutline.scale.copy(slot.mesh.scale);
@@ -64301,10 +64392,7 @@ class SceneWorld {
             const outline = this.entityHotspot.outline();
             if (!outline)
                 return;
-            if (this.entityTexture.image !== outline) {
-                this.entityTexture.image = outline;
-                this.entityTexture.needsUpdate = true;
-            }
+            this.syncOutlineTexture(this.entityTexture, outline, this.entityHotspot);
             if (this.entityOutline.geometry !== body.geometry)
                 this.entityOutline.geometry = body.geometry;
             body.updateWorldMatrix(true, false);
@@ -64346,22 +64434,25 @@ class SceneWorld {
     entityStamp(node, mask) {
         return mask.width * 10000 + mask.height + (node.kind === "text" ? (node.textStyle?.text.length ?? 0) : this.images.revision);
     }
-    entityOutlineCanvas(node) {
+    /** flatAspect 是背景图宽高比。背景模式下节点大小按背景图归一，文字要乘上它才是真实比例。 */
+    entityOutlineCanvas(node, flatAspect) {
         const mask = node.kind === "text"
-            ? this.textMask(node)
+            ? this.textMask(node, flatAspect)
             : this.imageMask(node.url);
         if (!mask)
             return null;
         this.entityHotspot.bind(mask, this.entityStamp(node, mask));
         return this.entityHotspot.outline();
     }
-    textMask(node) {
-        const obj = this.nodes.get(node.id);
-        const live = obj?.userData.textCanvas;
-        if (live && live.width > 0)
-            return live;
+    textMask(node, flatAspect) {
+        if (flatAspect == null) {
+            const obj = this.nodes.get(node.id);
+            const live = obj?.userData.textCanvas;
+            if (live && live.width > 0)
+                return live;
+        }
         const canvas = this.entityMask;
-        drawTextPlate(canvas, node.textStyle ?? defaultTextLook(), plateAspect(node.scale.x, node.scale.y));
+        drawTextPlate(canvas, node.textStyle ?? defaultTextLook(), plateAspect(node.scale.x * (flatAspect ?? 1), node.scale.y));
         return canvas.width > 0 ? canvas : null;
     }
     imageMask(url) {
@@ -64454,10 +64545,7 @@ class SceneWorld {
         const outline = this.entityHotspot.outline();
         if (!outline)
             return;
-        if (this.entityTexture.image !== outline) {
-            this.entityTexture.image = outline;
-            this.entityTexture.needsUpdate = true;
-        }
+        this.syncOutlineTexture(this.entityTexture, outline, this.entityHotspot);
         const autoClear = this.renderer.autoClear;
         this.renderer.autoClear = false;
         this.renderer.render(this.overlayScene, this.overlayCamera);
@@ -64631,14 +64719,19 @@ class SceneWorld {
         }
         return null;
     }
-    pickNode(ndcX, ndcY) {
+    /** accept 拒绝的节点当作不存在，点击穿过它找后面的节点。 */
+    pickNode(ndcX, ndcY, accept) {
         this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
         const hits = this.raycaster.intersectObjects(this.content.children, true);
         for (const hit of hits) {
             let obj = hit.object;
             while (obj) {
-                if (typeof obj.userData.nodeId === "string")
-                    return obj.userData.nodeId;
+                const id = obj.userData.nodeId;
+                if (typeof id === "string") {
+                    if (!accept || accept(id))
+                        return id;
+                    break;
+                }
                 obj = obj.parent;
             }
         }
@@ -69606,6 +69699,7 @@ class SceneApp {
             else
                 this.session.endFlat(); },
             refuse: () => this.personalEditing ? false : this.session.refuseUrlEdit(),
+            pickable: (id) => !this.personalEditing || isMineId(id),
         });
         this.bindPointers();
     }
@@ -69812,11 +69906,10 @@ class SceneApp {
         const scene = this.viewScene();
         if (!scene || modeOf(scene.mode).ownsView)
             return;
-        const point = flatPoint();
-        const id = point && !this.flatHitsPerson() ? this.world.pickFlatEntity(point.u, point.v, scene.nodes) : null;
-        const node = id ? scene.nodes.find((item) => item.id === id) : undefined;
-        const hoverId = node && scriptPointer(node.scriptSource ?? "") ? node.id : null;
-        this.flat.paintHover(scene, hoverId, hoverId && node ? this.world.entityOutlineCanvas(node) : null);
+        const point = this.flat.picturePoint(MouseX, MouseY);
+        const hoverId = point ? this.pickFlatScript(scene, point) : null;
+        const node = hoverId ? scene.nodes.find((item) => item.id === hoverId) : undefined;
+        this.flat.paintHover(scene, hoverId, node && point ? this.world.entityOutlineCanvas(node, point.aspect) : null);
         this.world.gradeGame(scene);
         this.maybeAskRoomScripts(scene);
         this.play.tick(scene);
@@ -69882,18 +69975,29 @@ class SceneApp {
             return false;
         if (this.play.holdsClick())
             return true;
-        if (this.flatHitsPerson())
-            return false;
         const scene = this.viewScene();
         if (!scene)
             return false;
-        const point = flatPoint();
+        const point = this.flat.picturePoint(MouseX, MouseY);
         if (!point)
             return false;
-        const id = this.world.pickFlatEntity(point.u, point.v, scene.nodes);
+        const id = this.pickFlatScript(scene, point);
         if (!id)
             return false;
         return this.play.trigger(scene, id);
+    }
+    /**
+     * 背景模式下光标指着的玩法物品。只看挂了可点脚本的图和文字，没脚本的装饰图不挡。
+     * 和角色重叠时按轮廓分：落在角色非透明像素上归角色，落在角色框里的透明处归物品。
+     */
+    pickFlatScript(scene, point) {
+        const nodes = scene.nodes.filter((node) => scriptPointer(node.scriptSource ?? ""));
+        if (!nodes.length)
+            return null;
+        const id = this.world.pickFlatEntity(point.u, point.v, nodes, point.aspect);
+        if (!id || flatPersonPixel())
+            return null;
+        return id;
     }
     /** 右键，或移动端长按，让自己走向光标下的地面。点在角色身上也照地面落点走。 */
     moveSelf() {
@@ -70426,14 +70530,6 @@ class SceneApp {
         const u = (index + 0.5) / Math.max(1, roster.length);
         return { x: u, y: 0, z: 0.82 };
     }
-    flatHitsPerson() {
-        let hit = false;
-        ChatRoomCharacterViewLoopCharacters((_charIdx, charX, charY, space, zoom) => {
-            if (MouseIn(charX, charY, space, 1000 * zoom))
-                hit = true;
-        });
-        return hit;
-    }
     bindPointers() {
         const main = () => document.getElementById("MainCanvas");
         const onMainDown = (event) => {
@@ -70505,7 +70601,7 @@ class SceneApp {
             if (!this.busyEdit() || this.world.dragged || moved || this.world.takeGizmoClick())
                 return;
             const ndc = ndcFromElement(event, el);
-            const picked = this.world.pickNode(ndc.x, ndc.y);
+            const picked = this.world.pickNode(ndc.x, ndc.y, this.personalEditing ? isMineId : undefined);
             if (this.personalEditing)
                 this.personal.select(picked);
             else
@@ -70544,10 +70640,47 @@ class SceneApp {
         });
     }
 }
-function flatPoint() {
-    if (MouseX < 0 || MouseX >= 500 || MouseY < 0 || MouseY > 1000)
-        return null;
-    return { u: MouseX / 500, v: MouseY / 1000 };
+const personHotspots = new WeakMap();
+/**
+ * 背景模式下光标是否压在某个角色的非透明像素上。
+ * 坐标换算照原作 DrawCharacter：立绘按 HeightRatio * Zoom 缩放，上方多出 CanvasUpperOverflow。
+ * 读不到像素时退回整个角色框，和原版点击范围一致。
+ */
+function flatPersonPixel() {
+    let hit = false;
+    ChatRoomCharacterViewLoopCharacters((charIdx, charX, charY, space, zoom) => {
+        if (hit || !MouseIn(charX, charY, space, 1000 * zoom))
+            return;
+        const character = ChatRoomCharacterDrawlist[charIdx];
+        const canvas = character?.Canvas;
+        if (!character || !(canvas instanceof HTMLCanvasElement) || canvas.width < 1 || canvas.height < 1) {
+            hit = true;
+            return;
+        }
+        // 聊天室里 DrawCharacter 总是裁顶：目标框 500*HR*Zoom × 1000*Zoom，源从 700 - YOffset/HR 起取 1000/HR 高。
+        const ratio = character.HeightRatio || 1;
+        const left = charX + CharacterAppearanceXOffset(character, ratio) * zoom;
+        let fx = (MouseX - left) / (500 * ratio * zoom);
+        let fy = (MouseY - charY) / (1000 * zoom);
+        if (CharacterAppearsInverted(character)) {
+            fx = 1 - fx;
+            fy = 1 - fy;
+        }
+        const x = fx * canvas.width;
+        const y = CanvasUpperOverflow - CharacterAppearanceYOffset(character, ratio) / ratio + fy * (1000 / ratio);
+        let hotspot = personHotspots.get(character);
+        if (!hotspot) {
+            hotspot = new ImageHotspot();
+            personHotspots.set(character, hotspot);
+        }
+        hotspot.bind(canvas, portraitGeneration.get(character) ?? 0);
+        if (!hotspot.readable()) {
+            hit = true;
+            return;
+        }
+        hit = hotspot.hit(x / canvas.width, y / canvas.height, false);
+    });
+    return hit;
 }
 function ndcFromGame() {
     if (MouseX < 0 || MouseX >= 1000 || MouseY < 0 || MouseY > 1000)
@@ -70569,6 +70702,10 @@ function contentRect() {
     if (rect.width < 2 || rect.height < 2)
         return null;
     return rect;
+}
+/** 个人编辑草稿里，自己的节点 id 带 mine: 前缀。 */
+function isMineId(id) {
+    return parseOwnedId(id)?.scope === "mine";
 }
 function scenePointer() {
     const rect = contentRect();
