@@ -8,6 +8,7 @@ import { shareUpdateBytes } from "./packet";
 import { keepShareFields, localCharacterMap, readLianScene, writeShareLocal } from "./characterMap";
 import { publishCharacterMap } from "./mapPublish";
 import { packSceneText, unpackSceneText } from "./scenePack";
+import { zstdReady } from "./zstdCodec";
 import { cloneShareBag, emptyShareBag, type ShareBag } from "./shareBag";
 import { parseShareBag } from "./shareParse";
 
@@ -39,6 +40,8 @@ function unpackShareBag(pack: string, hash?: string): ShareBag | null {
 }
 
 function packShareBag(bag: ShareBag): { pack: string; hash: string } | null {
+    // 分享库常驻在角色 MapData 里，每次走路和进房都会重发。没压缩就写进去会一直按原文发。
+    if (!zstdReady()) return null;
     const clean = parseShareBag(bag);
     const text = JSON.stringify({ assets: clean.assets, share: clean.share });
     if (text.length > MAX_SHARE_JSON) return null;

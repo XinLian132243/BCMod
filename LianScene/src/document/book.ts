@@ -13,6 +13,7 @@ import {
     type ShareRevoke,
 } from "../types";
 import { packScene, unpackScene } from "./codec";
+import { zstdReady } from "../sync/zstdCodec";
 import { isRecord, slotName, slotUrl } from "./json";
 import { parseScene } from "./parse";
 
@@ -27,8 +28,15 @@ function parseSlot(value: unknown): SceneSlot | null {
         slot.url = url;
         return slot;
     }
-    const packed = typeof value.pack === "string" ? sceneFromPackedSlot(value.pack) : null;
-    slot.scene = packed ?? emptyScene();
+    if (typeof value.pack === "string" && value.pack) {
+        slot.pack = value.pack;
+        const packed = sceneFromPackedSlot(value.pack);
+        // 压缩器还没好时先留着压缩字符，不要落成空场景。空场景没有模式，会被当成自由场景。
+        if (packed) slot.scene = packed;
+        else if (!value.pack.startsWith("z5:") || zstdReady()) slot.scene = emptyScene();
+        return slot;
+    }
+    slot.scene = emptyScene();
     return slot;
 }
 

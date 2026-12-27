@@ -372,10 +372,10 @@ export interface SceneData {
 }
 
 /**
- * 官方服务器一条 Socket 消息的上限，见服务器 `maxHttpBufferSize: 180000`。
- * 保存场景时，整段 `ChatRoomAdmin` 更新都算在里面，不单是场景 JSON。
+ * 房间场景保存上限。整段 `ChatRoomAdmin` 更新都算在里面，不单是场景 JSON。
+ * 官方服务器一条 Socket 消息的上限是 180000 字节，这里留出余量。
  */
-export const MAX_ROOM_PACKET_BYTES = 180_000;
+export const MAX_ROOM_PACKET_BYTES = 120_000;
 
 export const MAX_NODES = 64;
 export const MAX_LIGHTS = 8;

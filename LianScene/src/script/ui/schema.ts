@@ -1,5 +1,5 @@
 export const MAX_UI_WINDOWS = 4;
-export const MAX_UI_NODES = 160;
+export const MAX_UI_NODES = 320;
 export const MAX_UI_DEPTH = 6;
 export const MAX_UI_TEXT = 200;
 export const MAX_UI_KEY = 32;

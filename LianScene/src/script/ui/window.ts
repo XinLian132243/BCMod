@@ -1,4 +1,5 @@
 import { t } from "../../locale";
+import { cssKey } from "./css";
 import { clampPanel, type ViewBox } from "./layout";
 import type { LiveWindow, PanelDrag } from "./live";
 import type { UiNode } from "./schema";
@@ -18,7 +19,7 @@ export function mountWindow(
 ): LiveWindow {
     const root = document.createElement("div");
     root.className = "lsu-win";
-    root.dataset.key = key;
+    root.dataset.key = cssKey(key);
     const head = document.createElement("div");
     head.className = "lsu-head";
     const title = document.createElement("div");

@@ -1,12 +1,15 @@
 import { drawingSuppressed, footNameHidden, markPortraitStale, SceneApp } from "./app";
 import { hideRoomCreateButton, syncRoomCreateButton } from "./editor/roomCreateButton";
 import { markMapDataReady, clearDataReady } from "./sync/dataReady";
+import { clearExitNotes, noteExitMessage } from "./sync/exitReason";
 import { readHiddenIngress } from "./sync/hidden";
 import { clearLocalSceneHold } from "./sync/mapRestore";
 import { clearShareMemory } from "./sync/ownedNodes";
 import { clearShareLayer } from "./document/mergeScene";
 import { clearDataOwners } from "./script/host/dataOwners";
 import { clearNet, noteServerSend } from "./sync/net";
+import { shrinkAccountUpdate } from "./sync/packet";
+import { forgetRoomBook } from "./sync/roomStore";
 
 declare global {
     function ChatRoomCharacterViewRightClick(event: PointerEvent): void;
@@ -29,6 +32,7 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
     }
     if (typeof ServerSend === "function") {
         mod.hookFunction("ServerSend", 10, (args, next) => {
+            if (args[0] === "AccountUpdate") args[1] = shrinkAccountUpdate(args[1]) as typeof args[1];
             const result = next(args);
             noteServerSend();
             return result;
@@ -54,6 +58,8 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
     // 公屏 Action / Activity 只负责显示。脚本专用消息不走这里。
     mod.hookFunction("ChatRoomMessage", 5, (args, next) => {
         const data = args[0] as ServerChatRoomMessage | undefined;
+        // 离房事件不带原因。先从公屏 Action 记下是自己走的还是掉线。
+        if (typeof data?.Sender === "number") noteExitMessage(data, data.Sender);
         if (data?.Type === "Activity" && data.Content === "Beep" && Array.isArray(data.Dictionary)) {
             const entry = data.Dictionary.find((item) => item && typeof item === "object" && "Tag" in item && (item as { Tag?: unknown }).Tag === "Beep") as { Text?: unknown } | undefined;
             if (typeof entry?.Text === "string" && entry.Text.trim()) {
@@ -99,10 +105,12 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
         mod.hookFunction("ChatRoomLeave", 5, (args, next) => {
             clearLocalSceneHold();
             clearDataReady();
+            clearExitNotes();
             clearShareMemory();
             clearShareLayer();
             clearDataOwners();
             clearNet();
+            forgetRoomBook();
             return next(args);
         });
     }

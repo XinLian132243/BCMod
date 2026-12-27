@@ -55,6 +55,8 @@ function onUi(id, value) {
         return;
     }
     if (id === "enter") return Party.join();
+    // 面板上的“离开”：退席转观战，窗口留着。右上角的叉才关窗。
+    if (id === "sit") return Ui.sitOut();
     if (id === "ready") return Party.ready();
     if (id === "like") return Match.vote(1);
     if (id === "dislike") return Match.vote(-1);
@@ -1163,6 +1165,14 @@ const Ui = {
         Draw.resetLocal();
         LSUi.close(Content.ui);
     },
+    // 退席但不关窗：变成观战，面板上的“加入”又出来了。
+    sitOut() {
+        Party.leave();
+        Draw.resetLocal();
+        LSPlayer.deleteLocal("word");
+        LSPlayer.deleteLocal("pending");
+        LSPlayer.deleteLocal("guessText");
+    },
     tree() {
         const view = Party.view();
         const game = Match.host() || { s: "l", r: 1, d: 0, p: [], sc: [], a: "", n: 0, L: 0, H: "", ok: [] };
@@ -1202,6 +1212,8 @@ const Ui = {
                     { type: "button", id: "ready", label: mine && mine.rd ? "取消准备" : "准备", hidden: game.s !== "l" || !seated },
                     { type: "button", id: "like", label: "👍 点赞", hidden: !(game.s === "v" && inPlay && mine && !mine.vt && !drawer) },
                     { type: "button", id: "dislike", label: "👎 点踩", hidden: !(game.s === "v" && inPlay && mine && !mine.vt && !drawer) },
+                    // 退出这一席转为观战，窗口留着，之后可以再点加入。
+                    { type: "button", id: "sit", label: "离开", hidden: !seated },
                 ]},
                 { type: "text", id: "rank", text: this.rankText(view, game), hidden: game.s !== "r" },
             ],
@@ -1247,12 +1259,21 @@ const Ui = {
         buttons.push({ type: "button", id: "undo", label: "撤销", hidden: !show, disabled: !Draw.hasInk() });
         return { type: "row", gap: 4, wrap: true, children: buttons };
     },
+    /**
+     * 玩家列表。节点个数固定成上限，多的用 hidden 藏起来。
+     * 个数会变的话宿主每次都要重建这一列控件，id 也跟着人变，
+     * 结果只剩第一次渲染时的那几行还在，后进来的人不显示。
+     */
     seats(view, game) {
         const nodes = [];
         const lobby = !game || game.s === "l";
-        const players = lobby ? view.lobby : (game.p || []);
-        for (let i = 0; i < players.length; i++) {
+        const players = lobby ? (view.lobby || []) : (game.p || []);
+        for (let i = 0; i < Content.maxPlay; i++) {
             const member = players[i];
+            if (!member) {
+                nodes.push({ type: "text", id: "seat" + i, text: "", hidden: true });
+                continue;
+            }
             const data = Store.of(member, Content.key) || {};
             const at = (game.p || []).indexOf(member);
             const score = game && game.sc && at >= 0 && typeof game.sc[at] === "number" ? game.sc[at] : 0;
@@ -1260,13 +1281,34 @@ const Ui = {
             const right = lobby ? (data.rd ? "已准备" : "未准备") : (member === game.d ? "作画中" : (hit ? "已猜对" : (data.gs || "")));
             nodes.push({
                 type: "text",
-                id: "p" + member,
+                id: "seat" + i,
                 text: lobby ? (Room.nameOf(member) + "  " + right) : (Room.nameOf(member) + "  " + score + "分  " + right),
-                color: Room.colorOf(member),
+                color: this.ink(member),
             });
         }
-        if (!nodes.length) nodes.push({ type: "text", id: "p0", text: lobby ? "还没有人进入大厅" : "还没有正式玩家" });
+        nodes.push({
+            type: "text",
+            id: "seatNone",
+            text: lobby ? "还没有人进入大厅" : "还没有正式玩家",
+            hidden: players.length > 0,
+        });
         return nodes;
+    },
+    // 面板是深色的。标签色是 Black 或很暗的颜色时字会看不见，换成默认浅色。
+    ink(member) {
+        const color = String(Room.colorOf(member) || "");
+        if (!color) return "";
+        const named = color.toLowerCase();
+        if (named === "black" || named === "navy" || named === "darkblue" || named === "darkgreen" || named === "maroon") return "";
+        if (color.charAt(0) !== "#") return color;
+        let hex = color.slice(1);
+        if (hex.length === 3 || hex.length === 4) hex = hex.charAt(0) + hex.charAt(0) + hex.charAt(1) + hex.charAt(1) + hex.charAt(2) + hex.charAt(2);
+        if (hex.length < 6) return "";
+        const r = parseInt(hex.slice(0, 2), 16);
+        const g = parseInt(hex.slice(2, 4), 16);
+        const b = parseInt(hex.slice(4, 6), 16);
+        if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return "";
+        return (r * 3 + g * 6 + b) / 10 < 72 ? "" : color;
     },
     rankText(view, game) {
         const players = (game.p || []).slice();

@@ -1,6 +1,6 @@
 # 脚本编写指南
 
-脚本是资产库里的一段 JavaScript，挂到图片、模型、基本体或文字上。编辑模式不执行，游玩时宿主按入口函数调用。范例在 `docs/samples/scripts`：`计数-count.js`（最小单机）、`井字棋-tictactoe.js`（双人回合制）、`你画我猜-drawguess.js`（多人、画布、大数据）。
+脚本是资产库里的一段 JavaScript，挂到图片、模型、基本体或文字上。编辑模式不执行，游玩时宿主按入口函数调用。范例在 `docs/samples/scripts`：`计数-count.js`（最小单机）、`井字棋-tictactoe.js`（双人回合制）、`你画我猜-drawguess.js`（多人、画布、大数据）、`斗地主-doudizhu.js`（三人、随机发牌人、筹码）。
 
 本文是写脚本的唯一依据。文中写明的行为都由插件保证，没写的不要假设。
 
@@ -215,7 +215,9 @@ function onMenu(entry) {
 
 通用字段：`id`（最长 32 字）、`hidden`、`disabled`、`color`、`background`、`font`、`fontSize`（12 到 32）、`align`、`gap`（0 到 40）、`grow`（0 到 8，分配剩余空间）、`wide`、`high`（像素 8 到 800）、`place`（`start` `center` `end` `stretch`）、`pack`（`start` `center` `end` `between`）、`wrap`、`fit`（`contain` `cover` `fill`）、`clip`（`hidden` `auto`）。
 
-限制：每个窗口最多 160 个节点、6 层；文字最长 200 字；面板 `css` 最长 4000 字，只能改颜色、字体、圆角，作用域限定在本窗口。
+限制：每个窗口最多 320 个节点、6 层；文字最长 200 字；面板 `css` 最长 4000 字，只能改颜色、字体、圆角、边框、阴影，作用域限定在本窗口。
+
+节点的 `css` 字段写类名，可以写多个用空格分开，配合面板 `css` 里定义的样式用。类名只认字母或下划线开头，不能用 `lsu-` 开头。按钮和文字的自带外观优先级为零，所以脚本定义的底色、边框能盖过去。排版属性（位置、宽高、间距、弹性、网格）一律由节点字段决定，写在 `css` 里会被删掉。
 
 事件：
 
@@ -252,9 +254,11 @@ function onMenu(entry) {
 
 ### 9.2 table@1
 
-多桌并存的房主对局。游戏调用 `Table.define({ key, seats: { min, max }, empty, play })`，再用 `Table.view()` 读状态，用 `Table.create` / `join` / `ready` / `act` / `restart` / `finish` 操作。动作失败时返回 `busy`、`full`、`notTurn`、`offline`、`watching`。
+多桌并存的房主对局。游戏调用 `Table.define({ key, seats: { min, max }, empty, play })`，再用 `Table.view()` 读状态，用 `Table.create` / `join` / `ready` / `act` / `restart` / `finish` / `quit` 操作。动作失败时返回 `busy`、`full`、`notTurn`、`offline`、`watching`。
 
-可选：自定义阶段、`turnMs`、`timeout`、`Table.collect`、出局、`dealer`。`table-ui@1` 只提供列表、座位、按钮等界面片段。
+`finish` 散掉整桌，`quit` 只退自己这一席：客人用 `quit` 离开时这一局按 `leave` 收尾，桌子还在，重开后座位空出来让别人加入；房主调 `quit` 等同散桌。
+
+可选：自定义阶段、`turnMs`、`timeout`、`Table.collect`、出局、`dealer`。桌主在没人行动时用 `Table.advance(played)` 推进局面，`played` 的写法和 `play` 的返回值相同。`table-ui@1` 只提供列表、座位、按钮等界面片段。
 
 ### 9.3 party@1
 
@@ -262,14 +266,14 @@ function onMenu(entry) {
 
 ### 9.4 deck@1 与 chips@1
 
-`Cards.define({ secret: "host" })` 或 `"sealed"`。开局后由桌主调用 `Cards.deal({ deck, hands, rest })`，同一局重复调用无效；整副牌最多 64 张。底牌用 `Cards.giveRest(member)` 给人，`Cards.restShown()` 看底牌。发牌后用 `Cards.mine()`、`Cards.play()`、`Cards.shown()`。`host` 模式可由本局发牌人看见全部牌；`sealed` 模式谁都看不到别人的牌。
+`Cards.define({ secret: "host" })` 或 `"sealed"`。开局后由桌主调用 `Cards.deal({ deck, hands, rest })`，同一局重复调用无效；整副牌最多 64 张。底牌用 `Cards.giveRest(member)` 给人，`Cards.restShown()` 看底牌。发牌后用 `Cards.mine()`、`Cards.play()`、`Cards.shown()`。`host` 模式可由本局发牌人看见全部牌；`sealed` 模式谁都看不到别人的牌。三人 54 张的 sealed 发牌大约 3 到 5 秒，期间用 `Cards.progress()` 显示进度。
 
 `Chips.define({ start: 1000 })`，`Chips.of(member)`，房主 `Chips.pay({...})`。筹码只在本房间、本桌有效。
 
 ### 9.5 宿主原语
 
 - `LSRandom.int(n)`、`LSRandom.shuffle(list)`
-- `LSCrypto`：`newKey`、`share`、`encode`、`lock`、`unlock`、`shuffle`、`poll`。私钥留在插件里，脚本只拿到钥匙编号。
+- `LSCrypto`：`newKey`、`share`、`encode`、`lock`、`unlock`、`rekey`、`open`、`shuffle`、`poll`。私钥留在插件里，脚本只拿到钥匙编号。`rekey(旧钥匙, 新钥匙, 点)` 等于先解锁再上锁。`open(每张牌的钥匙列表, 点)` 一次解开一张牌上的全部锁。
 
 ## 10. 多人玩法的写法
 

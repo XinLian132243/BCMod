@@ -1,8 +1,8 @@
 import { cloneScene } from "./nodes";
-import { incomingShareBag, filterShareBag, ownedToSceneNode, readSelfShareBag } from "../sync/ownedNodes";
+import { cloneShareBag, incomingShareBag, filterShareBag, ownedToSceneNode, readSelfShareBag } from "../sync/ownedNodes";
 import { characterDataReady } from "../sync/dataReady";
 import { localRevision, localShareBag } from "../sync/localBag";
-import { pruneShareMemory, shareMemoryStamp } from "../sync/shareMemory";
+import { heldShareBag, heldShareMembers, pruneShareMemory, shareMemoryStamp } from "../sync/shareMemory";
 import { readRoomBook } from "../sync/roomStore";
 import type { RoomBook, SceneAsset, SceneData, SceneNode } from "../types";
 
@@ -105,6 +105,18 @@ function buildShareLayer(room: SceneData, book: RoomBook): { assets: SceneAsset[
             nodes.push(remapNode(ownedToSceneNode(owned, bag.assets, roomAssetsOf(room)), prefix));
         }
     }
+    // 掉线的人先留着，等他重连。节点还在，挂在上面的脚本和正在进行的游戏就不会被打断。
+    for (const member of heldShareMembers().sort((a, b) => a - b)) {
+        const held = heldShareBag(member);
+        if (!held) continue;
+        const bag = filterShareBag(cloneShareBag(held), book, roomAssetsOf(room), member, false);
+        const prefix = `share:${member}:`;
+        for (const asset of bag.assets) assets.push(prefixAsset(asset, prefix));
+        for (const owned of bag.share) {
+            if (owned.sceneId !== book.main) continue;
+            nodes.push(remapNode(ownedToSceneNode(owned, bag.assets, roomAssetsOf(room)), prefix));
+        }
+    }
     const local = filterShareBag(localShareBag(), book, roomAssetsOf(room), 0, true);
     for (const asset of local.assets) assets.push(prefixAsset(asset, "local:"));
     for (const owned of local.share) {
@@ -115,6 +127,7 @@ function buildShareLayer(room: SceneData, book: RoomBook): { assets: SceneAsset[
 }
 
 function shareLayerOf(room: SceneData, book: RoomBook): { assets: SceneAsset[]; nodes: SceneNode[] } {
+    // 保留期到点后这里会把人丢掉，shareMemoryStamp 跟着变，下一帧就重新合成。
     pruneShareMemory(liveMembers());
     const ready = [...liveMembers()].sort((a, b) => a - b).map((member) => `${member}:${characterDataReady(member) ? 1 : 0}`).join(",");
     const stamp = `${bookShareStamp(book)}|${shareMemoryStamp()}|${ready}|${localRevision()}|${roomAssetsOf(room).map((item) => item.id).join(",")}`;

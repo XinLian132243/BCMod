@@ -24,6 +24,9 @@ function hashText(text: string): string {
 /**
  * 保存时的内容哈希。本地场景用解开后的完整对象，网址场景用下载后的正文，
  * 着色器网址也换成已下载的源码。
+ *
+ * 玩家只凭这个值判断房间场景有没有换，所以凡是会写进房间的字段都要算进来：
+ * 少算一项，那一项改了玩家就收不到。字段见 packRoomBook。
  */
 export function fullBookHash(
     book: RoomBook,
@@ -40,7 +43,36 @@ export function fullBookHash(
             scene,
         };
     });
-    return hashText(stableText({ main: book.main, scenes }));
+    return hashText(stableText({
+        main: book.main,
+        scenes,
+        sharePerm: book.sharePerm ?? null,
+        shareKinds: book.shareKinds ?? null,
+        shareLibrary: book.shareLibrary ?? null,
+        shareScripts: book.shareScripts ?? null,
+        shareRevoked: book.shareRevoked ?? null,
+    }));
+}
+
+/**
+ * 写进房间的那一份的哈希。客人只对照这个值，所以必须按即将发出的压缩正文和网址来算。
+ * 不算 hash 字段本身。
+ */
+export function packedBookHash(book: RoomBook): string {
+    return hashText(stableText({
+        main: book.main,
+        scenes: book.scenes.map((slot) => ({
+            id: slot.id,
+            name: slot.name ?? "",
+            url: slot.url ?? "",
+            pack: slot.pack ?? "",
+        })),
+        sharePerm: book.sharePerm ?? null,
+        shareKinds: book.shareKinds ?? null,
+        shareLibrary: book.shareLibrary ?? null,
+        shareScripts: book.shareScripts ?? null,
+        shareRevoked: book.shareRevoked ?? null,
+    }));
 }
 
 /** 分享库保存时的内容哈希。只在本机保存时计算，收到别人的包时沿用对方带来的哈希。 */

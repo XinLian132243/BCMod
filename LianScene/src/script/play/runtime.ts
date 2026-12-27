@@ -12,11 +12,15 @@ import { createRunHost } from "./runHost";
 import { nowMs, ScriptToast } from "./toast";
 import { dropLocalOwnedBy } from "../../sync/localBag";
 import { dropPlayNet } from "../../sync/net";
+import { exitWasGone } from "../../sync/exitReason";
+import { SHARE_HOLD_MS } from "../../sync/shareMemory";
 import { releaseGonePlayerData } from "../host/dataOwners";
 
 export interface ScriptPlayHost {
     viewScene(): SceneData | null;
     playReady(): boolean;
+    /** 人还在这个房间里（可能正在编辑或看横排）。离房和断线时为假。 */
+    inRoom(): boolean;
     scriptsAllowed(): boolean;
     playingFlat(): boolean;
     roomPictureVisible(): boolean;
@@ -39,6 +43,8 @@ export class ScriptPlay {
     private readonly bigData = new BigDataHub();
     private readonly toast = new ScriptToast();
     private knownMembers: Set<number> | null = null;
+    /** 已经离房、但还在等重连的人。键是会员号，值是离开时刻。 */
+    private readonly pendingLeave = new Map<number, number>();
     private liveIds = new Set<string>();
     private menu: { nodeId: string; items: ScriptMenuItem[] } | null = null;
     private readonly failures = new Map<string, { text: string; at: number }>();
@@ -61,15 +67,26 @@ export class ScriptPlay {
         this.ui.setTrust(onTrust);
     }
 
+    /**
+     * 收起界面并丢掉全部脚本状态。离开房间、断开连接时用。
+     * 只是暂时不显示（进编辑、切到横排）时用 pause，别用这个：
+     * 这里会把上下文全销毁，正在进行的游戏会散掉。
+     */
     hide(): void {
-        this.ui.hide();
+        this.pause();
         this.locals.clear();
         this.bigData.clear();
         dropPlayNet();
         this.knownMembers = null;
+        this.pendingLeave.clear();
         this.liveIds.clear();
         this.failures.clear();
         dropAllScriptContexts();
+    }
+
+    /** 只收起界面，脚本上下文和游戏状态都留着。回到游玩时接着跑。 */
+    pause(): void {
+        this.ui.hide();
     }
 
     hideToast(): void {
@@ -214,14 +231,24 @@ export class ScriptPlay {
         })));
     }
 
+    /**
+     * 这一拍要不要跑脚本。
+     * 进编辑、切横排只是暂停，上下文留着，回到游玩接着跑。
+     * 真的离开房间或断线了才销毁。
+     */
     private keepPlaying(): boolean {
         if (this.host.playReady()) return true;
+        if (this.host.inRoom()) return false;
         dropAllScriptContexts();
         return false;
     }
 
+    /**
+     * 对照当前场景收摊。节点整个没了要收，节点还在但脚本被删掉也要收：
+     * 只看节点 id 的话，删脚本后界面窗口和本机数据会一直留着。
+     */
     private dropMissing(scene: SceneData): void {
-        const next = new Set(scene.nodes.map((node) => node.id));
+        const next = scriptedIds(scene);
         const gone = new Set<string>();
         for (const id of this.liveIds) {
             if (next.has(id)) continue;
@@ -236,11 +263,19 @@ export class ScriptPlay {
                 this.host.hidePersonMenu();
             }
         }
-        if (gone.size) dropLocalOwnedBy(gone);
+        if (gone.size) {
+            dropLocalOwnedBy(gone);
+            for (const id of gone) dropScriptContext(id);
+        }
         this.liveIds = next;
         syncScriptContexts(liveScripts(scene));
     }
 
+    /**
+     * 进出房间的人报给脚本。掉线的人先不报走，留一段时间等重连：
+     * 他若是对局参与者，这段时间里局面照常留着，不会因为一次掉线就散掉。
+     * 在时限内回来算重连，走和来都不报；超过时限没回来才报走。
+     */
     private syncMembers(scene: SceneData): void {
         const next = roomMembers();
         if (!this.knownMembers) {
@@ -250,8 +285,28 @@ export class ScriptPlay {
         const previous = this.knownMembers;
         this.knownMembers = next;
         const diff = memberDiff(previous, next);
-        for (const member of diff.join) this.eachScript(scene, "onPlayerJoin", member);
-        for (const member of diff.leave) this.eachScript(scene, "onPlayerLeave", member);
+        for (const member of diff.join) {
+            // 还在等重连的人回来了，当作没离开过。
+            if (this.pendingLeave.delete(member)) continue;
+            this.eachScript(scene, "onPlayerJoin", member);
+        }
+        for (const member of diff.leave) {
+            // 自己走的（含被踢、被封）当场报走；掉线的先挂起，等重连。
+            if (exitWasGone(member)) this.eachScript(scene, "onPlayerLeave", member);
+            else this.pendingLeave.set(member, nowMs());
+        }
+        this.flushLeaves(scene);
+    }
+
+    /** 等够了还没回来的人，这时才报走。 */
+    private flushLeaves(scene: SceneData): void {
+        if (!this.pendingLeave.size) return;
+        const now = nowMs();
+        for (const [member, since] of [...this.pendingLeave]) {
+            if (now - since < SHARE_HOLD_MS) continue;
+            this.pendingLeave.delete(member);
+            this.eachScript(scene, "onPlayerLeave", member);
+        }
     }
 
     private eachScript(scene: SceneData, hook: string, member: number): void {
@@ -350,4 +405,17 @@ function liveScripts(scene: SceneData): { id: string; hash: string }[] {
     return scene.nodes
         .filter((node) => isEntityKind(node.kind) && node.scriptSource?.trim())
         .map((node) => ({ id: node.id, hash: scriptHash(node.scriptSource ?? "", node.scriptMaps) }));
+}
+
+/**
+ * 还挂着脚本的节点。看的是 script 绑定，不是已下到的正文：
+ * 网址脚本正在下载时正文还是空的，这时不能当成脚本已删。
+ */
+function scriptedIds(scene: SceneData): Set<string> {
+    const ids = new Set<string>();
+    for (const node of scene.nodes) {
+        if (!isEntityKind(node.kind)) continue;
+        if (node.script || node.scriptSource?.trim()) ids.add(node.id);
+    }
+    return ids;
 }

@@ -79,11 +79,18 @@ export interface ChoiceOption {
 }
 
 /** 多个选项的提示。返回选中的 id；取消、点空白或按 Escape 返回 null。 */
-export function askChoice(options: { title: string; body: string; choices: ChoiceOption[] }): Promise<string | null> {
+export function askChoice(options: { title: string; body: string; choices: ChoiceOption[]; lines?: string[] }): Promise<string | null> {
     dismissConfirm();
     ensureStyle();
     return new Promise((resolve) => {
         const { back, box, title, note } = frame(options.title, options.body);
+        const list = document.createElement("ul");
+        list.className = "lse-ask-list";
+        for (const line of options.lines ?? []) {
+            const item = document.createElement("li");
+            item.textContent = line;
+            list.append(item);
+        }
         const row = document.createElement("div");
         row.className = "lse-ask-row";
         const finish = (id: string | null): void => {
@@ -105,7 +112,9 @@ export function askChoice(options: { title: string; body: string; choices: Choic
             row.append(item);
             if (kind === "ok") first = item;
         }
-        box.append(title, note, row);
+        box.append(title, note);
+        if ((options.lines?.length ?? 0) > 0) box.append(list);
+        box.append(row);
         back.addEventListener("pointerdown", (event) => {
             if (event.target === back) finish(null);
         });

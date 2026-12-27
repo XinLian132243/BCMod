@@ -5,13 +5,11 @@ import {
     Float32BufferAttribute,
     LinearFilter,
     Mesh,
-    NoColorSpace,
     OrthographicCamera,
     Scene,
     ShaderMaterial,
     SRGBColorSpace,
     Vector3,
-    WebGLRenderTarget,
     type Texture,
     type WebGLRenderer,
 } from "three";
@@ -30,17 +28,13 @@ export class FlatLayer {
     private readonly scene = new Scene();
     private readonly camera = new OrthographicCamera(0, 1, 0, 1, 0.1, 20);
     private readonly geometry = sheetGeometry();
-    private readonly target = new WebGLRenderTarget(2, 2);
     private readonly canvas = document.createElement("canvas");
-    private readonly ctx = this.canvas.getContext("2d", { willReadFrequently: true });
-    private pixels = new Uint8Array(0);
+    private readonly ctx = this.canvas.getContext("2d");
     private key = "";
     private started = performance.now();
 
     constructor() {
         this.camera.position.set(0, 0, 5);
-        this.target.texture.colorSpace = NoColorSpace;
-        this.target.texture.generateMipmaps = false;
     }
 
     /**
@@ -72,7 +66,6 @@ export class FlatLayer {
                 : node.url.trim() ? images.current(node.url, node.name?.trim() || "图片") ?? images.white : images.white;
             this.scene.add(this.plate(node, texture, images, index + 1, size, noteShader));
         });
-        if (this.target.width !== size.w || this.target.height !== size.h) this.target.setSize(size.w, size.h);
         this.camera.left = 0;
         this.camera.right = size.w;
         this.camera.top = 0;
@@ -82,15 +75,22 @@ export class FlatLayer {
         const previous = renderer.getRenderTarget();
         const clear = renderer.getClearColor(new Color());
         const alpha = renderer.getClearAlpha();
-        renderer.setRenderTarget(this.target);
+        // 直接画到画布，由显卡做 sRGB 输出。不要把像素读回内存再逐个换算。
+        const el = renderer.domElement;
+        const keepW = el.width;
+        const keepH = el.height;
+        if (keepW !== size.w || keepH !== size.h) renderer.setSize(size.w, size.h, false);
+        renderer.setRenderTarget(null);
         renderer.setClearColor(0x000000, 1);
         renderer.render(this.scene, this.camera);
-        const count = size.w * size.h * 4;
-        if (this.pixels.length !== count) this.pixels = new Uint8Array(count);
-        renderer.readRenderTargetPixels(this.target, 0, 0, size.w, size.h, this.pixels);
+        if (this.canvas.width !== size.w || this.canvas.height !== size.h) {
+            this.canvas.width = size.w;
+            this.canvas.height = size.h;
+        }
+        this.ctx.drawImage(el, 0, 0, size.w, size.h, 0, 0, size.w, size.h);
+        if (el.width !== keepW || el.height !== keepH) renderer.setSize(keepW, keepH, false);
         renderer.setRenderTarget(previous);
         renderer.setClearColor(clear, alpha);
-        this.blit(size.w, size.h);
         this.key = key;
         return this.canvas;
     }
@@ -158,33 +158,6 @@ export class FlatLayer {
         this.scene.clear();
     }
 
-    private blit(width: number, height: number): void {
-        if (!this.ctx) return;
-        if (this.canvas.width !== width || this.canvas.height !== height) {
-            this.canvas.width = width;
-            this.canvas.height = height;
-        }
-        const image = this.ctx.createImageData(width, height);
-        const row = width * 4;
-        for (let y = 0; y < height; y++) {
-            const src = (height - 1 - y) * row;
-            const dst = y * row;
-            for (let x = 0; x < row; x += 4) {
-                image.data[dst + x] = linearByte(this.pixels[src + x]!);
-                image.data[dst + x + 1] = linearByte(this.pixels[src + x + 1]!);
-                image.data[dst + x + 2] = linearByte(this.pixels[src + x + 2]!);
-                image.data[dst + x + 3] = this.pixels[src + x + 3]!;
-            }
-        }
-        this.ctx.putImageData(image, 0, 0);
-    }
-}
-
-/** 离屏目标按线性写出。贴回画面前要编回 sRGB，否则会比原图暗一截。 */
-function linearByte(value: number): number {
-    const c = value / 255;
-    const s = c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
-    return Math.max(0, Math.min(255, Math.round(s * 255)));
 }
 
 function sheetGeometry(): BufferGeometry {

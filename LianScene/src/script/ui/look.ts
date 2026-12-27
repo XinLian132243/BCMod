@@ -40,7 +40,12 @@ export function applyLook(el: HTMLElement, node: UiNode): void {
     if (node.font) el.style.fontFamily = node.font;
     if (node.fontSize) el.style.fontSize = `${node.fontSize}px`;
     if (node.align === "left" || node.align === "center" || node.align === "right") el.style.textAlign = node.align;
-    if (node.css && /^[A-Za-z_][\w-]*$/.test(node.css)) el.classList.add(node.css);
+    // css 字段是类名，可以写多个用空格隔开。只认字母开头的名字，挡住选择器注入。
+    if (node.css) {
+        for (const name of node.css.split(/\s+/)) {
+            if (/^[A-Za-z_][\w-]*$/.test(name) && !name.startsWith("lsu-")) el.classList.add(name);
+        }
+    }
     if (node.type === "panel") return;
     if (node.gap != null) el.style.gap = `${node.gap}px`;
     if (node.type === "grid") {

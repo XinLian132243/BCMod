@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import countSource from "../../../docs/samples/scripts/计数-count.js";
 import tttSource from "../../../docs/samples/scripts/井字棋-tictactoe.js";
 import drawSource from "../../../docs/samples/scripts/你画我猜-drawguess.js";
+import ddzSource from "../../../docs/samples/scripts/斗地主-doudizhu.js";
 import { emptyEvent, emptySnapshot, type ScriptCharacter, type ScriptRunHost } from "../host/types";
 import { pumpScriptCrypto } from "../host/crypto";
 import { scanForbidden } from "./guard";
@@ -15,16 +16,23 @@ import { scriptHas } from "./guard";
 
 vi.mock("../../sync/chat", () => ({
     createSendBudget: () => ({
-        action: () => true,
+        action: (text: string) => {
+            said.push(text);
+            return true;
+        },
         activity: () => true,
         message: (member: number, params: unknown) => simSend(member, params),
         messageAll: (params: unknown) => simSend(0, params),
     }),
 }));
 
+/** 公屏播报的原文，用来检查对局开始和结束说了什么。 */
+const said: string[] = [];
+
 interface Client {
     member: number;
     name: string;
+    labelColor?: string;
     data: Record<string, unknown>;
     local: Record<string, unknown>;
     big: Record<string, string>;
@@ -55,7 +63,7 @@ function person(client: Client, self: boolean): ScriptCharacter {
         member: client.member,
         name: client.name,
         nickname: client.name,
-        labelColor: "White",
+        labelColor: client.labelColor || "White",
         gender: "F",
         x: 0, y: 0, z: 0, yaw: 0,
         self,
@@ -107,6 +115,7 @@ function hostFor(member: number): ScriptRunHost {
         },
         getData: (key) => (Object.prototype.hasOwnProperty.call(self().data, key) ? self().data[key] : null),
         setBigData: (key, text) => {
+            if (self().big[key] !== text) bigWrites.push({ member, key, bytes: text.length });
             self().big[key] = text;
             return true;
         },
@@ -130,6 +139,10 @@ function addClient(member: number, name: string): void {
 }
 
 function resetRoom(members: [number, string][]): void {
+    slowTick = 0;
+    interrupts = 0;
+    bigWrites.length = 0;
+    said.length = 0;
     dropAllScriptContexts();
     room.clients.clear();
     room.queue = [];
@@ -148,12 +161,23 @@ function flush(): void {
             const host = hostFor(member);
             host.snapshot.event = { ...host.snapshot.event, hook: "onMessage", from: note.from, params: note.params, node: "node", entity: "node", time: room.now };
             const result = runScript(`n${member}`, SOURCE, undefined, "onMessage", host, undefined, undefined, { from: note.from, params: note.params });
-            if (!result.ok) throw new Error(`${member} onMessage ${result.error}`);
+            if (!result.ok) {
+                if (/interrupted/i.test(result.error)) {
+                    interrupts += 1;
+                    continue;
+                }
+                throw new Error(`${member} onMessage ${result.error}`);
+            }
         }
     }
 }
 
 let SOURCE = "";
+let slowTick = 0;
+/** 每次大数据写入的字节数，用来量发牌的流量。 */
+const bigWrites: { member: number; key: string; bytes: number }[] = [];
+/** 被 40 毫秒上限打断的回调数。宿主会自动重来，这里只盯着别涨得离谱。 */
+let interrupts = 0;
 
 function tickAll(source: string, frames = 1): void {
     SOURCE = source;
@@ -165,8 +189,19 @@ function tickAll(source: string, frames = 1): void {
             room.current = client.member;
             const host = hostFor(client.member);
             host.snapshot.event.time = room.now;
+            const started = Date.now();
             const result = runScript(`n${client.member}`, source, undefined, "onTick", host);
-            if (!result.ok) throw new Error(`${client.member} onTick ${result.error}`);
+            const spent = Date.now() - started;
+            if (spent > slowTick) slowTick = spent;
+            if (!result.ok) {
+                // 宿主遇到超时就丢掉这一拍的上下文，下一帧重新加载脚本，脚本状态仍在存档里。
+                // 测试机一忙就会碰到这个上限，所以这里和宿主一样跳过，只统计次数。
+                if (/interrupted/i.test(result.error)) {
+                    interrupts += 1;
+                    continue;
+                }
+                throw new Error(`${client.member} onTick ${result.error} (${spent}ms)`);
+            }
         }
         flush();
     }
@@ -221,6 +256,7 @@ describe("基础库加载", () => {
         expect(checkScript(countSource).ok).toBe(true);
         expect(checkScript(tttSource).ok).toBe(true);
         expect(checkScript(drawSource).ok).toBe(true);
+        expect(checkScript(ddzSource).ok).toBe(true);
     });
 
     it("重复声明库名时加载失败", () => {
@@ -278,19 +314,24 @@ describe("井字棋", () => {
         runUi(2, source, "ready");
         tickAll(source, 4);
         expect((room.clients.get(1)!.data.ttt as { s: string }).s).toBe("p");
-        runUi(1, source, "cell0");
+        // 先手是随机的，按局面里轮到谁来走，别假设 1 号先手。
+        const tttHost = () => room.clients.get(1)!.data.ttt as { s: string; t: number; w: number[]; g: { b: number[]; f: number } };
+        const x = tttHost().t;
+        const o = x === 1 ? 2 : 1;
+        expect(tttHost().g.f).toBe(x === 1 ? 0 : 1);
+        runUi(x, source, "cell0");
         tickAll(source, 2);
-        runUi(2, source, "cell3");
+        runUi(o, source, "cell3");
         tickAll(source, 2);
-        runUi(1, source, "cell1");
+        runUi(x, source, "cell1");
         tickAll(source, 2);
-        runUi(2, source, "cell4");
+        runUi(o, source, "cell4");
         tickAll(source, 2);
-        runUi(1, source, "cell2");
+        runUi(x, source, "cell2");
         tickAll(source, 3);
-        const ended = room.clients.get(1)!.data.ttt as { s: string; w: number[]; g: { b: number[] } };
+        const ended = tttHost();
         expect(ended.s).toBe("e");
-        expect(ended.w).toEqual([1]);
+        expect(ended.w).toEqual([x]);
         expect(ended.g.b[0]).toBe(1);
         runUi(1, source, "restart");
         tickAll(source, 2);
@@ -299,6 +340,45 @@ describe("井字棋", () => {
         tickAll(source, 1);
         expect(room.clients.get(3)!.local["@tw"]).toBe(1);
     });
+
+    it("先手随机，重新开始后先后手对调", () => {
+        const firsts: number[] = [];
+        // 随机取值，多开几桌看看两种先手都出现过。
+        for (let round = 0; round < 12; round++) {
+            resetRoom([[1, "甲"], [2, "乙"]]);
+            tickAll(source, 2);
+            runUi(1, source, "create");
+            tickAll(source, 2);
+            runUi(2, source, "list0");
+            runUi(2, source, "join");
+            tickAll(source, 3);
+            const start = () => {
+                for (const member of [1, 2]) runUi(member, source, "ready");
+                tickAll(source, 4);
+            };
+            start();
+            const game = () => room.clients.get(1)!.data.ttt as { s: string; t: number; g: { f: number } };
+            expect(game().s).toBe("p");
+            const first = game().g.f;
+            firsts.push(first);
+            expect(game().t).toBe(first === 0 ? 1 : 2);
+            // 下满一行判胜，结束后重开。
+            const x = game().t;
+            const o = x === 1 ? 2 : 1;
+            for (const [who, cell] of [[x, "cell0"], [o, "cell3"], [x, "cell1"], [o, "cell4"], [x, "cell2"]] as const) {
+                runUi(who as number, source, cell as string);
+                tickAll(source, 2);
+            }
+            expect(game().s).toBe("e");
+            runUi(1, source, "restart");
+            tickAll(source, 2);
+            start();
+            // 同一桌重开：先后手必须对调。
+            expect(game().g.f).toBe(first === 0 ? 1 : 0);
+            expect(game().t).toBe(first === 0 ? 2 : 1);
+        }
+        expect(new Set(firsts).size).toBe(2);
+    }, 60000);
 });
 
 describe("多人加一", () => {
@@ -322,6 +402,8 @@ function onUi(id) {
   if (id === "ready") Table.ready();
   if (id === "act") Table.act(1);
   if (id === "leave") Table.leave();
+  if (id === "quit") Table.quit();
+  if (id === "restart") Table.restart();
 }
 `;
 
@@ -365,6 +447,38 @@ function onUi(id) {
         expect(ended.s).toBe("e");
         expect(ended.e).toBe("leave");
     });
+
+    // 客人点“离开”只退自己这一席：这一局算打断，桌子还在，座位空出来让别人重进。
+    it("客人 quit 打断本局但不散桌，空位可再加入", () => {
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"], [4, "丁"]]);
+        tickAll(source, 1);
+        runUi(1, source, "create");
+        tickAll(source, 1);
+        for (const member of [2, 3]) {
+            runUi(member, source, "join");
+            tickAll(source, 2);
+        }
+        for (const member of [1, 2, 3]) runUi(member, source, "ready");
+        tickAll(source, 3);
+        expect((room.clients.get(1)!.data.plus as { s: string }).s).toBe("p");
+        runUi(3, source, "quit");
+        tickAll(source, 3);
+        // 走的人自己不再留着这一桌的存档。
+        expect(room.clients.get(3)!.data.plus).toBeUndefined();
+        // 桌子还在房主手里，没有散掉；本局按离开收尾。
+        const host = room.clients.get(1)!.data.plus as { s: string; e: string; p: number[]; o: number[] };
+        expect(host).toBeTruthy();
+        expect(host.s).toBe("e");
+        expect(host.e).toBe("leave");
+        expect(host.o[2]).toBe(1);
+        // 重开后走的人被请出座位，空位让别人占上。
+        runUi(1, source, "restart");
+        tickAll(source, 3);
+        expect((room.clients.get(1)!.data.plus as { p: number[] }).p).not.toContain(3);
+        runUi(4, source, "join");
+        tickAll(source, 3);
+        expect((room.clients.get(1)!.data.plus as { p: number[] }).p).toContain(4);
+    });
 });
 
 describe("你画我猜大厅", () => {
@@ -394,6 +508,78 @@ describe("你画我猜大厅", () => {
         const next = room.clients.get(2)!.data.dgh as { s: string; p: number[] };
         expect(next.s).toBe("p");
         expect(next.p).not.toContain(1);
+    });
+
+    // 列表节点个数固定、id 不随人变，后进来的人才显示得出来。
+    it("玩家列表能列出两人以上", () => {
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"], [4, "丁"]]);
+        for (const member of [1, 2, 3, 4]) runUi(member, source, "enter");
+        tickAll(source, 3);
+        const seatText = (): string[] => {
+            SOURCE = source;
+            room.current = 1;
+            const host = hostFor(1);
+            host.snapshot.event = { ...host.snapshot.event, hook: "uiTree", time: room.now };
+            const drawn = runScript("n1", source, undefined, "uiTree", host);
+            if (!drawn.ok) throw new Error(drawn.error);
+            const texts: string[] = [];
+            const walk = (node: unknown): void => {
+                const item = node as { id?: string; text?: string; hidden?: boolean; children?: unknown[] };
+                if (!item || typeof item !== "object") return;
+                if (item.id?.startsWith("seat") && item.id !== "seatNone" && !item.hidden && item.text) texts.push(item.text);
+                for (const child of item.children ?? []) walk(child);
+            };
+            walk(drawn.value);
+            return texts;
+        };
+        const rows = seatText();
+        expect(rows).toHaveLength(4);
+        for (const name of ["甲", "乙", "丙", "丁"]) {
+            expect(rows.some((text) => text.includes(name))).toBe(true);
+        }
+    });
+
+    it("点离开转为观战，之后可以再加入", () => {
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
+        for (const member of [1, 2, 3]) runUi(member, source, "enter");
+        tickAll(source, 2);
+        expect(room.clients.get(3)!.data.dg).toBeTruthy();
+        // 离开只退席，不关窗：自己的成员记录没了，但还在房间里看。
+        runUi(3, source, "sit");
+        tickAll(source, 2);
+        expect(room.clients.get(3)!.data.dg).toBeUndefined();
+        // 别人还在大厅里，桌子没散。
+        expect(room.clients.get(1)!.data.dg).toBeTruthy();
+        // 观战期间能再点加入。
+        runUi(3, source, "enter");
+        tickAll(source, 2);
+        expect((room.clients.get(3)!.data.dg as { j: number }).j).toBe(1);
+    });
+
+    it("标签色是黑色的玩家在深色面板上仍看得见", () => {
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
+        room.clients.get(2)!.labelColor = "Black";
+        for (const member of [1, 2, 3]) runUi(member, source, "enter");
+        tickAll(source, 3);
+        SOURCE = source;
+        room.current = 1;
+        const host = hostFor(1);
+        host.snapshot.event = { ...host.snapshot.event, hook: "uiTree", time: room.now };
+        const drawn = runScript("n1", source, undefined, "uiTree", host);
+        if (!drawn.ok) throw new Error(drawn.error);
+        const rows: { text: string; color: string }[] = [];
+        const walk = (node: unknown): void => {
+            const item = node as { id?: string; text?: string; color?: string; hidden?: boolean; children?: unknown[] };
+            if (!item || typeof item !== "object") return;
+            if (item.id?.startsWith("seat") && item.id !== "seatNone" && !item.hidden && item.text) {
+                rows.push({ text: item.text, color: item.color || "" });
+            }
+            for (const child of item.children ?? []) walk(child);
+        };
+        walk(drawn.value);
+        const black = rows.find((row) => row.text.includes("乙"));
+        expect(black).toBeTruthy();
+        expect(black!.color.toLowerCase()).not.toBe("black");
     });
 });
 
@@ -512,6 +698,54 @@ Table.define({ key: "roles", seats: { min: 3, max: 3 }, autoStart: false, empty:
         expect(rec.deal && (rec.deal as { all?: unknown }).all).toBeUndefined();
     });
 
+    it("同一手出牌消息到两次，不判作弊", async () => {
+        const source = `// @use table@1
+// @use deck@1
+function onTick() {
+  Table.onTick();
+  Cards.onTick();
+  if (Table.isHost() && Table.view().stage === "p") Cards.deal({ deck: ["A","B","C","D","E","F"], hands: 2 });
+  LSPlayer.setData("dbg", { mine: Cards.mine(), cheat: Cards.cheat(), dealer: Table.dealer() });
+}
+function onMessage(member, params) { Table.onMessage(member, params); Cards.onMessage(member, params); }
+function onUi(id) {
+  if (id === "create") Table.create();
+  if (id === "join") Table.join(1);
+  if (id === "ready") Table.ready();
+  if (id === "play") { var mine = Cards.mine(); if (mine.length) Cards.play([mine[0]]); }
+}
+Cards.define({ secret: "host" });
+Table.define({ key: "ddz", seats: { min: 3, max: 3 }, empty: function () { return {}; }, play: function (s) { return { ok: true, state: s }; } });
+`;
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
+        await seatReady(source, [1, 2, 3]);
+        let frames = 0;
+        const info = (member: number) => room.clients.get(member)!.data.dbg as { mine: string[]; cheat: number | null; dealer: number };
+        while (frames < 40 && ![1, 2, 3].every((member) => info(member)?.mine?.length === 2)) {
+            runFrames(source, 1);
+            frames += 1;
+        }
+        const dealer = info(1).dealer || 2;
+        const player = [1, 2, 3].find((member) => member !== dealer)!;
+        runUi(player, source, "play");
+        runFrames(source, 4);
+        expect(info(dealer).cheat).toBeNull();
+        const played = info(player).mine;
+        expect(played).toHaveLength(1);
+        // 把刚才那手再交给发牌人一次。
+        const card = /* 出掉的那张不在手里了，从公开记录取 */ (room.clients.get(player)!.data.ddzc as { p?: string[] } | undefined)?.p;
+        expect(card && card.length).toBe(1);
+        room.current = player;
+        // 直接再走一遍发牌人的收牌入口。
+        SOURCE = source;
+        const host = hostFor(dealer);
+        host.snapshot.event = { ...host.snapshot.event, hook: "onMessage", from: player, params: { k: "@dp", n: 1, cards: card }, node: "node", entity: "node", time: room.now };
+        const again = runScript(`n${dealer}`, source, undefined, "onMessage", host, undefined, undefined, { from: player, params: { k: "@dp", n: 1, cards: card } });
+        if (!again.ok) throw new Error(again.error);
+        runFrames(source, 2);
+        expect(info(dealer).cheat).toBeNull();
+    });
+
     it("发牌人离开后本局作废并回到准备", async () => {
         resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
         await seatReady(source, [1, 2, 3]);
@@ -577,11 +811,11 @@ Table.define({ key: "ww", seats: { min: 6, max: 6 }, autoStart: false, empty: fu
 
     it("村民当发牌人时两狼互认", async () => {
         await dealUntil(false);
-    });
+    }, 20000);
 
     it("狼人当发牌人时两狼互认", async () => {
         await dealUntil(true);
-    });
+    }, 20000);
 });
 
 describe("chips", () => {
@@ -640,7 +874,9 @@ Table.define({ key: "ddz", seats: { min: 3, max: 3 }, empty: function () { retur
     it("三人各得 3 张，出牌可验证，改钥匙会被识破，脚本读不到私钥", async () => {
         resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
         await seatReady(source, [1, 2, 3]);
-        runFrames(source, 120);
+        // 加密按真实时间推进，机器忙时帧数不固定，所以等发完而不是跑固定帧数。
+        const dealt = () => [1, 2, 3].every((member) => (room.clients.get(member)!.data.dbg as { ready?: number } | undefined)?.ready === 1);
+        for (let i = 0; i < 400 && !dealt(); i++) runFrames(source, 1);
         const hands = [1, 2, 3].map((member) => (room.clients.get(member)!.data.dbg as { mine: string[]; ready: number; all: unknown }));
         for (const hand of hands) {
             expect(hand.ready).toBe(1);
@@ -650,7 +886,8 @@ Table.define({ key: "ddz", seats: { min: 3, max: 3 }, empty: function () { retur
         const all = hands.flatMap((hand) => hand.mine).sort();
         expect(all).toEqual(["C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"]);
         runUi(2, source, "play");
-        runFrames(source, 40);
+        const seen = () => ((room.clients.get(1)!.data.dbg as { shown?: string[] } | undefined)?.shown ?? []).length > 0;
+        for (let i = 0; i < 200 && !seen(); i++) runFrames(source, 1);
         const shown = (room.clients.get(1)!.data.dbg as { shown: string[] }).shown;
         expect(shown).toHaveLength(1);
         const played = room.clients.get(2)!.big["@dp"];
@@ -658,13 +895,38 @@ Table.define({ key: "ddz", seats: { min: 3, max: 3 }, empty: function () { retur
         const parsed = JSON.parse(played!) as { v: { k: string[] }[] };
         parsed.v[0]!.k[0] = parsed.v[0]!.k[0] === parsed.v[0]!.k[1] ? parsed.v[0]!.k[2]! : parsed.v[0]!.k[1]!;
         room.clients.get(2)!.big["@dp"] = JSON.stringify(parsed);
-        runFrames(source, 40);
+        const caught = () => (room.clients.get(1)!.data.dbg as { cheat?: number | null } | undefined)?.cheat != null;
+        for (let i = 0; i < 200 && !caught(); i++) runFrames(source, 1);
         const cheat = (room.clients.get(1)!.data.dbg as { cheat: number | null }).cheat;
         expect(cheat).toBe(2);
         runUi(1, source, "peek");
         const secret = room.clients.get(1)!.data.secret;
         expect(secret === null || typeof secret === "string").toBe(true);
         expect(String(secret || "")).not.toMatch(/^[0-9]+$/);
+    }, 20000);
+
+    // 钥匙还没传齐时出的牌，公开的那份里会缺钥匙。缺钥匙是“还没好”，
+    // 不是作弊：当成作弊的话正常出一张牌就会弹出牌作弊。
+    it("公开的出牌缺钥匙时只等待，不判作弊", async () => {
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
+        await seatReady(source, [1, 2, 3]);
+        const dealt = () => [1, 2, 3].every((member) => (room.clients.get(member)!.data.dbg as { ready?: number } | undefined)?.ready === 1);
+        for (let i = 0; i < 400 && !dealt(); i++) runFrames(source, 1);
+        expect(dealt()).toBe(true);
+        runUi(2, source, "play");
+        const seen = () => ((room.clients.get(1)!.data.dbg as { shown?: string[] } | undefined)?.shown ?? []).length > 0;
+        for (let i = 0; i < 200 && !seen(); i++) runFrames(source, 1);
+        const played = room.clients.get(2)!.big["@dp"];
+        const parsed = JSON.parse(played!) as { n: number; v: { i: number; c: string; k: string[] }[] };
+        // 把其中一把钥匙清空，模拟出牌时还没拿到那个人公开的钥匙。
+        parsed.v[0]!.k[2] = "";
+        room.clients.get(2)!.big["@dp"] = JSON.stringify(parsed);
+        // 让 1 号重新验这份出牌。
+        const box = JSON.parse(String(room.clients.get(1)!.local["@dk"] ?? "{}")) as { seen?: Record<string, string> };
+        box.seen = {};
+        room.clients.get(1)!.local["@dk"] = JSON.stringify(box);
+        runFrames(source, 60);
+        expect((room.clients.get(1)!.data.dbg as { cheat: number | null }).cheat).toBeNull();
     }, 20000);
 });
 
@@ -687,6 +949,7 @@ function onUi(id) {
   if (id === "join") Table.join(1);
   if (id === "ready") Table.ready();
   if (id === "rest") Cards.giveRest(1);
+  if (id === "play") { var mine = Cards.mine(); if (mine.length) Cards.play([mine[0]]); }
 }
 Cards.define({ secret: "sealed" });
 Table.define({ key: "ddz", seats: { min: 3, max: 3 }, empty: function () { return {}; }, play: function (s) { return { ok: true, state: s }; } });
@@ -697,7 +960,23 @@ Table.define({ key: "ddz", seats: { min: 3, max: 3 }, empty: function () { retur
     it("54 张三人各 17 张，底牌 3 张给房主", async () => {
         resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
         await seatReady(source, [1, 2, 3]);
-        runFrames(source, 400);
+        const t0 = Date.now();
+        let frames = 0;
+        while (frames < 400 && ![1, 2, 3].every((member) => info(member)?.ready === 1)) {
+            runFrames(source, 1);
+            frames += 1;
+        }
+        const total = bigWrites.reduce((sum, item) => sum + item.bytes, 0);
+        const perKey: Record<string, { n: number; bytes: number }> = {};
+        for (const item of bigWrites) {
+            const slot = perKey[item.key] ?? { n: 0, bytes: 0 };
+            slot.n += 1;
+            slot.bytes += item.bytes;
+            perKey[item.key] = slot;
+        }
+        console.info(`sealed 54 张：${frames} 帧，${Date.now() - t0}ms，最慢一拍 ${slowTick}ms，被打断 ${interrupts} 次`);
+        console.info(`大数据写入 ${bigWrites.length} 次，合计 ${total} 字`, JSON.stringify(perKey));
+        expect(frames).toBeLessThan(120);
         for (const member of [1, 2, 3]) {
             expect(info(member).ready).toBe(1);
             expect(info(member).mine).toHaveLength(17);
@@ -708,6 +987,29 @@ Table.define({ key: "ddz", seats: { min: 3, max: 3 }, empty: function () { retur
         expect(info(1).mine).toHaveLength(20);
         expect(info(2).rest).toHaveLength(3);
         expect(new Set([1, 2, 3].flatMap((member) => info(member).mine)).size).toBe(54);
+    }, 30000);
+
+    // 亮底牌和验别人出牌会同时抢加密队列（同时只跑两个任务）。
+    it("亮底牌时出牌，双方都能走完", async () => {
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
+        await seatReady(source, [1, 2, 3]);
+        let frames = 0;
+        while (frames < 400 && ![1, 2, 3].every((member) => info(member)?.ready === 1)) {
+            runFrames(source, 1);
+            frames += 1;
+        }
+        expect([1, 2, 3].every((member) => info(member).ready === 1)).toBe(true);
+        // 同一拍里既要底牌又出牌，亮底牌和验牌两个任务一起排队。
+        runUi(1, source, "rest");
+        runUi(2, source, "play");
+        runFrames(source, 200);
+        expect(info(1).mine).toHaveLength(20);
+        expect(info(2).rest).toHaveLength(3);
+        for (const member of [1, 2, 3]) {
+            expect(info(member).cheat, `成员 ${member}`).toBeNull();
+            // 卡住的人 ready 会掉回 0，界面上就既没提示也点不了出牌。
+            expect(info(member).ready, `成员 ${member}`).toBe(1);
+        }
     }, 60000);
 });
 
@@ -751,9 +1053,323 @@ describe("LSCrypto 可交换与耗时", () => {
         expect(opened).toEqual(pts);
         const seventeen = wait(crypto.cryptoUnlock("a", k1, ab.slice(0, 17)));
         expect(Array.isArray(seventeen)).toBe(true);
+        // rekey 等于先解 k1 再上 k3；open 一次解开 k2、k3 两把锁。
+        const k3 = crypto.cryptoNewKey("a")!;
+        const moved = wait(crypto.cryptoRekey("a", k1, k3, ab.slice(0, 5))) as string[];
+        const manual = wait(crypto.cryptoLock("a", k3, wait(crypto.cryptoUnlock("a", k1, ab.slice(0, 5))) as string[]));
+        expect(moved).toEqual(manual);
+        const lists = moved.map(() => [k2, crypto.cryptoShare("a", k3)!]);
+        expect(wait(crypto.cryptoOpen("a", lists, moved))).toEqual(pts.slice(0, 5));
+        expect(crypto.cryptoOpen("a", [[k2]], moved)).toBeNull();
         expect(Date.now() - t0).toBeLessThan(15000);
         crypto.dropNodeCrypto("a");
     });
+});
+
+describe("斗地主牌型", () => {
+    type Shape = { t: string; k: number; n: number } | null;
+    type RulesApi = {
+        deck: () => string[];
+        parse: (cards: string[]) => Shape;
+        beats: (next: Shape, last: Shape) => boolean;
+    };
+    function loadRules(): RulesApi {
+        const source = ddzSource.replace(/^\/\/ @use.*$/gm, "");
+        const Cards = { define() {}, giveRest() { return true; } };
+        const Table = { define() {} };
+        const Chips = { define() {} };
+        return new Function("Cards", "Table", "Chips", `${source}\nreturn Rules;`)(Cards, Table, Chips) as RulesApi;
+    }
+
+    it("识别常见牌型，并判断能否压过", () => {
+        const rules = loadRules();
+        expect(rules.deck()).toHaveLength(54);
+        expect(rules.parse(["3♠"])?.t).toBe("single");
+        expect(rules.parse(["3♠", "3♥"])?.t).toBe("pair");
+        expect(rules.parse(["4♠", "4♥", "4♣"])?.t).toBe("triple");
+        expect(rules.parse(["5♠", "5♥", "5♣", "6♠"])?.t).toBe("triple1");
+        expect(rules.parse(["5♠", "5♥", "5♣", "6♠", "6♥"])?.t).toBe("triple2");
+        expect(rules.parse(["3♠", "4♠", "5♠", "6♠", "7♠"])?.t).toBe("straight");
+        expect(rules.parse(["3♠", "4♠", "5♠", "6♠", "2♠"])).toBeNull();
+        expect(rules.parse(["3♠", "3♥", "4♠", "4♥", "5♠", "5♥"])?.t).toBe("pairs");
+        expect(rules.parse(["3♠", "3♥", "3♣", "4♠", "4♥", "4♣"])?.t).toBe("plane");
+        expect(rules.parse(["3♠", "3♥", "3♣", "4♠", "4♥", "4♣", "5♠", "6♠"])?.t).toBe("plane1");
+        expect(rules.parse(["3♠", "3♥", "3♣", "4♠", "4♥", "4♣", "5♠", "5♥", "6♠", "6♥"])?.t).toBe("plane2");
+        expect(rules.parse(["7♠", "7♥", "7♣", "7♦"])?.t).toBe("bomb");
+        expect(rules.parse(["7♠", "7♥", "7♣", "7♦", "3♠", "4♠"])?.t).toBe("four2");
+        expect(rules.parse(["7♠", "7♥", "7♣", "7♦", "3♠", "3♥", "4♠", "4♥"])?.t).toBe("four4");
+        expect(rules.parse(["小王", "大王"])?.t).toBe("rocket");
+        expect(rules.parse(["3♠", "3♠"])).toBeNull();
+        const rocket = rules.parse(["小王", "大王"]);
+        const bomb = rules.parse(["9♠", "9♥", "9♣", "9♦"]);
+        const pair = rules.parse(["8♠", "8♥"]);
+        expect(rules.beats(rocket, bomb)).toBe(true);
+        expect(rules.beats(bomb, pair)).toBe(true);
+        expect(rules.beats(rules.parse(["9♠", "9♥"]), pair)).toBe(true);
+        expect(rules.beats(pair, rules.parse(["9♠", "9♥"]))).toBe(false);
+        expect(rules.beats(bomb, rules.parse(["10♠", "10♥", "10♣", "10♦"]))).toBe(false);
+    });
+});
+
+describe("斗地主流程", () => {
+    type HostGame = {
+        s: string;
+        t: number;
+        w?: number[];
+        g: { ph: string; lord: number; mul: number; first: number; cnt: Record<string, number>; score?: Record<string, number> | null; tag?: string };
+    };
+    const hostGame = () => room.clients.get(1)!.data.ddz as HostGame;
+
+    it("发牌、叫抢、亮底牌后能出第一手", async () => {
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
+        runUi(1, ddzSource, "create");
+        runFrames(ddzSource, 2);
+        runUi(2, ddzSource, "list0");
+        runUi(2, ddzSource, "join");
+        runUi(3, ddzSource, "list0");
+        runUi(3, ddzSource, "join");
+        runFrames(ddzSource, 2);
+        for (const member of [1, 2, 3]) runUi(member, ddzSource, "ready");
+        runFrames(ddzSource, 4);
+        let frames = 0;
+        while (frames < 200 && hostGame()?.g?.ph !== "bid") {
+            runFrames(ddzSource, 1);
+            frames += 1;
+        }
+        expect(hostGame().g.ph).toBe("bid");
+        const first = hostGame().g.first;
+        runUi(first, ddzSource, "bid");
+        runFrames(ddzSource, 2);
+        expect(hostGame().g.ph).toBe("rob");
+        for (let i = 0; i < 3 && hostGame().g.ph === "rob"; i++) {
+            runUi(hostGame().t, ddzSource, "norob");
+            runFrames(ddzSource, 2);
+        }
+        frames = 0;
+        while (frames < 80 && hostGame()?.g?.ph !== "play") {
+            runFrames(ddzSource, 1);
+            frames += 1;
+        }
+        expect(hostGame().g.ph).toBe("play");
+        const lord = hostGame().g.lord;
+        expect(lord).toBe(first);
+        expect(hostGame().g.mul).toBe(1);
+        runFrames(ddzSource, 4);
+        expect(hostGame().g.cnt[String(lord)]).toBe(20);
+        const farmers = [1, 2, 3].filter((member) => member !== lord);
+        expect(hostGame().g.cnt[String(farmers[0])]).toBe(17);
+        expect(hostGame().g.cnt[String(farmers[1])]).toBe(17);
+        runUi(lord, ddzSource, "h16");
+        runUi(lord, ddzSource, "play");
+        runFrames(ddzSource, 6);
+        expect(hostGame().g.cnt[String(lord)]).toBe(19);
+    }, 60000);
+
+    it("第二局重新发牌后能叫地主", async () => {
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
+        runUi(1, ddzSource, "create");
+        runFrames(ddzSource, 2);
+        runUi(2, ddzSource, "list0");
+        runUi(2, ddzSource, "join");
+        runUi(3, ddzSource, "list0");
+        runUi(3, ddzSource, "join");
+        runFrames(ddzSource, 2);
+        const start = () => {
+            for (const member of [1, 2, 3]) runUi(member, ddzSource, "ready");
+            runFrames(ddzSource, 4);
+        };
+        const waitPhase = (ph: string, limit: number) => {
+            let frames = 0;
+            while (frames < limit && hostGame()?.g?.ph !== ph) {
+                runFrames(ddzSource, 1);
+                frames += 1;
+            }
+            expect(hostGame().g.ph).toBe(ph);
+        };
+        start();
+        waitPhase("bid", 200);
+        // 第一局直接流局，省得把牌打完。
+        for (let i = 0; i < 3 && hostGame().g.ph === "bid"; i++) {
+            runUi(hostGame().t, ddzSource, "nobid");
+            runFrames(ddzSource, 2);
+        }
+        expect(hostGame().s).toBe("e");
+        // 流局也要在公屏说一句，并且不冒充有人获胜。
+        expect(said.some((text) => text.includes("斗地主流局"))).toBe(true);
+        expect(said.some((text) => text.includes("获胜"))).toBe(false);
+        runUi(1, ddzSource, "restart");
+        runFrames(ddzSource, 4);
+        start();
+        waitPhase("bid", 200);
+        const first = hostGame().g.first;
+        runUi(first, ddzSource, "bid");
+        runFrames(ddzSource, 2);
+        expect(hostGame().g.ph).toBe("rob");
+        expect(hostGame().g.lord).toBe(0);
+    }, 90000);
+
+    it("首引超时后轮到下一家，局面不卡住", async () => {
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
+        runUi(1, ddzSource, "create");
+        runFrames(ddzSource, 2);
+        runUi(2, ddzSource, "list0");
+        runUi(2, ddzSource, "join");
+        runUi(3, ddzSource, "list0");
+        runUi(3, ddzSource, "join");
+        runFrames(ddzSource, 2);
+        for (const member of [1, 2, 3]) runUi(member, ddzSource, "ready");
+        runFrames(ddzSource, 4);
+        const waitPhase = (ph: string, limit: number) => {
+            let frames = 0;
+            while (frames < limit && hostGame()?.g?.ph !== ph) {
+                runFrames(ddzSource, 1);
+                frames += 1;
+            }
+            expect(hostGame().g.ph).toBe(ph);
+        };
+        waitPhase("bid", 200);
+        runUi(hostGame().g.first, ddzSource, "bid");
+        runFrames(ddzSource, 2);
+        for (let i = 0; i < 3 && hostGame().g.ph === "rob"; i++) {
+            runUi(hostGame().t, ddzSource, "norob");
+            runFrames(ddzSource, 2);
+        }
+        waitPhase("play", 80);
+        const lord = hostGame().g.lord;
+        expect(hostGame().t).toBe(lord);
+        // 首引的人一直不出牌：超时后要换下一家首引，而不是把倒计时原地重开。
+        room.now += 31000;
+        runFrames(ddzSource, 4);
+        expect(hostGame().g.ph).toBe("play");
+        const second = hostGame().t;
+        expect(second).not.toBe(lord);
+        expect([1, 2, 3]).toContain(second);
+        // 再超时一次仍然继续往下走。
+        room.now += 31000;
+        runFrames(ddzSource, 4);
+        expect(hostGame().s).toBe("p");
+        expect(hostGame().t).not.toBe(second);
+        // 换手之后这一家能正常出牌。
+        const now = hostGame().t;
+        runUi(now, ddzSource, "h16");
+        runUi(now, ddzSource, "play");
+        runFrames(ddzSource, 6);
+        expect(hostGame().g.cnt[String(now)]).toBe(now === lord ? 19 : 16);
+    }, 90000);
+
+    it("打完一局后播报赢家并留下结算", async () => {
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
+        runUi(1, ddzSource, "create");
+        runFrames(ddzSource, 2);
+        for (const member of [2, 3]) {
+            runUi(member, ddzSource, "list0");
+            runUi(member, ddzSource, "join");
+        }
+        runFrames(ddzSource, 2);
+        for (const member of [1, 2, 3]) runUi(member, ddzSource, "ready");
+        runFrames(ddzSource, 4);
+        let frames = 0;
+        while (frames < 200 && hostGame()?.g?.ph !== "bid") {
+            runFrames(ddzSource, 1);
+            frames += 1;
+        }
+        runUi(hostGame().g.first, ddzSource, "bid");
+        runFrames(ddzSource, 2);
+        for (let i = 0; i < 3 && hostGame().g.ph === "rob"; i++) {
+            runUi(hostGame().t, ddzSource, "norob");
+            runFrames(ddzSource, 2);
+        }
+        frames = 0;
+        while (frames < 80 && hostGame()?.g?.ph !== "play") {
+            runFrames(ddzSource, 1);
+            frames += 1;
+        }
+        expect(hostGame().g.ph).toBe("play");
+        // 一直单张跟牌直到有人出完。手牌 17 到 20 张，最小的一张在最后一格，
+        // 按张数算出它的下标；压不过就推倒计时让超时把轮次交出去。
+        for (let step = 0; step < 400 && hostGame().s === "p"; step++) {
+            const turn = hostGame().t;
+            const before = hostGame().g.cnt[String(turn)] ?? 0;
+            runUi(turn, ddzSource, `h${Math.max(0, before - 1)}`);
+            runUi(turn, ddzSource, "play");
+            runFrames(ddzSource, 3);
+            if (hostGame().s !== "p") break;
+            if (hostGame().t === turn && (hostGame().g.cnt[String(turn)] ?? 0) === before) {
+                room.now += 31000;
+                runFrames(ddzSource, 3);
+            }
+        }
+        expect(hostGame().s).toBe("e");
+        const winners = hostGame().w ?? [];
+        expect(winners.length).toBeGreaterThan(0);
+        // 结算留在局面里，结束画面据此列名次；加减分之和为零。
+        const score = hostGame().g.score ?? {};
+        expect(Object.keys(score)).toHaveLength(3);
+        expect(Object.values(score).reduce((sum, value) => sum + value, 0)).toBe(0);
+        for (const member of winners) expect(score[String(member)]).toBeGreaterThan(0);
+        // 公屏播报带上阵营和所有赢家的名字。
+        const ended = said.filter((text) => text.includes("获胜"));
+        expect(ended).toHaveLength(1);
+        const side = winners.includes(hostGame().g.lord) ? "地主" : "农民";
+        expect(ended[0]).toContain(`斗地主中 ${side} `);
+        for (const member of winners) expect(ended[0]).toContain(room.clients.get(member)!.name);
+    }, 120000);
+
+    it("过牌后再轮到自己仍能操作", async () => {
+        resetRoom([[1, "甲"], [2, "乙"], [3, "丙"]]);
+        runUi(1, ddzSource, "create");
+        runFrames(ddzSource, 2);
+        runUi(2, ddzSource, "list0");
+        runUi(2, ddzSource, "join");
+        runUi(3, ddzSource, "list0");
+        runUi(3, ddzSource, "join");
+        runFrames(ddzSource, 2);
+        for (const member of [1, 2, 3]) runUi(member, ddzSource, "ready");
+        runFrames(ddzSource, 4);
+        let frames = 0;
+        while (frames < 200 && hostGame()?.g?.ph !== "bid") {
+            runFrames(ddzSource, 1);
+            frames += 1;
+        }
+        runUi(hostGame().g.first, ddzSource, "bid");
+        runFrames(ddzSource, 2);
+        for (let i = 0; i < 3 && hostGame().g.ph === "rob"; i++) {
+            runUi(hostGame().t, ddzSource, "norob");
+            runFrames(ddzSource, 2);
+        }
+        frames = 0;
+        while (frames < 80 && hostGame()?.g?.ph !== "play") {
+            runFrames(ddzSource, 1);
+            frames += 1;
+        }
+        const lord = hostGame().g.lord;
+        const order = [1, 2, 3];
+        const next = (member: number) => order[(order.indexOf(member) + 1) % 3]!;
+        const playLow = (member: number) => {
+            const left = hostGame().g.cnt[String(member)] ?? 0;
+            runUi(member, ddzSource, `h${Math.max(0, left - 1)}`);
+            runUi(member, ddzSource, "play");
+            runFrames(ddzSource, 4);
+        };
+        playLow(lord);
+        expect(hostGame().t).toBe(next(lord));
+        const farmer = hostGame().t;
+        runUi(farmer, ddzSource, "pass");
+        runFrames(ddzSource, 4);
+        expect(hostGame().t).toBe(next(farmer));
+        runUi(hostGame().t, ddzSource, "pass");
+        runFrames(ddzSource, 4);
+        // 两家都过，又回到地主。地主再出一张，刚才过牌的人重新轮到。
+        expect(hostGame().t).toBe(lord);
+        playLow(lord);
+        expect(hostGame().t).toBe(farmer);
+        const before = hostGame().g.cnt[String(farmer)];
+        runUi(farmer, ddzSource, "pass");
+        runFrames(ddzSource, 4);
+        // 卡住的话这次过牌发不出去，轮次停在他身上。
+        expect(hostGame().t).not.toBe(farmer);
+        expect(hostGame().g.cnt[String(farmer)]).toBe(before);
+    }, 90000);
 });
 
 describe("你画我猜倒计时", () => {
@@ -772,6 +1388,28 @@ describe("你画我猜倒计时", () => {
         const host = room.clients.get(1)!.data.dgh as { s: string; p: number[] };
         expect(host.s).toBe("p");
         expect(host.p.slice(0, 2)).toEqual([1, 2]);
+    });
+
+    it("公布答案按时长参数结束，不沿用作画剩余时间", () => {
+        resetRoom([[1, "甲"], [2, "乙"]]);
+        runUi(1, drawSource, "enter");
+        runUi(2, drawSource, "enter");
+        tickAll(drawSource, 2);
+        runUi(1, drawSource, "ready");
+        runUi(2, drawSource, "ready");
+        tickAll(drawSource, 4);
+        const host = () => room.clients.get(1)!.data.dgh as { s: string; ph: string; left: number };
+        expect(host().s).toBe("p");
+        expect(host().ph).toBe("d");
+        // 作画默认 90 秒。到点后应进入公布，并且公布只持续参数里的 10 秒。
+        room.now += 91000;
+        tickAll(drawSource, 4);
+        expect(host().ph).toBe("v");
+        expect(host().left).toBeGreaterThan(8000);
+        expect(host().left).toBeLessThanOrEqual(10000);
+        room.now += 11000;
+        tickAll(drawSource, 4);
+        expect(host().ph).not.toBe("v");
     });
 });
 

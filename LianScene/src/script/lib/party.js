@@ -500,6 +500,10 @@ const Party = (function () {
         saveHost(game) {
             if (!amHost() || !game) return false;
             saveHost(game);
+            // 阶段自己改 left 时，倒计时也要重开。只写 left 不改 @pdl 的话，
+            // 公布阶段会沿用作画剩下的时间，作画到点后 @pdl 又是 0，公布永远不结束。
+            const wait = Math.max(0, Math.floor(Number(game.left) || 0));
+            LSPlayer.setLocal("@pdl", wait && game.s !== "l" ? LSEvent.time + wait : 0);
             return true;
         },
         tellHost(params) {

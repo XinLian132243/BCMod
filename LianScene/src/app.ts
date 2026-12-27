@@ -15,8 +15,9 @@ import { SceneMemo } from "./document/resolveCache";
 import { ShaderResolveCache } from "./document/shaders";
 import { ScriptPlay } from "./script/play";
 import { DownloadPipeline } from "./download/pipeline";
-import { clearRoomScene, publishRoomBook, readRoomBook } from "./sync/roomStore";
+import { clearRoomScene, forgetRoomBook, publishRoomBook, readRoomBook } from "./sync/roomStore";
 import { roomUpdateBytes } from "./sync/packet";
+import { loadZstdCodec, zstdReady } from "./sync/zstdCodec";
 import { syncDataReady } from "./sync/dataReady";
 import { ensureLocalScene, pauseLocalSceneVisit, syncLocalSceneHold } from "./sync/mapRestore";
 import { clearDataOwners, releaseGonePlayerData } from "./script/host/dataOwners";
@@ -25,7 +26,7 @@ import { requestWalk } from "./sync/walk";
 import type { SceneMessage } from "./sync/envelope";
 import { clearNet, pumpNet, receiveSceneMessage as enqueueIncoming } from "./sync/net";
 import { emptyBook, MAX_ROOM_PACKET_BYTES, type RoomBook, type SceneData } from "./types";
-import { clearShareLayer, mergePlayScene, mergeRoomEditScene, parseOwnedId, readSelfShare } from "./document/mergeScene";
+import { clearShareLayer, mergePlayScene, mergeRoomEditScene, mineNodeId, parseOwnedId, readSelfShare, shareNodeId } from "./document/mergeScene";
 import { clearLocalShare, clearShareMemory, cloneShareBag, incomingShareBag, writeLocalShare } from "./sync/ownedNodes";
 import { shareNodesAllowed } from "./sync/sharePerm";
 import { clearLocalBag, dropLocalOwnedBy, localRevision } from "./sync/localBag";
@@ -33,7 +34,7 @@ import { sendShareRevoke, type ShareRevokeNotice } from "./sync/shareNotice";
 import { t } from "./locale";
 import { mayDownload, onTrustChange, trustDomain } from "./sync/hostTrust";
 import { askTrust } from "./editor/trustDialog";
-import { askConfirm, dismissConfirm } from "./editor/confirmDialog";
+import { askChoice, askConfirm, dismissConfirm } from "./editor/confirmDialog";
 import { closeSettingsPanel, settingsHeldByPreference } from "./editor/preferenceScreen";
 import { allowCurrentRoom, clearRoomVisit, denyCurrentRoomVisit, roomScriptsAllowed, roomScriptsNeedAsk, sceneHasScripts } from "./sync/roomAllow";
 import { ensureTrustStore } from "./sync/hostTrust";
@@ -173,6 +174,8 @@ export class SceneApp {
     /** 选了移动TA之后，下一次点地面让这个人走过去。 */
     private placing: number | null = null;
     private hovered: number | null = null;
+    /** 进入个人编辑后，等节点建好再把镜头对准它。 */
+    private pendingNodeFocus: string | null = null;
     private editing = false;
     private personalEditing = false;
     private classic = false;
@@ -183,6 +186,8 @@ export class SceneApp {
     private lastSend = 0;
     private wasMoving = false;
     private waitingSave = false;
+    /** 这次写进房间的哈希。保存成功后跟在提示后面，方便对照客人有没有收到。 */
+    private savedHash = "";
     private askingRoom = false;
     /** 上次真正打开并建好的房间哈希。玩家只记这个，不在本地重算。 */
     private openedHash = "";
@@ -289,6 +294,8 @@ export class SceneApp {
             togglePersonal: () => this.personalEditing ? this.toggleEdit() : this.togglePersonal(),
             removeShare: (id) => this.removeOwnShare(id),
             adminDropShare: (member, id) => this.adminDropShare(member, id),
+            openShare: (member, id, mine) => this.openShare(member, id, mine),
+            focusShare: (member, id) => this.focusShare(member, id),
         });
         onTrustChange(() => {
             this.downloads.releaseTrusted();
@@ -298,6 +305,7 @@ export class SceneApp {
         this.play = new ScriptPlay(this.world, {
             viewScene: () => this.viewScene(),
             playReady: () => this.playReady(),
+            inRoom: () => this.inRoom(),
             scriptsAllowed: () => roomScriptsAllowed(),
             playingFlat: () => this.playingFlat(),
             roomPictureVisible: () => this.roomPictureVisible(),
@@ -370,18 +378,20 @@ export class SceneApp {
             this.hovered = null;
             this.world.setFocusMember(null);
             this.dismissPeople();
-            this.play.hide();
+            // 对话、高潮这类遮挡只是暂时看不到画面，脚本和游戏照常留着。
+            this.play.pause();
             this.dock.hide();
             this.panel.root.style.display = "none";
             this.world.showEditorCanvas(false, this.panel.stage);
             this.flat.show(false, null);
             return;
         }
+        // 进编辑或切回横排只是不显示，别把上下文销毁，否则正在进行的游戏会散掉。
         if (this.classic || this.busyEdit()) {
             this.dismissPeople();
-            this.play.hide();
+            this.play.pause();
         }
-        if (!this.playReady()) this.play.hide();
+        if (!this.playReady()) this.play.pause();
         else if (this.playSceneReady()) this.play.syncContexts(this.viewScene());
         this.play.paint();
         const admin = ChatRoomPlayerIsAdmin();
@@ -449,6 +459,7 @@ export class SceneApp {
         this.world.sync(scene, this.busyEdit());
         if (this.busyEdit()) this.panel.syncAssets(this.downloads.report());
         if (roomHash) this.openedHash = roomHash;
+        if (this.pendingNodeFocus && (!modeOf(scene.mode).ownsView || this.world.focusNode(this.pendingNodeFocus))) this.pendingNodeFocus = null;
         this.world.setFocusMember(this.busyEdit() || this.classic ? null : this.hovered);
         ensureLocalScene();
         syncDataReady();
@@ -517,6 +528,8 @@ export class SceneApp {
         if (this.classic || this.busyEdit() || CurrentScreen !== "ChatRoom" || !ChatRoomCharacterViewIsActive()) return;
         const scene = this.viewScene();
         if (!scene || modeOf(scene.mode).ownsView) return;
+        const roomHash = readRoomBook()?.hash ?? "";
+        if (roomHash) this.openedHash = roomHash;
         const point = this.flat.picturePoint(MouseX, MouseY);
         const hoverId = point ? this.pickFlatScript(scene, point) : null;
         const node = hoverId && point ? worldNodes(scene.nodes, { flat: true, aspect: point.aspect }).find((item) => item.id === hoverId) : undefined;
@@ -732,7 +745,8 @@ export class SceneApp {
         if (!scene) return null;
         if (this.editing) this.session.commitAssets();
         const textOf = (url: string) => this.downloads.texts.current(url);
-        const stamp = this.viewStamp();
+        // 解析缓存要带上房间哈希。只看玩家进出时，哈希已经变了画面仍会停在上一份。
+        const stamp = this.viewMemoStamp();
         return this.scriptView.resolve(this.shaderView.resolve(scene, textOf, stamp), textOf, stamp);
     }
 
@@ -789,8 +803,10 @@ export class SceneApp {
         this.hovered = null;
         this.world.setFocusMember(null);
         this.dismissPeople();
-        this.world.localGoal = null;
-        this.play.hide();
+        this.pendingNodeFocus = null;
+        this.world.setFocusMember(null);
+        this.world.focusNode(null);
+        this.play.pause();
         if (this.editing) {
             const existing = readRoomBook();
             const book = existing ? cloneBook(existing) : emptyBook();
@@ -830,7 +846,11 @@ export class SceneApp {
         this.hovered = null;
         this.world.setFocusMember(null);
         this.dismissPeople();
-        this.play.hide();
+        this.pendingNodeFocus = null;
+        this.world.setFocusMember(null);
+        this.world.focusNode(null);
+        // 个人编辑只是暂时不显示。节点 GUID、参数和脚本哈希不变时，脚本继续跑。
+        this.play.pause();
         if (this.personalEditing) {
             const book = readRoomBook();
             const room = book ? this.downloads.resolveSlot(book, book.main) : null;
@@ -849,6 +869,29 @@ export class SceneApp {
             this.world.invalidate();
             this.world.showEditorCanvas(false, this.panel.stage);
         }
+    }
+
+    /** 点物品列表：自己的进入个人编辑并选中，镜头对准该物体。别人的只对准镜头。 */
+    private openShare(member: number, id: string, mine: boolean): void {
+        if (!mine) {
+            this.focusShare(member, id);
+            return;
+        }
+        if (!this.personalEditing) this.togglePersonal();
+        if (!this.personalEditing) return;
+        const nodeId = mineNodeId(id);
+        this.personal.select(nodeId);
+        this.pendingNodeFocus = nodeId;
+        this.world.focusNode(nodeId);
+    }
+
+    private focusShare(member: number | null, id: string | null): void {
+        if (this.busyEdit()) return;
+        if (member == null || !id) {
+            if (!this.pendingNodeFocus) this.world.focusNode(null);
+            return;
+        }
+        this.world.focusNode(shareNodeId(member, id));
     }
 
     private syncShareAccess(): void {
@@ -908,6 +951,7 @@ export class SceneApp {
             draft.shareRevoked = [...(draft.shareRevoked ?? []).filter((item) => item.member !== member), draftRow];
             this.session.book = draft;
         }
+        next.hash = this.bookHash(next);
         publishRoomBook(next);
         sendShareRevoke(member, [], [id]);
         clearShareLayer();
@@ -955,6 +999,42 @@ export class SceneApp {
     }
 
     private save(): void {
+        void this.saveNow();
+    }
+
+    /** 保存前若有未引用资产，先问删不删。取消则什么也不做。 */
+    private async saveNow(): Promise<void> {
+        const unused = this.personalEditing
+            ? this.personal.unusedAssets()
+            : this.session.unusedAssets().map((item) => item.scene ? `${item.scene} · ${item.name}` : item.name);
+        if (unused.length) {
+            const picked = await askChoice({
+                title: t("ask.unusedTitle"),
+                body: t("ask.unusedBody", { count: unused.length }),
+                lines: unused,
+                choices: [
+                    { id: "drop", label: t("ask.unusedDrop"), kind: "danger" },
+                    { id: "keep", label: t("ask.unusedKeep"), kind: "primary" },
+                ],
+            });
+            if (!picked) return;
+            if (picked === "drop") {
+                if (this.personalEditing) this.personal.dropUnusedAssets();
+                else this.session.dropUnusedAssets();
+            }
+        }
+        this.publishSave();
+    }
+
+    /** 发房间前都要按最终内容重算哈希。玩家只认这个值，算漏了那一次改动就传不出去。 */
+    private bookHash(book: RoomBook): string {
+        return fullBookHash(book, (slot) => {
+            if (slot.url) return this.downloads.files.current(slot.url);
+            return slot.scene ?? null;
+        }, (url) => this.downloads.texts.current(url));
+    }
+
+    private publishSave(): void {
         if (this.personalEditing) {
             if (this.personal.save()) clearShareLayer();
             return;
@@ -965,10 +1045,15 @@ export class SceneApp {
             this.panel.message(t("msg.assetsNotReady"));
             return;
         }
-        book.hash = fullBookHash(this.session.book, (slot) => {
-            if (slot.url) return this.downloads.files.current(slot.url);
-            return slot.scene ?? null;
-        }, (url) => this.downloads.texts.current(url));
+        // 压缩器还没好就先等它，好了再存。不要让用户再点一次。
+        if (!zstdReady()) {
+            this.panel.message(t("msg.packerNotReady"));
+            void loadZstdCodec().then((ok) => {
+                if (ok) this.publishSave();
+            });
+            return;
+        }
+        book.hash = this.bookHash(this.session.book);
         const used = roomUpdateBytes(book);
         if (used > MAX_ROOM_PACKET_BYTES) {
             this.panel.message(t("msg.packetTooBig", { used, max: MAX_ROOM_PACKET_BYTES }));
@@ -980,6 +1065,8 @@ export class SceneApp {
             this.panel.message(t("msg.packetTooBig", { used: roomUpdateBytes(book), max: MAX_ROOM_PACKET_BYTES }));
             return;
         }
+        const written = (ChatRoomData?.MapData as { LianScene?: { hash?: unknown } } | undefined)?.LianScene?.hash;
+        this.savedHash = typeof written === "string" ? written : "";
         this.panel.message(t("msg.sending"));
     }
 
@@ -1010,6 +1097,7 @@ export class SceneApp {
         this.world.select(null);
         this.session.close();
         this.waitingSave = false;
+        this.savedHash = "";
         this.world.invalidate();
         this.world.showEditorCanvas(false, this.panel.stage);
     }
@@ -1018,7 +1106,7 @@ export class SceneApp {
     onRoomUpdateResponse(data: unknown): void {
         if (!this.waitingSave) return;
         this.waitingSave = false;
-        this.panel.message(data === "Updated" ? t("msg.saved") : t("msg.rejected"));
+        this.panel.message(data === "Updated" ? t("msg.saved", { hash: this.savedHash }) : t("msg.rejected"));
     }
 
     private leaveRoom(): void {
@@ -1052,6 +1140,7 @@ export class SceneApp {
         hideRoomCreateButton();
         dismissConfirm();
         if (!settingsHeldByPreference()) closeSettingsPanel();
+        forgetRoomBook();
         clearRoomVisit();
     }
 
@@ -1114,6 +1203,11 @@ export class SceneApp {
 
     private playReady(): boolean {
         return Boolean(typeof ServerIsConnected !== "undefined" && ServerIsConnected && ChatRoomData && CurrentScreen === "ChatRoom" && !this.busyEdit() && !this.classic);
+    }
+
+    /** 还在这个房间里。编辑和横排也算，所以脚本只是暂停，不会被销毁。 */
+    private inRoom(): boolean {
+        return Boolean(typeof ServerIsConnected !== "undefined" && ServerIsConnected && ChatRoomData && CurrentScreen === "ChatRoom");
     }
 
     private flatSelf(): { x: number; y: number; z: number } {

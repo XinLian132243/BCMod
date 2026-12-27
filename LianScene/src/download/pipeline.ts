@@ -59,6 +59,8 @@ export class DownloadPipeline {
         if (!slot) return null;
         if (slot.url) return this.files.current(slot.url) ?? slot.scene ?? null;
         if (slot.scene) return slot.scene;
+        // 压缩字符还没解开时先不要当成空场景，否则模式会落成自由场景。
+        if (slot.pack) return null;
         return emptyScene();
     }
 

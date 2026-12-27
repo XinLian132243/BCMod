@@ -39,6 +39,8 @@ interface NodeCrypto {
 }
 
 const nodes = new Map<string, NodeCrypto>();
+/** 牌名到点是固定的，算过就记住。 */
+const encodeCache = new Map<string, string>();
 const queue: { node: string; job: Job }[] = [];
 
 function stateOf(node: string): NodeCrypto | null {
@@ -210,23 +212,63 @@ export function cryptoUnlock(node: string, keys: unknown, points: unknown): stri
 
 function startMul(node: string, kind: JobKind, keys: unknown, points: unknown, unlock: boolean): string | null {
     const state = stateOf(node);
-    const list = asList(points);
-    if (!state || !list || !list.length || list.length > CRYPTO_MAX_POINTS) return null;
-    const input: string[] = [];
-    for (const item of list) {
-        if (typeof item !== "string" || !decodePoint(item)) return null;
-        input.push(item);
-    }
+    const input = pointList(points);
+    if (!state || !input) return null;
     const scalars = resolveScalars(state, keys, input.length, unlock);
     if (!scalars) return null;
     return startJob(node, kind, input, scalars);
+}
+
+/** 先用 fromKey 解锁再用 toKeys 上锁，合成一个标量 to×from⁻¹，每张只乘一次。 */
+export function cryptoRekey(node: string, fromKey: unknown, toKeys: unknown, points: unknown): string | null {
+    const state = stateOf(node);
+    const input = pointList(points);
+    if (!state || !input) return null;
+    const from = resolveScalars(state, fromKey, input.length, true);
+    const to = resolveScalars(state, toKeys, input.length, false);
+    if (!from || !to) return null;
+    return startJob(node, "lock", input, to.map((value, i) => Fn.mul(value, from[i] ?? 1n)));
+}
+
+/** keyLists[i] 是第 i 张牌上所有人的钥匙，一次全部解开。 */
+export function cryptoOpen(node: string, keyLists: unknown, points: unknown): string | null {
+    const state = stateOf(node);
+    const input = pointList(points);
+    const lists = asList(keyLists);
+    if (!state || !input || !lists || lists.length !== input.length) return null;
+    const scalars: bigint[] = [];
+    for (const item of lists) {
+        const keys = asList(item);
+        if (!keys || !keys.length || keys.length > 16) return null;
+        // 先乘起来再求一次逆：(k1·k2·k3)⁻¹ = k1⁻¹·k2⁻¹·k3⁻¹。
+        let acc = 1n;
+        for (const key of keys) {
+            const scalar = resolveScalar(state, key, false);
+            if (scalar == null) return null;
+            acc = Fn.mul(acc, scalar);
+        }
+        scalars.push(Fn.inv(acc));
+    }
+    return startJob(node, "unlock", input, scalars);
+}
+
+function pointList(points: unknown): string[] | null {
+    const list = asList(points);
+    if (!list || !list.length || list.length > CRYPTO_MAX_POINTS) return null;
+    const input: string[] = [];
+    for (const item of list) {
+        // 这里只查格式；真正解点放到排队的任务里，免得一次回调里解 54 个点超时。
+        if (typeof item !== "string" || !fromB64(item)) return null;
+        input.push(item);
+    }
+    return input;
 }
 
 export function cryptoShuffle(points: unknown): string[] | null {
     const list = asList(points);
     if (!list || list.length > CRYPTO_MAX_POINTS) return null;
     for (const item of list) {
-        if (typeof item !== "string" || !decodePoint(item)) return null;
+        if (typeof item !== "string" || !fromB64(item)) return null;
     }
     return randomShuffle(list) as string[] | null;
 }
@@ -250,13 +292,20 @@ function stepJob(job: Job): boolean {
     if (job.failed || job.at >= job.input.length) return true;
     try {
         if (job.kind === "encode") {
-            const hashed = ristretto255_hasher.hashToCurve(TEXT.encode(job.input[job.at] ?? ""), { DST });
-            const affine = hashed.toAffine ? hashed.toAffine() : null;
-            if (!affine) {
-                job.failed = true;
-                return true;
+            const name = job.input[job.at] ?? "";
+            let encoded = encodeCache.get(name);
+            if (!encoded) {
+                const hashed = ristretto255_hasher.hashToCurve(TEXT.encode(name), { DST });
+                const affine = hashed.toAffine ? hashed.toAffine() : null;
+                if (!affine) {
+                    job.failed = true;
+                    return true;
+                }
+                encoded = encodePoint(Point.fromAffine(affine));
+                if (encodeCache.size >= 256) encodeCache.clear();
+                encodeCache.set(name, encoded);
             }
-            job.out.push(encodePoint(Point.fromAffine(affine)));
+            job.out.push(encoded);
         } else {
             const point = decodePoint(job.input[job.at] ?? "");
             const scalar = job.scalars[job.at];
@@ -264,7 +313,8 @@ function stepJob(job: Job): boolean {
                 job.failed = true;
                 return true;
             }
-            job.out.push(encodePoint(point.multiply(scalar)));
+            // 非常数时间版快四五倍。别人只看得到网络上的结果，量不到本机算了多久。
+            job.out.push(encodePoint(point.multiplyUnsafe(scalar)));
         }
     } catch {
         job.failed = true;

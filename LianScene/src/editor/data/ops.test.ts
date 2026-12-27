@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bindSceneAssets } from "../../document/assets";
+import { bindSceneAssets, dropUnusedAssets, unusedAssets } from "../../document/assets";
 import { newNode, newText } from "../../document/nodes";
 import { emptyScene, type SceneData } from "../../types";
 import * as asset from "./assetOps";
@@ -147,5 +147,14 @@ describe("libraryOps", () => {
         expect(scene.nodes[0]!.url).toBe("");
         expect(scene.nodes[0]!.asset).toBeUndefined();
         expect(scene.assets?.some((item) => item.id === id) ?? false).toBe(false);
+    });
+
+    it("未引用的资产能找出来并删掉", () => {
+        const scene = sceneWith("image");
+        scene.assets = [...(scene.assets ?? []), { id: "spare", kind: "script", name: "闲置", source: "function onTick() {}" }];
+        expect(unusedAssets(scene).map((item) => item.id)).toEqual(["spare"]);
+        expect(dropUnusedAssets(scene)).toBe(1);
+        expect(scene.assets?.some((item) => item.id === "spare")).toBe(false);
+        expect(scene.nodes[0]!.asset).toBeTruthy();
     });
 });

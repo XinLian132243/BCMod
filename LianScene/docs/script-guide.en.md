@@ -1,6 +1,6 @@
 # Script Guide
 
-A script is a piece of JavaScript in the asset library, attached to an image, model, primitive or text. It does not run in edit mode; in play mode the host calls its entry functions. Samples live in `docs/samples/scripts`: `计数-count.js` (minimal, single player), `井字棋-tictactoe.js` (two-player turns), `你画我猜-drawguess.js` (multiplayer, canvas, big data).
+A script is a piece of JavaScript in the asset library, attached to an image, model, primitive or text. It does not run in edit mode; in play mode the host calls its entry functions. Samples live in `docs/samples/scripts`: `计数-count.js` (minimal, single player), `井字棋-tictactoe.js` (two-player turns), `你画我猜-drawguess.js` (multiplayer, canvas, big data), `斗地主-doudizhu.js` (three players, random dealer, chips).
 
 This guide is the only reference you need. Behavior stated here is guaranteed by the plugin; do not assume anything that is not written.
 
@@ -215,7 +215,9 @@ Node types:
 
 Common fields: `id` (up to 32 characters), `hidden`, `disabled`, `color`, `background`, `font`, `fontSize` (12 to 32), `align`, `gap` (0 to 40), `grow` (0 to 8, share of leftover space), `wide`, `high` (pixels 8 to 800), `place` (`start` `center` `end` `stretch`), `pack` (`start` `center` `end` `between`), `wrap`, `fit` (`contain` `cover` `fill`), `clip` (`hidden` `auto`).
 
-Limits: at most 160 nodes and 6 levels per window; text up to 200 characters; panel `css` up to 4000 characters, limited to colors, fonts and radii, scoped to this window.
+Limits: at most 320 nodes and 6 levels per window; text up to 200 characters; panel `css` up to 4000 characters, limited to colors, fonts, radii, borders and shadows, scoped to this window.
+
+A node's `css` field holds class names, several separated by spaces, matching styles defined in the panel `css`. A name must start with a letter or underscore and cannot start with `lsu-`. The built-in look of buttons and text carries zero specificity, so script-defined backgrounds and borders override it. Layout properties (position, size, spacing, flex, grid) always come from node fields; writing them in `css` strips them.
 
 Events:
 
@@ -252,9 +254,11 @@ The plugin ships versioned script libraries. Put `// @use name@major` in the lea
 
 ### 9.2 table@1
 
-Host-owned tables that can coexist in one room. Call `Table.define({ key, seats: { min, max }, empty, play })`, read `Table.view()`, and act with `Table.create` / `join` / `ready` / `act` / `restart` / `finish`. Failed actions return `busy`, `full`, `notTurn`, `offline` or `watching`.
+Host-owned tables that can coexist in one room. Call `Table.define({ key, seats: { min, max }, empty, play })`, read `Table.view()`, and act with `Table.create` / `join` / `ready` / `act` / `restart` / `finish` / `quit`. Failed actions return `busy`, `full`, `notTurn`, `offline` or `watching`.
 
-Optional: custom phases, `turnMs`, `timeout`, `Table.collect`, knock-outs, `dealer`. `table-ui@1` only builds list, seat and button fragments.
+`finish` tears the whole table down; `quit` only gives up your own seat. When a guest calls `quit` the current match ends through `leave`, the table stays, and after a restart the empty seat is open again. A host calling `quit` tears the table down.
+
+Optional: custom phases, `turnMs`, `timeout`, `Table.collect`, knock-outs, `dealer`. The host advances the match while nobody is acting with `Table.advance(played)`; `played` has the same shape as the value `play` returns. `table-ui@1` only builds list, seat and button fragments.
 
 ### 9.3 party@1
 
@@ -262,14 +266,14 @@ One lobby, a host that can hand over, ready countdown, rounds and timed phases. 
 
 ### 9.4 deck@1 and chips@1
 
-`Cards.define({ secret: "host" })` or `"sealed"`. Once the match starts, the table host calls `Cards.deal({ deck, hands, rest })`; repeated calls in the same match do nothing, and a deck holds at most 64 cards. Give the leftover cards with `Cards.giveRest(member)` and read them with `Cards.restShown()`. After the deal use `Cards.mine()`, `Cards.play()`, `Cards.shown()`. In `host` mode the dealer of that match can see every card; in `sealed` mode nobody sees another player's cards.
+`Cards.define({ secret: "host" })` or `"sealed"`. Once the match starts, the table host calls `Cards.deal({ deck, hands, rest })`; repeated calls in the same match do nothing, and a deck holds at most 64 cards. Give the leftover cards with `Cards.giveRest(member)` and read them with `Cards.restShown()`. After the deal use `Cards.mine()`, `Cards.play()`, `Cards.shown()`. In `host` mode the dealer of that match can see every card; in `sealed` mode nobody sees another player's cards. A sealed deal of 54 cards for three players takes about 3 to 5 seconds; show `Cards.progress()` meanwhile.
 
 `Chips.define({ start: 1000 })`, `Chips.of(member)`, and host-only `Chips.pay({...})`. Chips stay on this table in this room.
 
 ### 9.5 Host primitives
 
 - `LSRandom.int(n)`, `LSRandom.shuffle(list)`
-- `LSCrypto`: `newKey`, `share`, `encode`, `lock`, `unlock`, `shuffle`, `poll`. Private keys stay in the plugin; the script only gets a key id.
+- `LSCrypto`: `newKey`, `share`, `encode`, `lock`, `unlock`, `rekey`, `open`, `shuffle`, `poll`. Private keys stay in the plugin; the script only gets a key id. `rekey(oldKey, newKey, points)` unlocks and locks in one step. `open(keyLists, points)` removes every lock on each card at once.
 
 ## 10. Writing multiplayer games
 

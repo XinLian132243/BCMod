@@ -1,5 +1,6 @@
 import type { EditorActions } from "./panel";
 import { newMesh, newNode, newPost, newText, nextNodeName } from "../document/nodes";
+import { unusedAssets } from "../document/assets";
 import { mergePersonalScene, parseOwnedId, readSelfShare } from "../document/mergeScene";
 import { ownedToSceneNode, sceneNodeToOwned, shareBagPacketBytes, writeLocalShare, type ShareBag } from "../sync/ownedNodes";
 import { readRoomBook } from "../sync/roomStore";
@@ -64,6 +65,29 @@ export class PersonalEditSession {
         this.usageCache = shareBagPacketBytes(this.bag);
         this.usageRevision = this.revision;
         return this.usageCache;
+    }
+
+    /** 分享库里还没被自己的节点引用的资产。 */
+    unusedAssets(): string[] {
+        const scene: SceneData = {
+            v: 1,
+            nodes: this.bag.share.map((item) => ownedToSceneNode(item, this.bag.assets, this.room?.assets ?? [])),
+            assets: this.bag.assets,
+        };
+        return unusedAssets(scene).map((asset) => asset.name?.trim() || asset.url?.trim() || asset.id);
+    }
+
+    dropUnusedAssets(): number {
+        const scene: SceneData = {
+            v: 1,
+            nodes: this.bag.share.map((item) => ownedToSceneNode(item, this.bag.assets, this.room?.assets ?? [])),
+            assets: this.bag.assets,
+        };
+        const drop = new Set(unusedAssets(scene).map((item) => item.id));
+        if (!drop.size) return 0;
+        this.bag.assets = this.bag.assets.filter((item) => !drop.has(item.id));
+        this.revision += 1;
+        return drop.size;
     }
 
     save(): boolean {

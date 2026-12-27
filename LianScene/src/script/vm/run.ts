@@ -53,7 +53,10 @@ export function runScript(
             vm.runtime.setMemoryLimit(MEMORY_BYTES);
             vm.runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + TIME_MS));
             inject(vm, slot);
+            // 建上下文是一次性的准备工作，不算脚本的一拍。每段源码各给一份时限，
+            // 否则库多、正文长时，光编译就会把 40 毫秒用完，首次回调必被打断。
             for (const lib of uses.libs) {
+                vm.runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + TIME_MS));
                 const loadedLib = vm.evalCode(lib.source, `lib/${lib.name}@${lib.version}.js`);
                 if (loadedLib.error) {
                     const dumped = vm.dump(loadedLib.error);
@@ -62,6 +65,7 @@ export function runScript(
                 }
                 loadedLib.value.dispose();
             }
+            vm.runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + TIME_MS));
             const loaded = vm.evalCode(withOverrides(source, maps), "script.js");
             if (loaded.error) {
                 const dumped = vm.dump(loaded.error);

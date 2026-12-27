@@ -61,7 +61,7 @@ import { modeOf } from "./modes";
 import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlate";
 import { sceneModeOf } from "./modes";
 import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, writeTime } from "./shaderPlate";
-import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, PORTRAIT_WIDEN, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
+import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmBounds, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, portraitCanvasWidth, referenceCamera, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
 import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isEntityKind, isLockedBackdrop, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam, type Vec3 } from "../types";
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
@@ -179,11 +179,6 @@ function paintPortrait(scratch: HTMLCanvasElement, source: HTMLCanvasElement, he
     const bottom = Math.min(source.height, srcY + srcH);
     if (bottom <= top) return;
     ctx.drawImage(source, 0, top, srcW, bottom - top, 0, ((top - srcY) / srcH) * th, tw, ((bottom - top) / srcH) * th);
-}
-
-/** 立绘画布比原作 500 宽多少倍。加宽画布的插件会让人物框跟着变宽。 */
-function portraitWiden(source: HTMLCanvasElement): number {
-    return source.width > 0 ? source.width / 500 : 1;
 }
 
 export interface PortraitRect {
@@ -314,6 +309,7 @@ export class SceneWorld {
     /** 固定视角滚轮。1 是整幅画面，更小是放大。 */
     private viewZoom = 1;
     private focusMember: number | null = null;
+    private focusNodeId: string | null = null;
     private listFocus: { member: number; x: number; z: number; height: number } | null = null;
     private editing = false;
     private locked = false;
@@ -677,15 +673,34 @@ export class SceneWorld {
         if (!this.allowsOrbit() || this.transformDragging) return;
         this.yaw -= dx * 0.005;
         this.pitch = Math.min(PITCH_MAX, Math.max(PITCH_MIN, this.pitch + dy * 0.005));
+        this.focusNodeId = null;
         this.applyCamera();
     }
 
     /** 名单悬浮时记下要满屏对准的人。传 null 就回到原来的跟随。 */
     setFocusMember(member: number | null): void {
         this.focusMember = member;
+        if (member != null) this.focusNodeId = null;
+    }
+
+    /** 物品列表对准这个节点。节点还没建好时返回假，下一帧再试。 */
+    focusNode(id: string | null): boolean {
+        if (!id) {
+            this.focusNodeId = null;
+            return true;
+        }
+        if (!this.nodes.has(id)) return false;
+        this.focusNodeId = id;
+        this.focusMember = null;
+        return true;
+    }
+
+    clearNodeFocus(): void {
+        this.focusNodeId = null;
     }
 
     dolly(deltaY: number): void {
+        this.focusNodeId = null;
         if (this.mode === "fixed") {
             this.viewZoom = Math.min(1, Math.max(0.28, this.viewZoom + deltaY * 0.0012));
             return;
@@ -717,7 +732,85 @@ export class SceneWorld {
         if (this.camera.view) this.camera.clearViewOffset();
         this.camera.updateProjectionMatrix();
         if (this.mode === "fixed") this.applyFilmFrame();
-        else this.applyPortraitZoom();
+        else if (!this.applyNodeZoom()) this.applyPortraitZoom();
+    }
+
+    private nodeBox(): Box3 | null {
+        if (!this.focusNodeId) return null;
+        const obj = this.nodes.get(this.focusNodeId);
+        if (!obj) return null;
+        obj.updateWorldMatrix(true, true);
+        const box = new Box3().setFromObject(obj);
+        return box.isEmpty() ? null : box;
+    }
+
+    /** 固定视角：把物体投到配置画面上，再取一块把它框住。 */
+    private nodeFilm(lock: BackdropLock): FilmFrame | null {
+        const box = this.nodeBox();
+        if (!box) return null;
+        const camera = referenceCamera(lock.pitch, lock.fov);
+        let minX = 1;
+        let maxX = -1;
+        let minY = 1;
+        let maxY = -1;
+        let seen = 0;
+        for (const x of [box.min.x, box.max.x]) {
+            for (const y of [box.min.y, box.max.y]) {
+                for (const z of [box.min.z, box.max.z]) {
+                    const point = new Vector3(x, y, z).project(camera);
+                    if (!Number.isFinite(point.x) || point.z > 1) continue;
+                    minX = Math.min(minX, point.x);
+                    maxX = Math.max(maxX, point.x);
+                    minY = Math.min(minY, point.y);
+                    maxY = Math.max(maxY, point.y);
+                    seen += 1;
+                }
+            }
+        }
+        if (!seen) return null;
+        const span = Math.max(0.08, maxX - minX, maxY - minY);
+        const zoom = Math.min(1, Math.max(0.08, span / 1.7));
+        const bounds = filmBounds(lock.fit);
+        return {
+            zoom,
+            x: Math.min(bounds.maxX - zoom, Math.max(bounds.minX + zoom, (minX + maxX) / 2)),
+            y: Math.min(bounds.maxY - zoom, Math.max(bounds.minY + zoom, (minY + maxY) / 2)),
+        };
+    }
+
+    /** 自由视角：机位不动，只把画面裁到这个物体上。 */
+    private applyNodeZoom(): boolean {
+        const box = this.nodeBox();
+        if (!box) return false;
+        let minX = 1;
+        let maxX = -1;
+        let minY = 1;
+        let maxY = -1;
+        let seen = 0;
+        for (const x of [box.min.x, box.max.x]) {
+            for (const y of [box.min.y, box.max.y]) {
+                for (const z of [box.min.z, box.max.z]) {
+                    const point = new Vector3(x, y, z).project(this.camera);
+                    if (!Number.isFinite(point.x) || point.z > 1) continue;
+                    minX = Math.min(minX, point.x);
+                    maxX = Math.max(maxX, point.x);
+                    minY = Math.min(minY, point.y);
+                    maxY = Math.max(maxY, point.y);
+                    seen += 1;
+                }
+            }
+        }
+        if (!seen) return false;
+        const span = Math.max(0.04, maxX - minX, maxY - minY);
+        const zoom = Math.min(8, Math.max(1, 1.35 / span));
+        const full = 1000;
+        const view = full / zoom;
+        const px = ((minX + maxX) * 0.25 + 0.5) * full;
+        const py = (-(minY + maxY) * 0.25 + 0.5) * full;
+        const left = Math.min(full - view, Math.max(0, px - view / 2));
+        const top = Math.min(full - view, Math.max(0, py - view / 2));
+        this.camera.setViewOffset(full, full, left, top, view, view);
+        return true;
     }
 
     /** 这个落点上的立绘身高。两端身高和按纵深缩放只用于固定视角。 */
@@ -736,7 +829,15 @@ export class SceneWorld {
         const fov = lock?.fov ?? this.roomFov;
         if (Math.abs(this.camera.fov - fov) > 0.01) this.camera.fov = fov;
         const height = this.bodyHeight(this.local.x, this.local.z);
-        if (this.editing && lock) {
+        const nodeFilm = lock ? this.nodeFilm(lock) : null;
+        if (nodeFilm) {
+            this.film = nodeFilm;
+            if (this.editing) {
+                this.editX = nodeFilm.x;
+                this.editY = nodeFilm.y;
+                this.viewZoom = nodeFilm.zoom;
+            }
+        } else if (this.editing && lock) {
             this.film = filmWindow(lock, this.editX, this.editY, this.viewZoom);
             this.editX = this.film.x;
             this.editY = this.film.y;
@@ -758,6 +859,7 @@ export class SceneWorld {
         const zoom = this.film.zoom || 1;
         this.editX -= (dx / 1000) * 2 * zoom;
         this.editY += (dy / 1000) * 2 * zoom;
+        this.focusNodeId = null;
     }
 
     /** 自由视角不挪机位，只把画面裁到这个人身上，让立绘接近满屏。 */
@@ -886,6 +988,10 @@ export class SceneWorld {
                 light: node.light,
                 materialType: node.materialType,
                 farUrl: node.farUrl ?? "",
+                parent: node.parent ?? "",
+                position: node.position,
+                rotation: node.rotation,
+                scale: node.scale,
             })),
         });
         const dragging = this.transformDragging || this.transform.dragging;
@@ -1291,7 +1397,9 @@ export class SceneWorld {
             const pose = entry.mine ? this.local : this.approach(entry.member, entry.pose, dt);
             const ratio = Number.isFinite(entry.heightRatio) && entry.heightRatio > 0 ? entry.heightRatio : 1;
             const worldH = this.bodyHeight(pose.x, pose.z);
-            const worldW = worldH * (500 * ratio) / 1000 * PORTRAIT_WIDEN * portraitWiden(entry.canvas);
+            // 取图窗口是整张画布宽、1000/身高比 高。网格宽高必须跟这个窗口同一比例，否则人会被左右拉宽。
+            const canvasW = portraitCanvasWidth(entry.canvas);
+            const worldW = worldH * (canvasW * ratio) / 1000;
             let slot = this.portraits.get(entry.member);
             if (!slot) {
                 const scratch = document.createElement("canvas");

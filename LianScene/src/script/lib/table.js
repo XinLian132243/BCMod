@@ -76,8 +76,10 @@ const Table = (function () {
         };
         return extras(game, packed);
     }
-    function saveHost(game) {
-        game.ver = (game.ver || 0) + 1;
+    function saveHost(game, bump) {
+        // 倒计时刷新不算新局面。每次都加版本号的话，客人手里的版本会落后，
+        // 他们点的叫地主、出牌会被桌主当成过期动作丢掉。
+        if (bump !== false) game.ver = (game.ver || 0) + 1;
         const packed = pack(game);
         Store.save(key(), packed);
         saveCache(packed);
@@ -330,6 +332,7 @@ const Table = (function () {
         if (!game || game.r !== "h" || !Store.sameRoom(game)) return;
         game = pack(game);
         let dirty = false;
+        let clockOnly = false;
         if (game.s === "w") {
             for (let i = game.p.length - 1; i >= 1; i--) {
                 const member = game.p[i];
@@ -380,8 +383,11 @@ const Table = (function () {
             const deadline = Number(LSPlayer.getLocal("@tdl") || 0);
             if (deadline && LSEvent.time >= deadline) {
                 LSPlayer.setLocal("@tdl", 0);
-                if (game.col) maybeResolve();
-                else if (typeof cfg.timeout === "function") {
+                if (game.col) {
+                    maybeResolve();
+                    // 收取结果可能已经写过存档，这里重新读。
+                    game = pack(mine() || game);
+                } else if (typeof cfg.timeout === "function") {
                     const timed = cfg.timeout(copy(game.g), game.t, infoOf(game));
                     if (timed && timed.ok !== false) applyResult(game, timed);
                     else applyResult(game, { ok: true, state: game.g });
@@ -390,11 +396,11 @@ const Table = (function () {
                     applyResult(game, { ok: true, state: game.g });
                     dirty = true;
                 }
-                game = pack(mine() || game);
             } else if (deadline) {
                 const left = Math.max(0, deadline - LSEvent.time);
                 if (Math.abs(left - (game.left || 0)) > 400) {
                     game.left = left;
+                    clockOnly = !dirty;
                     dirty = true;
                 }
             }
@@ -403,10 +409,11 @@ const Table = (function () {
                 if (d && d !== Room.me() && (!Room.online(d) || (Room.dataReady(d) && !guestOf(d, Room.me()) && d !== game.h))) {
                     dropMember(game, d);
                     dirty = true;
+                    clockOnly = false;
                 }
             }
         }
-        if (dirty) saveHost(game);
+        if (dirty) saveHost(game, !clockOnly);
         game = mine();
         if (game && game.r === "h" && game.s === "w" && allReady(game) && cfg.autoStart !== false) beginMatch(pack(game));
         const host = mine();
@@ -742,6 +749,27 @@ const Table = (function () {
             }
             return "busy";
         },
+        /**
+         * 只退自己这一席，不散桌。客人用它离开：房主下一拍发现这家没了，
+         * 按 leave 收尾这一局，座位空出来让别人重进。房主退出只能散桌，所以转给 finish。
+         */
+        quit() {
+            const game = mine();
+            if (!game || !Store.sameRoom(game)) {
+                if (watch()) {
+                    clearWatch();
+                    return "";
+                }
+                return "busy";
+            }
+            if (game.r === "h") return api.finish();
+            if (game.r !== "g") return "watching";
+            Store.clear(key());
+            clearDealer();
+            clearAnswers();
+            clearWatch();
+            return "";
+        },
         dealer() {
             return dealerId();
         },
@@ -756,6 +784,16 @@ const Table = (function () {
         writeHost(game) {
             if (!api.isHost() || !game) return false;
             saveHost(pack(game));
+            return true;
+        },
+        /** 桌主在没人行动时推进局面，例如等发牌结束。played 的写法和 play 的返回值相同。 */
+        advance(played) {
+            if (!api.isHost() || !played || played.ok === false) return false;
+            const game = mine();
+            if (!game || game.r !== "h" || game.s !== "p" || !Store.sameRoom(game)) return false;
+            const next = pack(game);
+            if (!applyResult(next, played)) return false;
+            saveHost(next);
             return true;
         },
         seatOf(member) {

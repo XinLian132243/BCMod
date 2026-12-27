@@ -321,6 +321,39 @@ export function assetUrl(scene: SceneData, id: string | undefined): string {
     return scene.assets?.find((item) => item.id === id)?.url?.trim() ?? "";
 }
 
+/** 场景里真正用到的资产编号。环境着色器、远景、脚本和贴图都算。 */
+export function usedAssetIds(scene: SceneData): Set<string> {
+    const used = new Set<string>();
+    const add = (id: string | undefined) => {
+        if (id) used.add(id);
+    };
+    add(scene.envRef);
+    for (const item of scene.envMaps ?? []) add(item.tex);
+    for (const node of scene.nodes) {
+        add(node.asset);
+        add(node.far);
+        add(node.shaderRef);
+        add(node.script);
+        for (const item of node.maps ?? []) add(item.tex);
+    }
+    return used;
+}
+
+/** 库里有、但没有任何节点或场景设置引用的资产。 */
+export function unusedAssets(scene: SceneData): SceneAsset[] {
+    const used = usedAssetIds(scene);
+    return (scene.assets ?? []).filter((item) => !used.has(item.id));
+}
+
+/** 删掉未引用的资产。返回删了几条。 */
+export function dropUnusedAssets(scene: SceneData): number {
+    const unused = unusedAssets(scene);
+    if (!unused.length) return 0;
+    const drop = new Set(unused.map((item) => item.id));
+    scene.assets = (scene.assets ?? []).filter((item) => !drop.has(item.id));
+    return unused.length;
+}
+
 /** 这份场景资源库里要下载的网址。同一地址只列一次。 */
 export function sceneAssetUrls(scene: SceneData, kind?: AssetKind): { url: string; kind: AssetKind; label: string }[] {
     const items: { url: string; kind: AssetKind; label: string }[] = [];

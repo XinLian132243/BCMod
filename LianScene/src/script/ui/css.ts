@@ -13,10 +13,19 @@ export function cssUrls(css: string): string[] {
     return urls;
 }
 
+/**
+ * 窗口标识里有实体名和面板名，中间用 \0 隔开。CSS 解析会把 U+0000 换成 U+FFFD，
+ * 直接写进选择器就永远匹配不上属性值，脚本样式一条都不生效。这里统一换成安全字符，
+ * data-key 和选择器都用它。
+ */
+export function cssKey(key: string): string {
+    return key.replace(/[^\w-]/g, "_");
+}
+
 export function scopedCss(css: string, key: string): string {
     const clean = sanitizeCss(css);
     if (!clean) return "";
-    const scope = `.lsu-win[data-key="${cssEscape(key)}"]`;
+    const scope = `.lsu-win[data-key="${cssEscape(cssKey(key))}"]`;
     return `@scope (${scope}) {\n${clean}\n}`;
 }
 
@@ -40,6 +49,7 @@ export function ensureStyle(): void {
 .lsu-col{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;flex:1}
 .lsu-grid{display:grid;gap:8px;min-width:0;min-height:0;justify-items:stretch;align-items:stretch}
 .lsu-row[data-wrap="1"],.lsu-col[data-wrap="1"]{flex-wrap:wrap}
+.lsu-row[hidden],.lsu-col[hidden],.lsu-grid[hidden],.lsu-check[hidden],.lsu-image[hidden],.lsu-canvas-frame[hidden]{display:none}
 .lsu-row[data-pack="center"],.lsu-col[data-pack="center"],.lsu-grid[data-pack="center"]{justify-content:center}
 .lsu-row[data-pack="end"],.lsu-col[data-pack="end"],.lsu-grid[data-pack="end"]{justify-content:flex-end}
 .lsu-row[data-pack="between"],.lsu-col[data-pack="between"],.lsu-grid[data-pack="between"]{justify-content:space-between}
@@ -54,8 +64,9 @@ export function ensureStyle(): void {
 [data-clip="hidden"]{overflow:hidden}
 [data-clip="auto"]{overflow:auto}
 .lsu-text{white-space:pre-wrap;word-break:break-word}
-.lsu-btn{min-height:${tap}px;padding:6px 10px;border:1px solid rgba(255,255,255,.18);border-radius:7px;background:transparent;color:inherit;font:inherit;cursor:pointer}
-.lsu-btn:hover{background:rgba(255,255,255,.06)}
+.lsu-btn{min-height:${tap}px;font:inherit;cursor:pointer}
+:where(.lsu-btn){padding:6px 10px;border:1px solid rgba(255,255,255,.18);border-radius:7px;background:transparent;color:inherit}
+:where(.lsu-btn:hover){background:rgba(255,255,255,.06)}
 .lsu-btn:disabled{opacity:.55;cursor:default;color:#9a958c}
 .lsu-input,.lsu-slider{width:100%;min-height:${tap}px}
 .lsu-row>.lsu-input{width:auto;flex:1 1 120px;min-width:0}

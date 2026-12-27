@@ -3,8 +3,18 @@ import { clampBodyHeight, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defa
 
 /** 立绘在场景里的身高，单位米。房间大小会再除掉。 */
 export const PORTRAIT_H = 1.3;
-/** 立绘贴图偏窄，乘上这个才和原画一样宽。 */
-export const PORTRAIT_WIDEN = 2;
+/** 原作立绘画布宽度。插件改过画布时不要用这个，改用当时的画布宽度。 */
+export const PORTRAIT_CANVAS_W = 500;
+
+/**
+ * 取图时的画布宽度。原作是 500；echo-clothing-ext 这类插件会把画布改成 1000，
+ * 但 CanvasDrawWidth 仍是 500，所以只看画布本身的宽度。
+ */
+export function portraitCanvasWidth(canvas: { width: number } | null | undefined): number {
+    const width = canvas?.width ?? 0;
+    return width > 0 ? width : PORTRAIT_CANVAS_W;
+}
+
 /** 人物脚底高度。负数往地面里压，鞋子才会踩实。 */
 export const BODY_Y = -0.03;
 
@@ -132,7 +142,7 @@ export function standingBox(mark: RoomMark, aspect = 1, heightRatio = 1): Standi
     const ground = hitFloor(camera, center.u, center.v, fit);
     const depth = gridCompensate(mark, aspect, ground.x, ground.z);
     const worldH = PORTRAIT_H / roomScale * depth;
-    const worldW = worldH * (500 * ratio) / 1000 * PORTRAIT_WIDEN;
+    const worldW = worldH * (portraitCanvasWidth(typeof Player === "undefined" ? null : Player.Canvas) * ratio) / 1000;
     const feet = ground.clone();
     feet.y = BODY_Y;
     const turn = camera.quaternion;
@@ -147,7 +157,7 @@ export function standingBox(mark: RoomMark, aspect = 1, heightRatio = 1): Standi
     const wScreen = Math.abs(sideNdc.x - midNdc.x);
     const size = Number.isFinite(hScreen) && hScreen >= 0.02 && Number.isFinite(wScreen) && head.z <= 1 && foot.z <= 1
         ? { w: wScreen / fit.w, h: hScreen / fit.h }
-        : { w: (0.42 / roomScale) * (500 * ratio) / 1000 * PORTRAIT_WIDEN, h: 0.42 / roomScale };
+        : { w: (0.42 / roomScale) * (portraitCanvasWidth(typeof Player === "undefined" ? null : Player.Canvas) * ratio) / 1000, h: 0.42 / roomScale };
     return { u: center.u - size.w / 2, v: center.v - size.h, w: size.w, h: size.h };
 }
 
@@ -518,7 +528,7 @@ export function standingOn(mark: RoomMark, aspect: number, ratio: number, foot: 
     const ground = hitFloor(camera, foot.u, foot.v, fit);
     const span = billboardSpan(camera, ground.x, ground.z);
     const worldH = span > 1e-5 ? imageHeight * 2 * fit.h / span : PORTRAIT_H;
-    const worldW = worldH * (500 * heightRatio) / 1000 * PORTRAIT_WIDEN;
+    const worldW = worldH * (portraitCanvasWidth(typeof Player === "undefined" ? null : Player.Canvas) * heightRatio) / 1000;
     const feet = ground.clone();
     feet.y = BODY_Y;
     const turn = camera.quaternion;
@@ -568,7 +578,7 @@ export interface FilmFrame {
     y: number;
 }
 
-function filmBounds(fit: ImageFit): { minX: number; maxX: number; minY: number; maxY: number } {
+export function filmBounds(fit: ImageFit): { minX: number; maxX: number; minY: number; maxY: number } {
     return {
         minX: fit.x * 2 - 1,
         maxX: (fit.x + fit.w) * 2 - 1,

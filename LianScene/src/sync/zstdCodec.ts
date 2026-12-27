@@ -9,14 +9,22 @@ export const ZSTD_LEVEL = 5;
 
 let ready = false;
 let loading: Promise<boolean> | null = null;
+const readyWaiters: (() => void)[] = [];
 
-/** 启动时把内联的 Zstd WASM 准备好。失败时压缩退回原文。 */
+/** 压缩器就绪后调用。已经就绪则立刻调用。 */
+export function onZstdReady(fn: () => void): void {
+    if (ready) fn();
+    else readyWaiters.push(fn);
+}
+
+/** 插件启动时就把内联的 Zstd WASM 准备好。没准备好之前不要读写压缩数据。 */
 export function loadZstdCodec(): Promise<boolean> {
     if (ready) return Promise.resolve(true);
     if (!loading) {
         loading = initialize(() => Promise.resolve(zstdWasm))
             .then(() => {
                 ready = true;
+                for (const fn of readyWaiters.splice(0)) fn();
                 return true;
             })
             .catch((error) => {

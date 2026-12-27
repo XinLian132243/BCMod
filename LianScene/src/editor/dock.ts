@@ -21,6 +21,10 @@ export interface DockActions {
     togglePersonal(): void;
     removeShare(id: string): void;
     adminDropShare(member: number, id: string): void;
+    /** 点物品：自己的进入个人编辑并选中，镜头对准该物体。 */
+    openShare(member: number, id: string, mine: boolean): void;
+    /** 悬浮物品时镜头对准它。离开时传 null。 */
+    focusShare(member: number | null, id: string | null): void;
 }
 
 export interface DockShare {
@@ -52,8 +56,11 @@ const DOCK_STYLE = `
 .lse-handle{position:relative;width:14px;height:32px;padding:0;border:1px solid rgba(255,255,255,.16);border-right:0;border-radius:7px 0 0 7px;background:rgba(22,22,26,.92);display:grid;place-items:center;cursor:pointer}
 .lse-handle:hover{background:#2a2a31}
 .lse-handle.on{background:#7ee0d6;border-color:transparent}
+.lse-handle.swap{background:rgba(126,224,214,.32);border-color:#7ee0d6}
+.lse-handle.swap:hover{background:rgba(126,224,214,.48)}
 .lse-handle svg{width:8px;height:11px;display:block;fill:#ece8e1}
 .lse-handle.on svg{fill:#102422}
+.lse-handle.swap svg{fill:#e8fffb}
 .lse-act{flex:1;min-width:0;min-height:30px;padding:4px 6px;border:1px solid rgba(255,255,255,.16);border-radius:8px;background:rgba(22,22,26,.94);color:#ece8e1;font:12px/1.3 inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap}
 .lse-act:hover{background:#2a2a31;border-color:rgba(255,255,255,.28)}
 .lse-act svg{width:14px;height:14px;flex:0 0 auto;display:block}
@@ -70,7 +77,9 @@ const DOCK_STYLE = `
 .lse-dot{position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:#e23b3b;box-shadow:0 0 0 2px #16161a;pointer-events:none}
 .lse-handle .lse-dot{top:4px;right:2px}
 .lse-asset{display:flex;align-items:center;gap:6px;padding:4px 2px;border-radius:7px}
-.lse-asset-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lse-asset-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left}
+.lse-asset:hover{background:rgba(255,255,255,.08)}
+button.lse-asset-name{cursor:pointer}
 .lse-asset-state{flex:0 0 auto;color:#9a958c;font-size:12px}
 .lse-asset.bad .lse-asset-state{color:#ff7a7a}
 .lse-retry{flex:0 0 auto;padding:2px 6px;border:0;border-radius:5px;background:#c43838;color:#fff;font:12px/1.4 inherit;cursor:pointer}
@@ -128,6 +137,7 @@ export class PlayDock {
     private lineup = true;
     private admin = false;
     private assetKey = "";
+    private shareKey = "";
     private readonly rows = new Map<number, HTMLDivElement>();
     private activeTab = "players";
     private hot: number | null = null;
@@ -170,6 +180,11 @@ export class PlayDock {
             const next = event.relatedTarget;
             if (next instanceof Node && this.roster.contains(next)) return;
             this.setHot(null);
+        });
+        this.personal.addEventListener("pointerleave", (event) => {
+            const next = event.relatedTarget;
+            if (next instanceof Node && this.personal.contains(next)) return;
+            this.actions.focusShare(null, null);
         });
         this.playerTab = this.addTab("players", t("dock.players"));
         this.assetTab = this.addTab("assets", t("dock.assets"));
@@ -325,6 +340,10 @@ export class PlayDock {
 
     syncPersonal(items: DockShare[], admin: boolean): void {
         if (this.sheet.style.display === "none" || this.activeTab !== "personal") return;
+        const key = `${admin ? 1 : 0}|${items.map((item) => `${item.member}|${item.id}|${item.mine ? 1 : 0}|${item.name}|${item.detail}`).join(";")}`;
+        if (key === this.shareKey) return;
+        this.shareKey = key;
+        this.actions.focusShare(null, null);
         this.personal.replaceChildren();
         const add = document.createElement("button");
         add.type = "button";
@@ -353,10 +372,18 @@ export class PlayDock {
     private shareRow(item: DockShare, adminDrop: boolean): HTMLElement {
         const row = document.createElement("div");
         row.className = "lse-asset";
-        const name = document.createElement("span");
+        const name = document.createElement("button");
+        name.type = "button";
         name.className = "lse-asset-name";
         name.textContent = item.name;
-        name.title = item.detail;
+        name.title = `${item.detail} · ${t("dock.openShare")}`;
+        this.press(name, () => this.actions.openShare(item.member, item.id, item.mine));
+        row.addEventListener("pointerenter", () => this.actions.focusShare(item.member, item.id));
+        row.addEventListener("pointerleave", (event) => {
+            const next = event.relatedTarget;
+            if (next instanceof Node && row.contains(next)) return;
+            this.actions.focusShare(null, null);
+        });
         row.append(name);
         const drop = document.createElement("button");
         drop.type = "button";
@@ -376,6 +403,7 @@ export class PlayDock {
         if (this.root.style.display === "none") return;
         this.root.style.display = "none";
         this.setHot(null);
+        this.actions.focusShare(null, null);
     }
 
     /** 10 人一列。人变多立刻加列，变少要等下次点开才收回。 */
@@ -478,6 +506,7 @@ export class PlayDock {
                 this.setHot(null);
                 if (this.sheet.style.width !== "232px") this.sheet.style.width = "232px";
             }
+            if (id !== "personal") this.actions.focusShare(null, null);
         });
         this.tabs.append(tab);
         return tab;
@@ -486,7 +515,10 @@ export class PlayDock {
     private setOpen(open: boolean): void {
         this.open = open;
         if (this.open) this.relatch = true;
-        else this.setHot(null);
+        else {
+            this.setHot(null);
+            this.actions.focusShare(null, null);
+        }
         this.paintOpen();
     }
 
@@ -499,6 +531,7 @@ export class PlayDock {
         }
         setDisplay(this.sheet, this.open && list ? "flex" : "none");
         this.handle.classList.toggle("on", this.open && list);
+        this.handle.classList.toggle("swap", this.lineup);
         const title = this.lineup ? t("dock.openScene") : this.open ? t("dock.collapse") : t("dock.expand");
         if (this.handle.title !== title) this.handle.title = title;
     }

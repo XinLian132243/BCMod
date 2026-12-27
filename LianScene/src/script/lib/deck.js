@@ -14,8 +14,22 @@ const Cards = (function () {
             return null;
         }
     }
-    function priv() { return lsObj(readText("@dk")) || {}; }
-    function savePriv(value) { return LSPlayer.setLocal("@dk", JSON.stringify(value || {})); }
+    // 私有状态是一整串 JSON。54 张时有好几千字，一拍里要读十几次，
+    // 每次都重新解析就会吃掉单次回调 40 毫秒的额度，所以按原文记住上次的解析结果。
+    let privMemo = { text: "", value: null };
+    function priv() {
+        const text = LSPlayer.getLocal("@dk");
+        if (typeof text !== "string" || !text) return {};
+        if (text !== privMemo.text || !privMemo.value) {
+            privMemo = { text: text, value: lsObj(readText("@dk")) || {} };
+        }
+        return privMemo.value;
+    }
+    function savePriv(value) {
+        const text = JSON.stringify(value || {});
+        privMemo = { text: text, value: value || {} };
+        return LSPlayer.setLocal("@dk", text);
+    }
     function deckPts() { const list = readText("@dd"); return Array.isArray(list) ? list : null; }
     function saveDeckPts(list) { LSPlayer.setLocal("@dd", JSON.stringify(list)); }
     function pubOf(member) { return Store.of(member, pubKey()) || {}; }
@@ -82,6 +96,7 @@ const Cards = (function () {
         LSPlayer.deleteLocal("@dd");
         LSPlayer.deleteBigData("@dp");
         LSPlayer.deleteBigData("@dg");
+        LSPlayer.deleteBigData("@dz");
         Store.clear(pubKey());
     }
 
@@ -195,10 +210,20 @@ const Cards = (function () {
         else verifyHostPlay(Room.me(), cards);
         return true;
     }
+    function sameCards(a, b) {
+        if (!a || !b || a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+        return true;
+    }
     function verifyHostPlay(member, cards) {
-        if (!amDealer()) return;
+        if (!amDealer() || !cards.length) return;
         const box = priv();
-        const hand = ((box.all && box.all[member]) || []).slice();
+        // 发牌人手里没有这局的全副记录时不能判作弊，否则正常出牌也会被冤枉。
+        if (!box.all || box.n !== matchN()) return;
+        const prev = box.shown && box.shown[member];
+        // 同一手牌的消息到了两次，第二次不能再从手里扣一遍。
+        if (sameCards(prev, cards)) return;
+        const hand = (box.all[member] || []).slice();
         for (let i = 0; i < cards.length; i++) {
             const at = hand.indexOf(cards[i]);
             if (at < 0) {
@@ -209,7 +234,7 @@ const Cards = (function () {
             }
             hand.splice(at, 1);
         }
-        if (box.all) box.all[member] = hand;
+        box.all[member] = hand;
         if (!box.shown) box.shown = {};
         box.shown[member] = cards.slice();
         savePriv(box);
@@ -224,8 +249,9 @@ const Cards = (function () {
             savePub({ c: box.mine.length });
         } else {
             Room.tell(member, { k: "@dR", n: box.n, cards: rest });
-            if (box.all) box.all[member] = (box.all[member] || []).concat(rest);
         }
+        // 出牌核对看的是发牌人手里的全场手牌。地主就是发牌人时，底牌也要记进去，否则他打出底牌会被当成作弊。
+        if (box.all) box.all[member] = (box.all[member] || []).concat(rest);
         box.restShown = rest;
         box.rest = [];
         savePriv(box);
@@ -235,9 +261,12 @@ const Cards = (function () {
     }
 
     // ---- sealed：可交换加密，谁都看不到别人的牌 ----
+    // 排不上队不是出错。宿主同时只跑两个任务，满了就下一拍重来，
+    // 当成发牌失败的话整桌会无故作废。
     function jobWait(id) {
         const box = priv();
         if (!id) {
+            if (LSCrypto.busy() > 0) return false;
             box.cheat = box.cheat == null ? 0 : box.cheat;
             box.stall = 1;
             savePriv(box);
@@ -274,14 +303,18 @@ const Cards = (function () {
         LSPlayer.deleteLocal("@dd");
         LSPlayer.deleteBigData("@dp");
         LSPlayer.deleteBigData("@dg");
+        LSPlayer.deleteBigData("@dz");
         const key = LSCrypto.newKey();
         if (!key) return;
         const n = matchN();
+        // 上一局的公开张数和就绪标记要先清掉。savePub 是在旧值上合并的，
+        // 留着的话别人用 count 和 ok 会以为这一局已经发好了。
+        Store.clear(pubKey());
         savePriv({
             n: n, mode: "sealed", step: seat === 0 ? "enc" : "wait1", key: key, cardKeys: [],
             deck: plan.deck.slice(), hands: Math.max(0, Math.floor(Number(plan.hands) || 0)),
             rest: Math.max(0, Math.floor(Number(plan.rest) || 0)),
-            order: players, seat: seat, mine: [], slots: [], keysIn: {}, ack: {}, sent: {},
+            order: players, seat: seat, mine: [], slots: [], kSent: 0,
             shown: {}, seen: {}, cheat: null, job: "", final: null, restOwner: 0, restSent: 0, restDone: 0, task: null,
         });
         savePub({ n: n, c: 0, p: [], ok: 0 });
@@ -308,26 +341,31 @@ const Cards = (function () {
     function shareOf(box, index) {
         return LSCrypto.share((box.cardKeys || [])[index]);
     }
-    // 每一跳用同一个玩家的钥匙一次解开一批点，跳数等于人数。
-    function hopKeys(box, idx, from) {
+    // 每张牌上所有人的钥匙：自己的用本地编号，别人的用 from(槽位, 成员) 取公开钥匙。
+    function cardKeyLists(box, idx, from) {
         const players = box.order || [];
-        const hops = [];
-        for (let p = 0; p < players.length; p++) {
+        const lists = [];
+        for (let j = 0; j < idx.length; j++) {
             const keys = [];
-            for (let j = 0; j < idx.length; j++) {
-                if (players[p] === Room.me()) keys.push(box.cardKeys[idx[j]]);
-                else keys.push(from(idx[j], players[p]));
+            for (let p = 0; p < players.length; p++) {
+                keys.push(players[p] === Room.me() ? box.cardKeys[idx[j]] : String(from(idx[j], players[p]) || ""));
             }
-            hops.push(keys);
+            lists.push(keys);
         }
-        return hops;
+        return lists;
     }
-    function startTask(box, kind, member, idx, hops, names, raw) {
+    // 一个任务把这批牌上所有人的锁一次解开，宿主先把钥匙合成一个标量。
+    // 排不进加密队列时（同时最多两个任务）先不记 task，下一拍再来。记了就会卡死：
+    // sealedTick 见到 task 就停下，而 job 是空的，永远等不到结果。
+    function startTask(box, kind, member, idx, keyLists, names, raw) {
         const pts = [];
         for (let i = 0; i < idx.length; i++) pts.push(box.final[idx[i]]);
-        box.task = { kind: kind, member: member, idx: idx, hops: hops, hop: 0, pts: pts, names: names || null, raw: raw || "" };
+        const job = LSCrypto.open(keyLists, pts);
+        if (!job) return false;
+        box.task = { kind: kind, member: member, idx: idx, names: names || null, raw: raw || "" };
+        box.job = job;
         savePriv(box);
-        jobWait(LSCrypto.unlock(hops[0], pts));
+        return true;
     }
     function taskGot(got) {
         const box = priv();
@@ -337,16 +375,11 @@ const Cards = (function () {
             finishTask(box, null);
             return;
         }
-        task.pts = got;
-        task.hop += 1;
-        if (task.hop < task.hops.length) {
-            box.task = task;
-            savePriv(box);
-            jobWait(LSCrypto.unlock(task.hops[task.hop], got));
+        const list = deckPts();
+        if (!list) {
+            finishTask(box, null);
             return;
         }
-        const list = deckPts();
-        if (!list) return;
         const names = [];
         for (let i = 0; i < got.length; i++) {
             const at = list.indexOf(got[i]);
@@ -402,66 +435,93 @@ const Cards = (function () {
             savePriv(box);
         }
     }
+    // 别人手牌槽位上自己的钥匙一次公开成一份大数据；自己手牌和底牌的钥匙不公开。
     function sendKeys(box) {
-        let budget = 4;
+        if (box.kSent) return;
+        const out = {};
         const total = (box.final || []).length;
-        for (let i = 0; i < total && budget > 0; i++) {
+        for (let i = 0; i < total; i++) {
             const owner = ownerOf(box, i);
             if (!owner || owner === Room.me()) continue;
-            const mark = owner + ":" + i;
-            if (box.ack[mark]) continue;
-            if (box.sent[mark] && !Gate.pass("dk" + mark, box.n, 700)) continue;
             const share = shareOf(box, i);
-            if (!share) continue;
-            if (Room.tell(owner, { k: "@dk", n: box.n, i: i, s: share })) {
-                box.sent[mark] = 1;
-                budget -= 1;
-            }
+            if (!share) return;
+            out[i] = share;
         }
+        LSPlayer.setBigData("@dz", JSON.stringify({ n: box.n, k: out }));
+        box.kSent = 1;
         savePriv(box);
     }
-    function haveHandKeys(box) {
+    // 返回 { 成员: { 槽位: 钥匙 } }，缺谁就向谁要一次。
+    function handShares(box, ask) {
+        const out = {};
+        const players = box.order || [];
+        for (let p = 0; p < players.length; p++) {
+            const member = players[p];
+            if (member === Room.me()) continue;
+            const got = readBig(member, "@dz");
+            if (got && got.data.k && typeof got.data.k === "object") out[member] = got.data.k;
+            else if (ask && Gate.pass("rq@dz" + member, box.n, 1500)) LSPlayer.requestBigData(member, "@dz");
+        }
+        return out;
+    }
+    function haveHandKeys(box, shares) {
         const idx = handIdx(box);
         const players = box.order || [];
-        for (let n = 0; n < idx.length; n++) {
-            const got = box.keysIn[String(idx[n])] || {};
-            for (let p = 0; p < players.length; p++) {
-                if (players[p] !== Room.me() && !got[players[p]]) return false;
-            }
+        for (let p = 0; p < players.length; p++) {
+            if (players[p] === Room.me()) continue;
+            const got = shares[players[p]];
+            if (!got) return false;
+            for (let n = 0; n < idx.length; n++) if (!got[idx[n]]) return false;
         }
         return true;
     }
-    function playSealed(cards) {
-        const box = priv();
-        if (box.step !== "done" || box.task) return false;
+    // 算出这几张牌要公开的钥匙。缺任何一把就返回 null：空钥匙发出去，
+    // 对方验牌时解不开，会把正常出牌当成作弊。缺的时候顺手向人要一次。
+    function revealFor(box, cards, ask) {
         const mine = (box.mine || []).slice();
         const slots = (box.slots || []).slice();
         const idx = [];
         for (let i = 0; i < cards.length; i++) {
             const at = mine.indexOf(cards[i]);
-            if (at < 0 || slots[at] == null) return false;
+            if (at < 0 || slots[at] == null) return null;
             idx.push(slots[at]);
             mine.splice(at, 1);
             slots.splice(at, 1);
         }
         const restKeys = restShares();
+        const handKeys = handShares(box, ask);
+        const players = box.order || [];
         const reveal = [];
         for (let i = 0; i < idx.length; i++) {
             const keys = [];
-            const players = box.order || [];
             for (let p = 0; p < players.length; p++) {
-                if (players[p] === Room.me()) keys.push(shareOf(box, idx[i]));
-                else keys.push(keyFrom(box, restKeys, idx[i], players[p]));
+                const share = players[p] === Room.me()
+                    ? shareOf(box, idx[i])
+                    : keyFrom(box, restKeys, handKeys, idx[i], players[p]);
+                if (!share) return null;
+                keys.push(share);
             }
             reveal.push({ i: idx[i], c: cards[i], k: keys });
         }
-        box.mine = mine;
-        box.slots = slots;
+        return { reveal: reveal, mine: mine, slots: slots };
+    }
+    function canPlaySealed(cards) {
+        const box = priv();
+        if (box.n !== matchN() || box.step !== "done" || box.task) return false;
+        return Boolean(revealFor(box, cards, true));
+    }
+    function playSealed(cards) {
+        const box = priv();
+        if (box.step !== "done" || box.task) return false;
+        const got = revealFor(box, cards, true);
+        if (!got) return false;
+        box.mine = got.mine;
+        box.slots = got.slots;
         if (!box.shown) box.shown = {};
         box.shown[Room.me()] = cards.slice();
         savePriv(box);
-        savePub({ n: box.n, c: mine.length, p: cards.slice() });
-        LSPlayer.setBigData("@dp", JSON.stringify({ n: box.n, v: reveal }));
+        savePub({ n: box.n, c: got.mine.length, p: cards.slice() });
+        LSPlayer.setBigData("@dp", JSON.stringify({ n: box.n, v: got.reveal }));
         return true;
     }
     function restShares() {
@@ -475,14 +535,14 @@ const Cards = (function () {
         }
         return out;
     }
-    function keyFrom(box, restKeys, index, member) {
+    function keyFrom(box, restKeys, handKeys, index, member) {
         const base = (box.order || []).length * (box.hands || 0);
         if (index >= base) {
             const list = restKeys[member];
             return list ? list[index - base] : "";
         }
-        const got = box.keysIn[String(index)] || {};
-        return got[member] || "";
+        const got = handKeys[member] || {};
+        return got[index] || "";
     }
     function verifyNext(box) {
         const players = box.order || [];
@@ -497,14 +557,19 @@ const Cards = (function () {
             const names = [];
             const base = players.length * (box.hands || 0);
             let bad = false;
+            let waiting = false;
             for (let i = 0; i < items.length; i++) {
                 const at = Math.floor(Number(items[i].i));
                 const ok = at >= 0 && at < (box.final || []).length && (ownerOf(box, at) === member || (at >= base && box.restOwner === member));
                 const keys = Array.isArray(items[i].k) ? items[i].k : [];
-                if (!ok || keys.length !== players.length || keys[box.seat] !== shareOf(box, at)) bad = true;
+                if (!ok || keys.length !== players.length) bad = true;
+                // 钥匙还没齐就先等，别当成作弊。对方可能还没收到某人公开的钥匙。
+                else if (keys.some(function (key) { return !key; })) waiting = true;
+                else if (keys[box.seat] !== shareOf(box, at)) bad = true;
                 idx.push(at);
                 names.push(String(items[i].c || ""));
             }
+            if (waiting && !bad) continue;
             if (bad) {
                 box.cheat = member;
                 if (!box.seen) box.seen = {};
@@ -513,13 +578,9 @@ const Cards = (function () {
                 reportCheat(member);
                 return;
             }
-            const hops = [];
-            for (let h = 0; h < players.length; h++) {
-                const keys = [];
-                for (let i = 0; i < items.length; i++) keys.push(String(items[i].k[h] || ""));
-                hops.push(keys);
-            }
-            startTask(box, "play", member, idx, hops, names, got.raw);
+            const lists = [];
+            for (let i = 0; i < items.length; i++) lists.push(items[i].k.map(function (key) { return String(key || ""); }));
+            startTask(box, "play", member, idx, lists, names, got.raw);
             return;
         }
     }
@@ -550,8 +611,8 @@ const Cards = (function () {
             }
         }
         const idx = restIdx(box);
-        startTask(box, "rest", 0, idx, hopKeys(box, idx, function (index, member) { return keyFrom(box, keys, index, member); }));
-        return true;
+        const lists = cardKeyLists(box, idx, function (index, member) { return keyFrom(box, keys, {}, index, member); });
+        return startTask(box, "rest", 0, idx, lists);
     }
     function waitFor(box, member, tag, next) {
         const got = readBig(member, tag);
@@ -561,6 +622,55 @@ const Cards = (function () {
         }
         next(got.data.p);
         return true;
+    }
+    function newCardKeys(count) {
+        const keys = [];
+        for (let i = 0; i < count; i++) {
+            const id = LSCrypto.newKey();
+            if (!id) return null;
+            keys.push(id);
+        }
+        return keys;
+    }
+    function dropList(keys) {
+        for (let i = 0; i < keys.length; i++) LSCrypto.drop(keys[i]);
+    }
+    // 第一轮最后一人：洗完直接按张上锁，之后没人再洗，槽位就此定下。
+    // 队列满时先不申请钥匙，下一拍从同一份大数据重算，免得白占钥匙名额。
+    function lockEach(box, pts) {
+        if (LSCrypto.busy() > 0) return;
+        const keys = newCardKeys(pts.length);
+        if (!keys) {
+            jobWait("");
+            return;
+        }
+        const job = LSCrypto.lock(keys, LSCrypto.shuffle(pts) || pts);
+        if (!job) {
+            dropList(keys);
+            return;
+        }
+        box.cardKeys = keys;
+        box.step = "lockC";
+        box.job = job;
+        savePriv(box);
+    }
+    // 第二轮：解开共用锁、换上按张的锁，一次算完。
+    function rekeyStart(box, pts) {
+        if (LSCrypto.busy() > 0) return;
+        const keys = newCardKeys(pts.length);
+        if (!keys) {
+            jobWait("");
+            return;
+        }
+        const job = LSCrypto.rekey(box.key, keys, pts);
+        if (!job) {
+            dropList(keys);
+            return;
+        }
+        box.cardKeys = keys;
+        box.step = "rekey";
+        box.job = job;
+        savePriv(box);
     }
     function sealedTick() {
         let box = priv();
@@ -587,30 +697,28 @@ const Cards = (function () {
         const last = box.order[box.order.length - 1];
         if (box.step === "wait1") {
             waitFor(box, box.order[box.seat - 1], "@d" + (box.seat - 1), function (pts) {
+                if (box.seat === box.order.length - 1) {
+                    lockEach(box, pts);
+                    return;
+                }
+                const job = LSCrypto.lock(box.key, pts);
+                if (!job) return;
                 box.step = "lock1";
+                box.job = job;
                 savePriv(box);
-                jobWait(LSCrypto.lock(box.key, pts));
             });
             return;
         }
         if (box.step === "waitR") {
-            waitFor(box, last, "@d" + (box.order.length - 1), function (pts) {
-                box.step = "unlock";
-                savePriv(box);
-                jobWait(LSCrypto.unlock(box.key, pts));
-            });
+            waitFor(box, last, "@d" + (box.order.length - 1), function (pts) { rekeyStart(box, pts); });
             return;
         }
         if (box.step === "wait2") {
-            waitFor(box, box.order[box.seat - 1], "@r" + (box.seat - 1), function (pts) {
-                box.step = "unlock";
-                savePriv(box);
-                jobWait(LSCrypto.unlock(box.key, pts));
-            });
+            waitFor(box, box.order[box.seat - 1], "@r" + (box.seat - 1), function (pts) { rekeyStart(box, pts); });
             return;
         }
         if (box.step === "final") {
-            waitFor(box, last, "@r" + (box.order.length - 1), function (pts) {
+            waitFor(box, box.order[box.order.length - 2], "@r" + (box.order.length - 2), function (pts) {
                 box.final = pts;
                 box.step = "keys";
                 savePriv(box);
@@ -620,15 +728,16 @@ const Cards = (function () {
         if (box.step === "keys") {
             sendKeys(box);
             box = priv();
-            if (!haveHandKeys(box)) return;
+            const shares = handShares(box, true);
+            if (!haveHandKeys(box, shares)) return;
             if (!deckPts()) {
+                const job = LSCrypto.encode(box.deck);
+                if (!job) return;
                 box.step = "names";
+                box.job = job;
                 savePriv(box);
-                jobWait(LSCrypto.encode(box.deck));
                 return;
             }
-            box.step = "decode";
-            savePriv(box);
             const idx = handIdx(box);
             if (!idx.length) {
                 box.step = "done";
@@ -636,12 +745,29 @@ const Cards = (function () {
                 savePub({ n: box.n, c: 0, ok: 1 });
                 return;
             }
-            startTask(box, "hand", Room.me(), idx, hopKeys(box, idx, function (index, member) { return (box.keysIn[String(index)] || {})[member]; }));
+            // 先排上任务再改步子。反过来的话任务没排上就停在 decode，没有分支能救回来。
+            const lists = cardKeyLists(box, idx, function (index, member) { return shares[member][index]; });
+            if (!startTask(box, "hand", Room.me(), idx, lists)) return;
+            box.step = "decode";
+            savePriv(box);
+            return;
+        }
+        // 老存档或中途失败可能停在 decode 却没有任务，退回 keys 重排。
+        if (box.step === "decode") {
+            box.step = "keys";
+            savePriv(box);
+            return;
+        }
+        // 开局第一步没排上队时重试，否则首座永远停在这里，全桌等不到牌。
+        if (box.step === "enc") {
+            const job = LSCrypto.encode(box.deck);
+            if (job) {
+                box.job = job;
+                savePriv(box);
+            }
             return;
         }
         if (box.step === "done") {
-            sendKeys(box);
-            box = priv();
             if (restTick(box)) return;
             verifyNext(priv());
         }
@@ -654,6 +780,10 @@ const Cards = (function () {
         }
         if (box.step === "enc") {
             saveDeckPts(got);
+            if (box.order.length === 1) {
+                lockEach(box, got);
+                return;
+            }
             box.step = "lock1";
             savePriv(box);
             jobWait(LSCrypto.lock(box.key, got));
@@ -663,29 +793,21 @@ const Cards = (function () {
             const mixed = LSCrypto.shuffle(got) || got;
             publish("@d" + box.seat, mixed);
             box.step = box.seat === 0 ? "waitR" : "wait2";
-            if (box.seat === box.order.length - 1 && box.seat !== 0) box.step = "wait2";
             savePriv(box);
             return;
         }
-        if (box.step === "unlock") {
-            const keys = [];
-            for (let i = 0; i < got.length; i++) {
-                const id = LSCrypto.newKey();
-                if (!id) {
-                    jobWait("");
-                    return;
-                }
-                keys.push(id);
-            }
-            box.cardKeys = keys;
-            box.step = "rekey";
+        if (box.step === "lockC") {
+            publish("@d" + box.seat, got);
+            if (box.order.length === 1) {
+                box.final = got;
+                box.step = "keys";
+            } else box.step = "final";
             savePriv(box);
-            jobWait(LSCrypto.lock(keys, got));
             return;
         }
         if (box.step === "rekey") {
             publish("@r" + box.seat, got);
-            if (box.seat === box.order.length - 1) {
+            if (box.seat === box.order.length - 2) {
                 box.final = got;
                 box.step = "keys";
             } else box.step = "final";
@@ -716,8 +838,13 @@ const Cards = (function () {
             if (cur && cur.n === matchN()) return true;
             return hostWrite({ deal: { n: matchN(), d: text, hands: Math.max(0, Math.floor(Number(plan.hands) || 0)), rest: Math.max(0, Math.floor(Number(plan.rest) || 0)) } });
         },
-        ready() {
+        /** 不传成员看自己；传成员看对方公开的就绪标记，用来等全场发完。 */
+        ready(member) {
             if (!playing()) return false;
+            if (member != null && member !== Room.me()) {
+                const data = pubOf(member);
+                return Boolean(data && data.n === matchN() && data.ok);
+            }
             const box = priv();
             if (box.n !== matchN()) return false;
             if (secret() === "host") return Boolean((box.mine || []).length) && (amDealer() ? Boolean(box.ready) : true);
@@ -728,7 +855,7 @@ const Cards = (function () {
             const box = priv();
             if (box.n !== matchN()) return 0;
             if (secret() === "host") return box.mine && box.mine.length ? 0.6 : 0.1;
-            const steps = { enc: 0.05, wait1: 0.1, lock1: 0.2, waitR: 0.3, wait2: 0.35, unlock: 0.45, rekey: 0.55, final: 0.65, keys: 0.75, names: 0.8, decode: 0.9, done: 0.95 };
+            const steps = { enc: 0.05, wait1: 0.1, lock1: 0.2, lockC: 0.3, waitR: 0.35, wait2: 0.4, rekey: 0.5, final: 0.6, keys: 0.7, names: 0.8, decode: 0.9, done: 0.95 };
             return steps[box.step] || 0;
         },
         mine() {
@@ -743,6 +870,23 @@ const Cards = (function () {
             const list = Array.isArray(cards) ? cards.map(String) : [];
             if (!list.length) return false;
             return secret() === "host" ? playHost(list) : playSealed(list);
+        },
+        /** 这几张牌现在能不能出。sealed 下要等齐别人的钥匙，缺了先等一会。 */
+        canPlay(cards) {
+            const list = Array.isArray(cards) ? cards.map(String) : [];
+            if (!list.length || !playing()) return false;
+            if (secret() === "host") {
+                const box = priv();
+                if (box.n !== matchN()) return false;
+                const mine = (box.mine || []).slice();
+                for (let i = 0; i < list.length; i++) {
+                    const at = mine.indexOf(list[i]);
+                    if (at < 0) return false;
+                    mine.splice(at, 1);
+                }
+                return true;
+            }
+            return canPlaySealed(list);
         },
         shown(member) {
             const box = priv();
@@ -843,22 +987,6 @@ const Cards = (function () {
             }
             if (k === "@dS" && Table.isHost() && params.n === matchN() && member === Table.dealer()) {
                 hostWrite({ dr: { n: params.n, c: Array.isArray(params.cards) ? params.cards.map(String) : [] } });
-            }
-            if (k === "@dk") {
-                const box = priv();
-                if (box.mode !== "sealed" || params.n !== box.n) return;
-                if ((box.order || []).indexOf(member) < 0) return;
-                const slot = String(Math.floor(Number(params.i)));
-                if (!box.keysIn[slot]) box.keysIn[slot] = {};
-                box.keysIn[slot][member] = String(params.s || "");
-                savePriv(box);
-                Room.tell(member, { k: "@dka", n: box.n, i: params.i });
-            }
-            if (k === "@dka") {
-                const box = priv();
-                if (box.mode !== "sealed" || params.n !== box.n) return;
-                box.ack[member + ":" + params.i] = 1;
-                savePriv(box);
             }
         },
         onPlayerLeave() {},

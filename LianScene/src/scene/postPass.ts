@@ -20,7 +20,7 @@ import type { SceneData, SceneNode } from "../types";
 import type { ImageLibrary } from "./imageAssets";
 import type { ShaderParam } from "../types";
 import { t } from "../locale";
-import { applyShaderParams, ensureUv, IMAGE_FRAGMENT, PLATE_VERTEX, POST_RESERVED, writeTime } from "./shaderPlate";
+import { applyShaderParams, ensureUv, PLATE_VERTEX, POST_RESERVED, writeTime } from "./shaderPlate";
 
 const POST_BODY = `uniform sampler2D uScene;
 uniform vec3 uTint;
@@ -87,16 +87,14 @@ export class PostPass {
     private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
     private readonly geometry = new PlaneGeometry(2, 2);
     private readonly mesh: Mesh;
-    private readonly present: ShaderMaterial;
-    private readonly target = new WebGLRenderTarget(2, 2, { depthBuffer: false, stencilBuffer: false });
+    /** 多遍之间来回写的两块离屏目标。最后一遍直接画到画布，不再读回内存。 */
+    private readonly targets = [makeTarget(), makeTarget()];
     private readonly input = document.createElement("canvas");
-    private readonly inputCtx = this.input.getContext("2d", { willReadFrequently: true });
+    private readonly inputCtx = this.input.getContext("2d");
     private readonly output = document.createElement("canvas");
-    private readonly outputCtx = this.output.getContext("2d", { willReadFrequently: true });
+    private readonly outputCtx = this.output.getContext("2d");
     private readonly clear = new Color();
     private inputTexture: CanvasTextureType | null = null;
-    private outputTexture: CanvasTextureType | null = null;
-    private pixels = new Uint8Array(0);
     private width = 0;
     private height = 0;
     private readonly cache = new Map<string, { source: string; material: ShaderMaterial }>();
@@ -106,17 +104,6 @@ export class PostPass {
         this.mesh = new Mesh(this.geometry, new ShaderMaterial());
         this.mesh.frustumCulled = false;
         this.scene.add(this.mesh);
-        this.present = new ShaderMaterial({
-            uniforms: { uMap: { value: null } },
-            vertexShader: PLATE_VERTEX,
-            fragmentShader: IMAGE_FRAGMENT,
-            depthTest: false,
-            depthWrite: false,
-        });
-        this.target.texture.colorSpace = NoColorSpace;
-        this.target.texture.generateMipmaps = false;
-        this.target.texture.minFilter = LinearFilter;
-        this.target.texture.magFilter = LinearFilter;
     }
 
     /** 染游戏画面上的一块。没有后处理时不动。 */
@@ -166,13 +153,8 @@ export class PostPass {
         const nodes = postChain(scene.nodes);
         if (!nodes.length) return;
         const el = renderer.domElement;
-        const out = this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time);
-        if (!out || !this.outputTexture) return;
-        this.outputTexture.needsUpdate = true;
-        this.present.uniforms.uMap.value = this.outputTexture;
-        this.mesh.material = this.present;
-        renderer.setRenderTarget(null);
-        renderer.render(this.scene, this.camera);
+        // 最后一遍已经画在这块画布上，不用再贴一次。
+        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time);
     }
 
     private run(
@@ -189,15 +171,19 @@ export class PostPass {
     ): HTMLCanvasElement | null {
         if (!this.inputCtx || !this.outputCtx) return null;
         this.ensure(width, height);
-        if (!this.inputTexture || !this.outputTexture) return null;
+        if (!this.inputTexture) return null;
         this.inputCtx.drawImage(source, sx, sy, width, height, 0, 0, width, height);
         this.inputTexture.needsUpdate = true;
         const clear = renderer.getClearColor(this.clear);
         const alpha = renderer.getClearAlpha();
         const previous = renderer.getRenderTarget();
+        const canvas = renderer.domElement;
+        const keepW = canvas.width;
+        const keepH = canvas.height;
         renderer.initTexture(images.white);
         renderer.setClearColor(0x000000, 1);
         let current: Texture = this.inputTexture;
+        let written = 0;
         try {
             for (let index = 0; index < nodes.length; index += 1) {
                 const node = nodes[index];
@@ -205,16 +191,22 @@ export class PostPass {
                 const material = this.materialFor(node, note);
                 this.bind(material, current, node, images, width, height, time);
                 this.mesh.material = material;
-                renderer.setRenderTarget(this.target);
-                renderer.render(this.scene, this.camera);
-                renderer.readRenderTargetPixels(this.target, 0, 0, width, height, this.pixels);
-                this.blit(width, height);
-                if (index < nodes.length - 1) {
-                    this.outputTexture.needsUpdate = true;
-                    current = this.outputTexture;
+                if (index === nodes.length - 1) {
+                    // 最后一遍画到画布，由显卡做 sRGB 输出。不要再把像素读回内存。
+                    if (canvas.width !== width || canvas.height !== height) renderer.setSize(width, height, false);
+                    renderer.setRenderTarget(null);
+                    renderer.render(this.scene, this.camera);
+                } else {
+                    const target = this.targets[written % 2]!;
+                    renderer.setRenderTarget(target);
+                    renderer.render(this.scene, this.camera);
+                    current = target.texture;
+                    written += 1;
                 }
             }
+            this.outputCtx.drawImage(canvas, 0, 0, width, height, 0, 0, width, height);
         } finally {
+            if (canvas.width !== keepW || canvas.height !== keepH) renderer.setSize(keepW, keepH, false);
             renderer.setRenderTarget(previous);
             renderer.setClearColor(clear, alpha);
         }
@@ -264,45 +256,28 @@ export class PostPass {
     }
 
     private ensure(width: number, height: number): void {
-        if (this.width === width && this.height === height && this.inputTexture && this.outputTexture) return;
+        if (this.width === width && this.height === height && this.inputTexture) return;
         this.width = width;
         this.height = height;
         this.input.width = width;
         this.input.height = height;
         this.output.width = width;
         this.output.height = height;
-        this.target.setSize(width, height);
-        this.target.texture.colorSpace = NoColorSpace;
+        for (const target of this.targets) target.setSize(width, height);
         this.inputTexture?.dispose();
-        this.outputTexture?.dispose();
         this.inputTexture = canvasTexture(this.input);
-        this.outputTexture = canvasTexture(this.output);
-        this.pixels = new Uint8Array(width * height * 4);
     }
 
-    private blit(width: number, height: number): void {
-        if (!this.outputCtx) return;
-        const image = this.outputCtx.createImageData(width, height);
-        const row = width * 4;
-        for (let y = 0; y < height; y += 1) {
-            const src = (height - 1 - y) * row;
-            const dst = y * row;
-            for (let x = 0; x < row; x += 4) {
-                image.data[dst + x] = linearByte(this.pixels[src + x]!);
-                image.data[dst + x + 1] = linearByte(this.pixels[src + x + 1]!);
-                image.data[dst + x + 2] = linearByte(this.pixels[src + x + 2]!);
-                image.data[dst + x + 3] = this.pixels[src + x + 3]!;
-            }
-        }
-        this.outputCtx.putImageData(image, 0, 0);
-    }
 }
 
-/** 离屏目标按线性写出。贴回画面前要编回 sRGB。 */
-function linearByte(value: number): number {
-    const c = value / 255;
-    const s = c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
-    return Math.max(0, Math.min(255, Math.round(s * 255)));
+/** 中间几遍写进这里。颜色按线性存，最后一遍输出时由显卡编回 sRGB。 */
+function makeTarget(): WebGLRenderTarget {
+    const target = new WebGLRenderTarget(2, 2, { depthBuffer: false, stencilBuffer: false });
+    target.texture.colorSpace = NoColorSpace;
+    target.texture.generateMipmaps = false;
+    target.texture.minFilter = LinearFilter;
+    target.texture.magFilter = LinearFilter;
+    return target;
 }
 
 function canvasTexture(canvas: HTMLCanvasElement): CanvasTexture {

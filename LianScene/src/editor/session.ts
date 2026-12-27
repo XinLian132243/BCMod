@@ -3,7 +3,7 @@ import { SPAWN_ID } from "./panel";
 import { EditHistory, snapshotOf, type EditSnapshot } from "./history";
 import type { JsonLibrary } from "../download/jsonLibrary";
 import type { TextLibrary } from "../download/textLibrary";
-import { bindSceneAssets } from "../document/assets";
+import { bindSceneAssets, dropUnusedAssets, unusedAssets } from "../document/assets";
 import { packRoomBook, slotOf, cloneBook } from "../document/book";
 import { cloneScene, moveNodeInScene, newLight, newMesh, newNode, newPost, newText, nextNodeName, sceneKey, spawnTransform } from "../document/nodes";
 import { mergeRoomEditScene, parseOwnedId } from "../document/mergeScene";
@@ -86,6 +86,36 @@ export class SceneEditSession {
         if (!this.book) return null;
         this.commitAssets();
         return packRoomBook(this.book);
+    }
+
+    /** 房间草稿里还没被引用的资产。网址场景没有本地资产库。 */
+    unusedAssets(): { scene: string; name: string }[] {
+        if (!this.book) return [];
+        this.commitAssets();
+        const out: { scene: string; name: string }[] = [];
+        for (const slot of this.book.scenes) {
+            if (slot.url || !slot.scene) continue;
+            const sceneName = slotTitle(slot);
+            for (const asset of unusedAssets(slot.scene)) {
+                out.push({ scene: sceneName, name: asset.name?.trim() || asset.url?.trim() || asset.id });
+            }
+        }
+        return out;
+    }
+
+    /** 删掉各场景里未引用的资产，并记一步撤销。 */
+    dropUnusedAssets(): number {
+        if (!this.book || !this.currentId) return 0;
+        this.commitAssets();
+        const before = this.capture();
+        let count = 0;
+        for (const slot of this.book.scenes) {
+            if (!slot.url && slot.scene) count += dropUnusedAssets(slot.scene);
+        }
+        if (!count) return 0;
+        this.record(null, before);
+        this.syncUi();
+        return count;
     }
 
     /** 当前场景来自网址时，内容只能预览。 */
