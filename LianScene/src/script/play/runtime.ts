@@ -4,6 +4,7 @@ import { BigDataHub, isBigDataProtocol, type BigDataDelivery } from "../../sync/
 import type { SceneMessage } from "../../sync/envelope";
 import type { SceneWorld } from "../../scene/world";
 import { ScriptUi } from "../ui/host";
+import { pumpScriptCrypto } from "../host/crypto";
 import { dropAllScriptContexts, dropScriptContext, loadScriptVm, runScript, scriptHas, scriptHash, scriptVmReady, syncScriptContexts, type ScriptMenuItem } from "../vm";
 import { nearInside } from "./near";
 import { memberDiff, roomMembers } from "./presence";
@@ -127,6 +128,7 @@ export class ScriptPlay {
         if (scriptVmReady()) this.syncMembers(scene);
         this.dropMissing(scene);
         this.bigData.pump(nowMs());
+        pumpScriptCrypto();
         if (!scriptVmReady()) return;
         const pose = this.host.selfPose();
         for (const node of scene.nodes) {
@@ -301,7 +303,7 @@ export class ScriptPlay {
             },
             bigData: this.bigData,
         }, scene, node, hook, entry, label, ui, message), entry, ui ? { id: ui.id, value: ui.value } : undefined, message ? { from: message.from, params: message.params } : undefined, bigData ? { from: bigData.from, key: bigData.key, text: bigData.text } : undefined);
-        if (!result.ok && result.error) this.reportFailure(node.id, result.error);
+        if (!result.ok && result.error) this.reportFailure(node.id, scriptErrorText(result.error));
         if (refresh && hook !== "uiTree" && hook !== "menuItems") this.refreshTree(scene, node);
         return { menus: result.menus, ok: result.ok, value: result.value };
     }
@@ -337,6 +339,11 @@ export class ScriptPlay {
         const drawing = typeof value === "string" && this.ui.hasCanvas(key, id);
         this.runNode(scene, node, "onUi", undefined, "", { id, value, key }, undefined, !drawing);
     }
+}
+
+function scriptErrorText(error: string): string {
+    if (error.startsWith("lib:")) return t("msg.scriptLib", { lib: error.slice(4) });
+    return error;
 }
 
 function liveScripts(scene: SceneData): { id: string; hash: string }[] {

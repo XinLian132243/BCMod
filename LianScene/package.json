@@ -27,6 +27,7 @@
   "dependencies": {
     "@bokuweb/zstd-wasm": "^0.0.28",
     "@jitl/quickjs-singlefile-browser-release-sync": "^0.32.0",
+    "@noble/curves": "^1.9.8",
     "bondage-club-mod-sdk": "^1.2.0",
     "quickjs-emscripten": "^0.32.0",
     "three": "^0.170.0"

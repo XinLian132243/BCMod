@@ -38,6 +38,22 @@ export default bytes;`;
     };
 }
 
+// 内置脚本库 src/script/lib/*.js?raw 按文本打进包里，和 vite 的 ?raw 写法一致。
+function rawText() {
+    return {
+        name: "raw-text",
+        resolveId(id, importer) {
+            if (!id.endsWith("?raw") || !importer) return null;
+            return path.resolve(path.dirname(importer), id.slice(0, -4)) + "?raw";
+        },
+        load(id) {
+            if (!id.endsWith("?raw")) return null;
+            const text = fs.readFileSync(id.slice(0, -4), "utf8");
+            return { code: `export default ${JSON.stringify(text)};`, map: { mappings: "" } };
+        },
+    };
+}
+
 // npm run release 产出发布到 GitHub Pages 的单文件，放在仓库 Source/LianScene 下，不带 sourcemap。
 const release = process.env.RELEASE === "true";
 
@@ -50,6 +66,7 @@ export default {
         inlineDynamicImports: true,
     },
     plugins: [
+        rawText(),
         resolveZstd(),
         wasmInline(),
         {

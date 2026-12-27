@@ -364,6 +364,7 @@ export const messages = {
     "msg.modelFail": { zh: "模型加载失败，只接受允许跨域的 glTF / GLB", en: "The model failed to load. Only cross-origin-enabled glTF / GLB files are accepted." },
     "msg.scriptUrlReadonly": { zh: "网址脚本不能在这里改源码", en: "A URL script cannot be edited here" },
     "msg.scriptFail": { zh: "功能脚本没有执行：{line}", en: "The function script did not run: {line}" },
+    "msg.scriptLib": { zh: "需要插件提供 {lib}，请更新插件", en: "This script needs {lib} from the plugin. Update the plugin." },
 
     "guide.title": { zh: "着色器编写指南", en: "Shader writing guide" },
     "guide.scriptTitle": { zh: "功能编写指南", en: "Function writing guide" },

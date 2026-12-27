@@ -23,7 +23,8 @@ export interface ScriptDecl {
 
 const RESERVED = new Set([
     "onNear", "onClick", "onMenu", "onTick", "onUi", "onMessage", "onBigData", "onPlayerJoin", "onPlayerLeave", "menuItems", "uiTree",
-    "LSScene", "LSCharacter", "LSPlayer", "LSChatRoom", "LSUi", "LSEvent",
+    "LSScene", "LSCharacter", "LSPlayer", "LSChatRoom", "LSUi", "LSEvent", "LSRandom", "LSCrypto",
+    "Table", "Party", "Cards", "Chips", "Room", "Store", "Gate", "Rand", "TableUi",
 ]);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const VAR_LINE = /^\s*(?:let|var|const)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*;?\s*$/;

@@ -1,4 +1,5 @@
 import { stripComments } from "../../document/scriptText";
+import { libsHave, resolveUses } from "./uses";
 
 const FORBIDDEN = /\b(?:import|export|eval|Function|window|document|globalThis|Player|Character|ChatRoomCharacter|ChatRoomData|ServerSend|fetch|XMLHttpRequest|WebSocket|Worker|require|process|setTimeout|setInterval|setImmediate)\b/;
 
@@ -18,9 +19,15 @@ export function scanForbidden(source: string): string {
     return lastScan.banned;
 }
 
-export function scriptHas(source: string, name: string): boolean {
+export function scriptOwns(source: string, name: string): boolean {
     const code = codeOf(source);
     return new RegExp(`\\bfunction\\s+${name}\\s*\\(`).test(code) || new RegExp(`\\b(?:let|var|const)\\s+${name}\\s*=`).test(code);
+}
+
+export function scriptHas(source: string, name: string): boolean {
+    if (scriptOwns(source, name)) return true;
+    const uses = resolveUses(source);
+    return uses.ok && libsHave(uses.libs, name);
 }
 
 export function errorLine(dumped: unknown): string {

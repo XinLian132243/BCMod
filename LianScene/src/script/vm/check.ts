@@ -1,10 +1,12 @@
 import { shouldInterruptAfterDeadline } from "quickjs-emscripten";
 import { scriptDecls } from "../../document/scripts";
 import { emptySnapshot, type ScriptRunHost } from "../host/types";
+import { dropNodeCrypto } from "../host/crypto";
 import { errorLine, scanForbidden } from "./guard";
 import { idleBudget, inject } from "./inject";
 import { MEMORY_BYTES, TIME_MS } from "./limits";
 import { scriptModule } from "./load";
+import { resolveUses } from "./uses";
 
 export interface ScriptCheck {
     ok: boolean;
@@ -18,13 +20,24 @@ export function checkScript(source: string): ScriptCheck {
     if (!text) return { ok: false, line: "empty", decls };
     const banned = scanForbidden(text);
     if (banned) return { ok: false, line: banned, decls };
+    const uses = resolveUses(text);
+    if (!uses.ok) return { ok: false, line: uses.error, decls };
     const moduleRef = scriptModule();
     if (!moduleRef) return { ok: false, line: "vm", decls };
     const vm = moduleRef.newContext();
     try {
         vm.runtime.setMemoryLimit(MEMORY_BYTES);
         vm.runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + TIME_MS));
-        inject(vm, { host: stubHost(), budget: idleBudget() });
+        inject(vm, { host: stubHost(), budget: idleBudget(), node: "check" });
+        for (const lib of uses.libs) {
+            const loadedLib = vm.evalCode(lib.source, `lib/${lib.name}@${lib.version}.js`);
+            if (loadedLib.error) {
+                const dumped = vm.dump(loadedLib.error);
+                loadedLib.error.dispose();
+                return { ok: false, line: errorLine(dumped), decls };
+            }
+            loadedLib.value.dispose();
+        }
         const result = vm.evalCode(text, "script.js");
         if (result.error) {
             const dumped = vm.dump(result.error);
@@ -34,6 +47,7 @@ export function checkScript(source: string): ScriptCheck {
         result.value.dispose();
         return { ok: true, line: "", decls };
     } finally {
+        dropNodeCrypto("check");
         vm.dispose();
     }
 }

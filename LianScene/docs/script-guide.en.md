@@ -139,6 +139,15 @@ Common rules:
 
 `LSChatRoom.sendAction(text)` and `LSChatRoom.sendActivity(text)` post an Action or Activity to the public chat. Scripts cannot receive chat messages.
 
+### LSRandom
+
+- `int(n)`: a secure random integer in `[0, n)`.
+- `shuffle(list)`: returns a new shuffled array.
+
+### LSCrypto
+
+See section 9.5. Slow operations return a job id; read the result later with `poll`.
+
 ## 7. API reference
 
 ### LSEvent (info about this callback, read only)
@@ -223,48 +232,87 @@ Refresh:
 - If the structure is unchanged (same node types, `id`s and child counts at every level), only text and values change and input focus and canvas content are kept. A structural change rebuilds that window's controls, but canvas content with the same `id` is still kept. For stability toggle `hidden` instead of adding or removing nodes.
 - A node's windows close immediately when the node leaves the scene.
 
-## 9. Writing multiplayer games
+## 9. Built-in libraries
 
-The plugin provides storage and messages, not a game server. Write multiplayer games with the patterns below; the samples use all of them.
+The plugin ships versioned script libraries. Put `// @use name@major` in the leading comments. The host loads those libraries into the same sandbox before the game source. Library objects are frozen; redeclaring the same name in the game fails to load.
 
-### 9.1 Single authority (host)
+```js
+// @use table@1
+// @use table-ui@1
+```
+
+- Only `@use` lines in the leading comments and blank lines count. An unknown name or version stops the whole script and asks the player to update the plugin.
+- A given `@1` only gets protocol-compatible fixes. A save or message change ships as `@2`, and the old version stays in the plugin.
+- Libraries may provide `onTick`, `onMessage` and `onPlayerLeave`. If the game writes the same entry, that version wins; call `Table.onTick()` from it when needed.
+- `onClick`, `onUi` and `uiTree` always belong to the game.
+
+### 9.1 core@1
+
+`Room`, `Store`, `Gate`, `Rand`. `Rand.int` / `Rand.shuffle` use the host's secure random source.
+
+### 9.2 table@1
+
+Host-owned tables that can coexist in one room. Call `Table.define({ key, seats: { min, max }, empty, play })`, read `Table.view()`, and act with `Table.create` / `join` / `ready` / `act` / `restart` / `finish`. Failed actions return `busy`, `full`, `notTurn`, `offline` or `watching`.
+
+Optional: custom phases, `turnMs`, `timeout`, `Table.collect`, knock-outs, `dealer`. `table-ui@1` only builds list, seat and button fragments.
+
+### 9.3 party@1
+
+One lobby, a host that can hand over, ready countdown, rounds and timed phases. Call `Party.define(...)` and draw from `Party.view()`.
+
+### 9.4 deck@1 and chips@1
+
+`Cards.define({ secret: "host" })` or `"sealed"`. Once the match starts, the table host calls `Cards.deal({ deck, hands, rest })`; repeated calls in the same match do nothing, and a deck holds at most 64 cards. Give the leftover cards with `Cards.giveRest(member)` and read them with `Cards.restShown()`. After the deal use `Cards.mine()`, `Cards.play()`, `Cards.shown()`. In `host` mode the dealer of that match can see every card; in `sealed` mode nobody sees another player's cards.
+
+`Chips.define({ start: 1000 })`, `Chips.of(member)`, and host-only `Chips.pay({...})`. Chips stay on this table in this room.
+
+### 9.5 Host primitives
+
+- `LSRandom.int(n)`, `LSRandom.shuffle(list)`
+- `LSCrypto`: `newKey`, `share`, `encode`, `lock`, `unlock`, `shuffle`, `poll`. Private keys stay in the plugin; the script only gets a key id.
+
+## 10. Writing multiplayer games
+
+Prefer the libraries in section 9. The rules below still apply when you write sync yourself. The plugin provides storage and messages, not a game server.
+
+### 10.1 Single authority (host)
 
 - Pick one host. Only the host changes match state, stored in the host's own `setData`. Everyone else reads the host's data for display.
 - Others request actions with `sendMessage(host, { k: "move", ... })`; the host validates them in `onMessage` and updates state.
 - The host rule must give the same answer on every client independently, e.g. "the lowest member number among joined people who are `dataReady`". Never use rules such as "whoever clicked first" that clients see differently.
 - When the host leaves (`onPlayerLeave`, or `online` false), the same rule picks a new host who continues from the old state.
 
-### 9.2 State, not events
+### 10.2 State, not events
 
 - Write shared state as a full snapshot with an increasing version `v` and a match id. Readers accept only versions newer than the ones they have seen.
 - Because `setData` merges, two writes in the same frame show only the last one.
 
-### 9.3 Validation and anti-cheat
+### 10.3 Validation and anti-cheat
 
 - For every request the host checks: is the sender (the callback's `member`) in the match, is it their turn, is the action legal, do match id and version match. Ignore anything invalid.
 - A request may arrive twice, so handling must be idempotent: placing on the same cell twice or submitting the same answer twice must not score twice.
 - Never put secrets (answers, hands of cards) in `setData` or `setBigData`; the whole room can read them. Keep them in the knower's `setLocal` and publish only results ("correct") or summaries (length, hints).
 
-### 9.4 Time
+### 10.4 Time
 
 - Only the host keeps time: it computes deadlines from its own `LSEvent.time` and changes state when they pass.
 - To show a countdown to others, publish "remaining milliseconds" or a phase and let each client count down from when it received it with its own clock. Never send absolute timestamps for others to compare.
 
-### 9.5 Joining, leaving, reconnecting
+### 10.5 Joining, leaving, reconnecting
 
 - Whether someone is in the match is decided by the roster in the host's state, not by whether their window is open.
 - `online` false: the person left. `online` true but `dataReady` false: they are here but data has not arrived yet; wait, do not treat them as gone.
 - After reconnecting to the same room your `setData` is restored and the script continues from it. The context may have been rebuilt, so top-level variables must be recomputable from stored data; never keep state only in variables.
 - `setData` is already cleared on entering a new room, but still store `rm: LSScene.room` in state and treat state from another room as absent.
 
-### 9.6 Performance
+### 10.6 Performance
 
 - `onTick` runs every frame for everyone in the room. Exit with the cheapest check first, e.g. `if (!LSPlayer.getData(KEY) && !LSUi.shown()) return;`.
 - Repeated `LSCharacter` and `getData` reads within one callback do not cross the boundary again, so read freely; but never scan large arrays or parse large strings every frame. Cache parsed results in top-level variables keyed by version.
 - Call `setData` / `setBigData` only when state actually changed. The host skips equal values, but the comparison still costs time.
 - Redraw a canvas with one `LSUi.lines` per stroke, never point by point with `line`.
 
-## 10. Full example: shared multiplayer counter
+## 11. Full example: shared multiplayer counter
 
 A minimal but complete multiplayer pattern: the host owns the state, others send requests, everyone sees the same number.
 
@@ -356,7 +404,7 @@ function uiTree() {
 
 Key points: every client computes the host independently; only the host changes the number; others send requests; versions decide what is newer; non-participants return on the first line of `onTick`; when the host leaves, the next lowest member takes over because they already hold the latest value.
 
-## 11. Self-check
+## 12. Self-check
 
 - Does any forbidden word from section 2 appear, including as a standalone word inside strings?
 - If you wrote `onUi`, does it handle `"close"`?

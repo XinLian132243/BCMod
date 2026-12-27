@@ -1,8 +1,9 @@
 import { shouldInterruptAfterDeadline, type QuickJSContext } from "quickjs-emscripten";
 import { createSendBudget } from "../../sync/chat";
 import type { ScriptParam } from "../../types";
+import { dropNodeCrypto } from "../host/crypto";
 import type { ScriptBigDataCall, ScriptMenuItem, ScriptMessageCall, ScriptRunHost, ScriptUiCall } from "../host/types";
-import { errorLine, scanForbidden, scriptHas } from "./guard";
+import { errorLine, scanForbidden, scriptHas, scriptOwns } from "./guard";
 import { scriptHash } from "./hash";
 import { hookCall } from "./hook";
 import { inject, refreshInject, type InjectSlot } from "./inject";
@@ -10,6 +11,7 @@ import { MEMORY_BYTES, TIME_MS } from "./limits";
 import { scriptModule } from "./load";
 import { readMenus } from "./menus";
 import { withOverrides } from "./override";
+import { libHookCall, resolveUses } from "./uses";
 
 interface CachedVm {
     hash: string;
@@ -34,13 +36,16 @@ export function runScript(
     if (!moduleRef) return { ok: false, error: "vm", menus: [], value: undefined };
     const banned = scanForbidden(source);
     if (banned) return { ok: false, error: banned, menus: [], value: undefined };
+    const uses = resolveUses(source);
+    if (!uses.ok) return { ok: false, error: uses.error, menus: [], value: undefined };
     const hash = scriptHash(source, maps);
     const cached = nodeId ? cache.get(nodeId) : undefined;
     if (cached && cached.hash !== hash) dropScriptContext(nodeId);
     const live = nodeId ? cache.get(nodeId) : undefined;
-    const slot: InjectSlot = live?.slot ?? { host, budget: createSendBudget(nodeId) };
+    const slot: InjectSlot = live?.slot ?? { host, budget: createSendBudget(nodeId), node: nodeId };
     slot.host = host;
     slot.budget = createSendBudget(nodeId);
+    slot.node = nodeId;
     let vm = live?.vm;
     try {
         if (!vm) {
@@ -48,6 +53,15 @@ export function runScript(
             vm.runtime.setMemoryLimit(MEMORY_BYTES);
             vm.runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + TIME_MS));
             inject(vm, slot);
+            for (const lib of uses.libs) {
+                const loadedLib = vm.evalCode(lib.source, `lib/${lib.name}@${lib.version}.js`);
+                if (loadedLib.error) {
+                    const dumped = vm.dump(loadedLib.error);
+                    loadedLib.error.dispose();
+                    return { ok: false, error: errorLine(dumped), menus: [], value: undefined };
+                }
+                loadedLib.value.dispose();
+            }
             const loaded = vm.evalCode(withOverrides(source, maps), "script.js");
             if (loaded.error) {
                 const dumped = vm.dump(loaded.error);
@@ -65,7 +79,11 @@ export function runScript(
         const menus = hook === "menuItems" || hook === "onMenu" || hook === "onClick" ? readMenus(vm) : [];
         if (hook === "menuItems") return { ok: true, error: "", menus, value: undefined };
         if (!scriptHas(source, hook)) return { ok: true, error: "", menus, value: undefined };
-        const call = vm.evalCode(hookCall(hook, entry, ui, message, bigData), "hook.js");
+        const code = scriptOwns(source, hook)
+            ? hookCall(hook, entry, ui, message, bigData)
+            : libHookCall(uses.libs, hook, entry, message);
+        if (!code) return { ok: true, error: "", menus, value: undefined };
+        const call = vm.evalCode(code, "hook.js");
         if (call.error) {
             const dumped = vm.dump(call.error);
             call.error.dispose();
@@ -86,6 +104,7 @@ export function runScript(
 
 export function dropScriptContext(nodeId: string): void {
     const cached = cache.get(nodeId);
+    dropNodeCrypto(nodeId);
     if (!cached) return;
     cache.delete(nodeId);
     disposeVm(cached.vm);

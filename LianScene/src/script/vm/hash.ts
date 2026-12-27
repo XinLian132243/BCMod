@@ -1,4 +1,5 @@
 import type { ScriptParam } from "../../types";
+import { resolveUses, usesHash } from "./uses";
 
 const lastHash = { source: "", maps: "", value: "" };
 
@@ -8,7 +9,8 @@ export function scriptHash(source: string, maps: ScriptParam[] | undefined): str
     if (source === lastHash.source && mapsKey === lastHash.maps) return lastHash.value;
     lastHash.source = source;
     lastHash.maps = mapsKey;
-    lastHash.value = hashText(`${source}\0${mapsKey}`);
+    const uses = resolveUses(source);
+    lastHash.value = hashText(`${source}\0${mapsKey}\0${uses.ok ? usesHash(uses.libs) : uses.error}`);
     return lastHash.value;
 }
 

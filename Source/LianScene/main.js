@@ -370,6 +370,7 @@ const messages = {
     "msg.modelFail": { zh: "模型加载失败，只接受允许跨域的 glTF / GLB", en: "The model failed to load. Only cross-origin-enabled glTF / GLB files are accepted." },
     "msg.scriptUrlReadonly": { zh: "网址脚本不能在这里改源码", en: "A URL script cannot be edited here" },
     "msg.scriptFail": { zh: "功能脚本没有执行：{line}", en: "The function script did not run: {line}" },
+    "msg.scriptLib": { zh: "需要插件提供 {lib}，请更新插件", en: "This script needs {lib} from the plugin. Update the plugin." },
     "guide.title": { zh: "着色器编写指南", en: "Shader writing guide" },
     "guide.scriptTitle": { zh: "功能编写指南", en: "Function writing guide" },
     "guide.copy": { zh: "复制", en: "Copy" },
@@ -45046,9 +45047,9 @@ function locateAsset(current, room) {
 
 var countSource = "let nearRange = 1.5; // @param 靠近半径 [0.2, 8]\r\nlet menuLabels = [\"查看\", \"打开计数\", \"\"]; // @param 菜单 [3]\r\nlet title = \"计数\"; // @param 标题\r\nlet iconUrl = \"https://i.imgur.com/example.png\"; // @param 图标网址\r\n\r\nfunction menuItems() {\r\n    return menuLabels.map((label, entry) => ({ label, entry }));\r\n}\r\n\r\nfunction onNear() {\r\n    LSUi.toast(title);\r\n}\r\n\r\nfunction onClick() {\r\n    LSUi.show(uiTree());\r\n}\r\n\r\nfunction onMenu(entry) {\r\n    if (entry === 1) LSUi.show(uiTree());\r\n    else LSUi.toast(menuLabels[entry] || title);\r\n}\r\n\r\nfunction savedCount() {\r\n    const value = LSPlayer.getData(\"count\");\r\n    return typeof value === \"number\" ? value : 0;\r\n}\r\n\r\nfunction uiTree() {\r\n    const me = LSCharacter.self();\r\n    return {\r\n        type: \"panel\",\r\n        key: \"count\",\r\n        x: 0.08, y: 0.12, w: 0.42, h: 0.48,\r\n        title: title,\r\n        children: [\r\n            { type: \"row\", gap: 10, place: \"center\", children: [\r\n                { type: \"image\", url: iconUrl, wide: 72, high: 72, fit: \"cover\" },\r\n                { type: \"col\", gap: 8, children: [\r\n                    { type: \"text\", text: me ? me.name : \"客人\" },\r\n                    { type: \"text\", id: \"num\", text: \"当前 \" + savedCount() },\r\n                    { type: \"row\", gap: 8, wrap: true, children: [\r\n                        { type: \"button\", id: \"minus\", label: \"减一\" },\r\n                        { type: \"button\", id: \"plus\", label: \"加一\" },\r\n                        { type: \"button\", id: \"leave\", label: \"离开\" }\r\n                    ]}\r\n                ]}\r\n            ]}\r\n        ]\r\n    };\r\n}\r\n\r\nfunction onUi(id) {\r\n    if (id === \"leave\" || id === \"close\") {\r\n        LSUi.close(\"count\");\r\n        return;\r\n    }\r\n    if (id !== \"plus\" && id !== \"minus\") return;\r\n    LSPlayer.setData(\"count\", savedCount() + (id === \"plus\" ? 1 : -1));\r\n}\r\n";
 
-var tictactoeSource = "let title = \"井字棋\"; // @param 标题\r\n\r\n// 换游戏时先改这两块：\r\n// Logic    规则：开局状态、读档、落子、胜负\r\n// Content  内容：名称、棋盘怎么画、按钮对应哪一步操作\r\n// 后面的 Room / Store / Lobby / Match / Ui 是双人对局框架，一般不用改。\r\n// 脚本不能 import。宿主只调用下面的入口函数。\r\n// 点中实体直接开局，不走菜单。\r\n\r\nfunction onClick() {\r\n    Ui.open();\r\n}\r\n\r\nfunction onTick() {\r\n    Store.dropForeign();\r\n    Match.hostTick();\r\n    Match.guestTick();\r\n    Lobby.watchTick();\r\n}\r\n\r\nfunction onMessage(member, params) {\r\n    if (LSEvent.node !== LSEvent.entity) return;   // 只收本节点发出的消息\r\n    if (!params || typeof params !== \"object\") return;\r\n    const mine = Store.mine();\r\n    if (!mine || !Store.sameRoom(mine)) return;\r\n    if (mine.r === \"g\" && params.k === \"x\" && member === mine.h) {\r\n        Store.clear();\r\n        return;\r\n    }\r\n    if (mine.r !== \"h\") return;\r\n    if (params.k === \"m\") Match.apply(member, params.i);\r\n    if (params.k === \"e\" && (member === mine.g || member === Room.me())) Match.clear(false);\r\n    if (params.k === \"n\" && member === mine.g) Match.restart();\r\n}\r\n\r\nfunction onUi(id) {\r\n    if (id === \"leave\" || id === \"close\") return Ui.close();\r\n    if (id === \"create\") return Match.create();\r\n    if (id.indexOf(\"list\") === 0) return Lobby.select(Number(id.slice(4)));\r\n    if (id === \"join\") return Lobby.join();\r\n    if (id === \"ready\") return Match.ready();\r\n    if (id === \"restart\") return Match.requestRestart();\r\n    if (id === \"finish\") return Match.finish();\r\n    const action = Content.actionOf(id);\r\n    if (action != null) Match.play(action);\r\n}\r\n\r\nfunction uiTree() {\r\n    return Ui.tree();\r\n}\r\n\r\n// 游戏逻辑：只处理棋盘和胜负。框架把当前对局和操作交给这里。\r\nconst Logic = {\r\n    empty() {\r\n        return { b: [0, 0, 0, 0, 0, 0, 0, 0, 0] };\r\n    },\r\n    read(game) {\r\n        const board = this.empty().b;\r\n        const value = game && game.b;\r\n        if (value && typeof value.length === \"number\") {\r\n            for (let i = 0; i < 9; i++) board[i] = value[i] === 1 || value[i] === 2 ? value[i] : 0;\r\n        }\r\n        return { b: board };\r\n    },\r\n    mark(game, index) {\r\n        return this.read(game).b[index] || 0;\r\n    },\r\n    line(board, a, b, c) {\r\n        const mark = board[a];\r\n        return mark && mark === board[b] && mark === board[c] ? mark : 0;\r\n    },\r\n    winner(board) {\r\n        return this.line(board, 0, 1, 2)\r\n            || this.line(board, 3, 4, 5)\r\n            || this.line(board, 6, 7, 8)\r\n            || this.line(board, 0, 3, 6)\r\n            || this.line(board, 1, 4, 7)\r\n            || this.line(board, 2, 5, 8)\r\n            || this.line(board, 0, 4, 8)\r\n            || this.line(board, 2, 4, 6);\r\n    },\r\n    full(board) {\r\n        for (let i = 0; i < 9; i++) {\r\n            if (!board[i]) return false;\r\n        }\r\n        return true;\r\n    },\r\n    play(game, member, host, action) {\r\n        const board = this.read(game).b;\r\n        const cell = Number(action);\r\n        if (!(cell >= 0 && cell <= 8) || board[cell]) return { ok: false };\r\n        board[cell] = member === host ? 1 : 2;\r\n        const state = { b: board };\r\n        if (this.winner(board)) return { ok: true, state: state, result: { e: \"win\", w: member } };\r\n        if (this.full(board)) return { ok: true, state: state, result: { e: \"draw\", w: -1 } };\r\n        return { ok: true, state: state, result: null };\r\n    },\r\n};\r\n\r\n// 游戏内容：名称、提示、棋盘界面。换展示或换规则时改这里。\r\nconst Content = {\r\n    key: \"ttt\",\r\n    name() {\r\n        return title;\r\n    },\r\n    watchBlocked: \"观战中不能落子\",\r\n    actionOf(id) {\r\n        if (!id || id.indexOf(\"cell\") !== 0) return null;\r\n        return Number(id.slice(4));\r\n    },\r\n    cellLabel(game, index) {\r\n        const mark = Logic.mark(game, index);\r\n        if (mark === 1) return \"X\";\r\n        if (mark === 2) return \"O\";\r\n        return \"·\";\r\n    },\r\n    cellLook(game, index) {\r\n        const mark = Logic.mark(game, index);\r\n        if (mark === 1) return { color: \"#e7b15a\", background: \"#2a2114\", fontSize: 32 };\r\n        if (mark === 2) return { color: \"#7ee0d6\", background: \"#142422\", fontSize: 32 };\r\n        return { color: \"#ece8e1\", background: \"#101014\", fontSize: 32 };\r\n    },\r\n    board(game) {\r\n        const cells = [];\r\n        for (let index = 0; index < 9; index++) {\r\n            const look = this.cellLook(game, index);\r\n            cells.push({\r\n                type: \"button\",\r\n                id: \"cell\" + index,\r\n                label: this.cellLabel(game, index),\r\n                color: look.color,\r\n                background: look.background,\r\n                fontSize: look.fontSize,\r\n                high: 92,\r\n            });\r\n        }\r\n        return { type: \"grid\", cols: 3, gap: 8, children: cells };\r\n    },\r\n};\r\n\r\n// 房间：当前玩家、房间名、在线、掉线等待、公屏和专用消息。\r\nconst Room = {\r\n    me() {\r\n        const self = LSCharacter.self();\r\n        return self ? self.member : 0;\r\n    },\r\n    myName() {\r\n        const self = LSCharacter.self();\r\n        if (!self) return \"\";\r\n        return self.nickname || self.name || String(self.member);\r\n    },\r\n    id() {\r\n        return LSScene && LSScene.room ? String(LSScene.room) : \"\";\r\n    },\r\n    nameOf(member) {\r\n        const person = LSCharacter.get(member);\r\n        if (!person) return String(member || \"\");\r\n        return person.nickname || person.name || String(member);\r\n    },\r\n    online(member) {\r\n        return LSCharacter.online(member);\r\n    },\r\n    waiting(member) {\r\n        return !LSCharacter.online(member) || !LSCharacter.dataReady(member);\r\n    },\r\n    say(text) {\r\n        LSChatRoom.sendAction(text);\r\n    },\r\n    tell(member, params) {\r\n        if (member) LSChatRoom.sendMessage(member, params);\r\n    },\r\n};\r\n\r\n// 存档：房主写权威对局，客人写自己的准备和缓存。游戏字段由 Logic.read 提供。\r\nconst Store = {\r\n    asGame(value) {\r\n        return value && typeof value === \"object\" ? value : null;\r\n    },\r\n    mine() {\r\n        return this.asGame(LSPlayer.getData(Content.key));\r\n    },\r\n    save(next) {\r\n        LSPlayer.setData(Content.key, next);\r\n    },\r\n    clear() {\r\n        LSPlayer.deleteData(Content.key);\r\n    },\r\n    sameRoom(game) {\r\n        if (!game) return false;\r\n        const room = Room.id();\r\n        if (!room) return true;\r\n        return game.rm === room;\r\n    },\r\n    hostOf(member) {\r\n        const game = this.asGame(LSCharacter.getData(member, Content.key));\r\n        return game && game.r === \"h\" && this.sameRoom(game) ? game : null;\r\n    },\r\n    guestOf(member, host) {\r\n        const game = this.asGame(LSCharacter.getData(member, Content.key));\r\n        return game && game.r === \"g\" && game.h === host && this.sameRoom(game) ? game : null;\r\n    },\r\n    listedAsGuest(member) {\r\n        const people = LSCharacter.list();\r\n        for (let i = 0; i < people.length; i++) {\r\n            const game = this.hostOf(people[i].member);\r\n            if (game && game.g === member && game.s !== \"e\") return true;\r\n        }\r\n        return false;\r\n    },\r\n    dropForeign() {\r\n        const mine = this.mine();\r\n        if (mine && !this.sameRoom(mine)) this.clear();\r\n    },\r\n    busy() {\r\n        const mine = this.mine();\r\n        if (mine && this.sameRoom(mine) && (mine.r === \"h\" || mine.r === \"g\")) return true;\r\n        return this.listedAsGuest(Room.me());\r\n    },\r\n    watch() {\r\n        const value = LSPlayer.getLocal(\"watch\");\r\n        return typeof value === \"number\" ? value : 0;\r\n    },\r\n    setWatch(host) {\r\n        LSPlayer.setLocal(\"watch\", host);\r\n    },\r\n    clearWatch() {\r\n        LSPlayer.deleteLocal(\"watch\");\r\n    },\r\n    view() {\r\n        const mine = this.mine();\r\n        if (mine && this.sameRoom(mine)) {\r\n            if (mine.r === \"h\") return mine;\r\n            if (mine.r === \"g\") {\r\n                const live = this.hostOf(mine.h);\r\n                if (live) return live;\r\n                return mine.c && typeof mine.c === \"object\" ? mine.c : null;\r\n            }\r\n        }\r\n        const host = this.watch();\r\n        return host ? this.hostOf(host) : null;\r\n    },\r\n    watching() {\r\n        const mine = this.mine();\r\n        if (mine && this.sameRoom(mine) && (mine.r === \"h\" || mine.r === \"g\")) return false;\r\n        return Boolean(this.view());\r\n    },\r\n    pack(game) {\r\n        const packed = {\r\n            r: \"h\",\r\n            id: game.id || \"\",\r\n            rm: game.rm || Room.id(),\r\n            h: game.h || 0,\r\n            g: game.g || 0,\r\n            hr: game.hr ? 1 : 0,\r\n            gr: game.gr ? 1 : 0,\r\n            s: game.s || \"w\",\r\n            t: game.t || 0,\r\n            w: typeof game.w === \"number\" ? game.w : 0,\r\n            e: game.e || \"\",\r\n        };\r\n        const play = Logic.read(game);\r\n        for (const key in play) packed[key] = play[key];\r\n        return packed;\r\n    },\r\n    saveHost(game) {\r\n        this.save(this.pack(game));\r\n    },\r\n    saveGuest(host, ready, cache) {\r\n        this.save({\r\n            r: \"g\",\r\n            id: String(host),\r\n            rm: Room.id(),\r\n            h: host,\r\n            rd: ready ? 1 : 0,\r\n            c: cache,\r\n        });\r\n    },\r\n    fresh(host, guest) {\r\n        const play = Logic.empty();\r\n        const next = {\r\n            id: String(host),\r\n            rm: Room.id(),\r\n            h: host,\r\n            g: guest || 0,\r\n            hr: 0,\r\n            gr: 0,\r\n            s: \"w\",\r\n            t: host,\r\n            w: 0,\r\n            e: \"\",\r\n        };\r\n        for (const key in play) next[key] = play[key];\r\n        return next;\r\n    },\r\n};\r\n\r\n// 大厅：列出对局、先选再加入、观战目标失效后清掉。\r\nconst Lobby = {\r\n    list() {\r\n        const games = [];\r\n        const people = LSCharacter.list();\r\n        for (let i = 0; i < people.length; i++) {\r\n            const person = people[i];\r\n            const game = Store.hostOf(person.member);\r\n            if (!game || game.s === \"e\") continue;\r\n            games.push({\r\n                host: person.member,\r\n                guest: game.g || 0,\r\n                status: game.s || \"w\",\r\n                hostName: person.nickname || person.name || String(person.member),\r\n                guestName: game.g ? Room.nameOf(game.g) : \"\",\r\n            });\r\n            if (games.length >= 4) break;\r\n        }\r\n        return games;\r\n    },\r\n    select(index) {\r\n        if (Store.busy()) return;\r\n        const item = this.list()[index];\r\n        if (!item) return;\r\n        Store.setWatch(item.host);\r\n    },\r\n    join() {\r\n        Store.dropForeign();\r\n        if (Store.busy()) {\r\n            LSUi.toast(\"你已经在一局里\");\r\n            return;\r\n        }\r\n        const host = Store.watch();\r\n        if (!host || host === Room.me()) {\r\n            LSUi.toast(\"先点左侧选一局\");\r\n            return;\r\n        }\r\n        const live = Store.hostOf(host);\r\n        if (!live || live.s !== \"w\" || live.g) {\r\n            LSUi.toast(\"这局已经开始或满员\");\r\n            return;\r\n        }\r\n        if (Store.mine()) Store.clear();\r\n        Store.saveGuest(host, 0, Store.pack(live));\r\n        Store.clearWatch();\r\n    },\r\n    watchTick() {\r\n        if (Store.busy()) return;\r\n        const host = Store.watch();\r\n        if (!host) return;\r\n        if (Store.hostOf(host)) return;\r\n        if (Room.waiting(host)) return;\r\n        Store.clearWatch();\r\n    },\r\n};\r\n\r\n// 对局：创建、准备、自动开始、落子、结束、重开。房主权威，客人只发请求。\r\nconst Match = {\r\n    create() {\r\n        Store.dropForeign();\r\n        if (Store.busy()) {\r\n            LSUi.toast(\"你已经在一局里\");\r\n            return;\r\n        }\r\n        if (Store.mine()) Store.clear();\r\n        Store.saveHost(Store.fresh(Room.me(), 0));\r\n        Store.clearWatch();\r\n        Room.say(Room.myName() + \" 创建了一场\" + Content.name() + \"游戏\");\r\n    },\r\n    ready() {\r\n        const mine = Store.mine();\r\n        const game = Store.view();\r\n        if (!mine || !game || !Store.sameRoom(mine) || game.s !== \"w\") return;\r\n        if (mine.r === \"h\") {\r\n            const next = {\r\n                id: mine.id, rm: mine.rm, h: mine.h, g: mine.g || 0,\r\n                hr: mine.hr ? 0 : 1, gr: mine.gr ? 1 : 0,\r\n                s: \"w\", t: mine.t, w: 0, e: \"\",\r\n            };\r\n            const play = Logic.read(mine);\r\n            for (const key in play) next[key] = play[key];\r\n            Store.saveHost(next);\r\n            this.maybeStart();\r\n            return;\r\n        }\r\n        if (mine.r === \"g\") Store.saveGuest(mine.h, mine.rd ? 0 : 1, mine.c || Store.pack(game));\r\n    },\r\n    maybeStart() {\r\n        const mine = Store.mine();\r\n        if (!mine || mine.r !== \"h\" || mine.s !== \"w\" || !Store.sameRoom(mine)) return;\r\n        if (!mine.g || !mine.hr || !mine.gr) return;\r\n        if (Room.waiting(mine.g)) return;\r\n        const next = Store.fresh(mine.h, mine.g);\r\n        next.id = mine.id;\r\n        next.rm = mine.rm;\r\n        next.hr = 1;\r\n        next.gr = 1;\r\n        next.s = \"p\";\r\n        Store.saveHost(next);\r\n        Room.say(Room.nameOf(mine.h) + \" 和 \" + Room.nameOf(mine.g) + \" 开始了一场\" + Content.name() + \"游戏\");\r\n    },\r\n    play(action) {\r\n        const mine = Store.mine();\r\n        const game = Store.view();\r\n        if (Store.watching()) {\r\n            LSUi.toast(Content.watchBlocked);\r\n            return;\r\n        }\r\n        if (!mine || !game || !Store.sameRoom(mine) || game.s !== \"p\") return;\r\n        if (Room.waiting(game.h) || (game.g && Room.waiting(game.g))) {\r\n            LSUi.toast(\"对方掉线，等待重连\");\r\n            return;\r\n        }\r\n        if (game.t !== Room.me()) {\r\n            LSUi.toast(\"还没轮到你\");\r\n            return;\r\n        }\r\n        if (mine.r === \"h\") {\r\n            this.apply(Room.me(), action);\r\n            return;\r\n        }\r\n        if (mine.r === \"g\") Room.tell(mine.h, { k: \"m\", i: action });\r\n    },\r\n    apply(member, action) {\r\n        const mine = Store.mine();\r\n        if (!mine || mine.r !== \"h\" || mine.s !== \"p\" || !Store.sameRoom(mine)) return;\r\n        if (mine.t !== member) return;\r\n        if (member !== mine.h && member !== mine.g) return;\r\n        const played = Logic.play(mine, member, mine.h, action);\r\n        if (!played.ok) return;\r\n        const next = {\r\n            id: mine.id, rm: mine.rm, h: mine.h, g: mine.g,\r\n            hr: 1, gr: 1, s: \"p\", t: member === mine.h ? mine.g : mine.h,\r\n            w: 0, e: \"\",\r\n        };\r\n        for (const key in played.state) next[key] = played.state[key];\r\n        if (played.result) {\r\n            next.s = \"e\";\r\n            next.w = played.result.w;\r\n            next.e = played.result.e;\r\n            next.t = 0;\r\n            Store.saveHost(next);\r\n            if (played.result.e === \"draw\") {\r\n                Room.say(Room.nameOf(mine.h) + \" 和 \" + Room.nameOf(mine.g) + \" 的\" + Content.name() + \"游戏平局\");\r\n            } else {\r\n                Room.say(Room.nameOf(mine.h) + \" 和 \" + Room.nameOf(mine.g) + \" 的\" + Content.name() + \"游戏中 \" + Room.nameOf(member) + \" 获胜\");\r\n            }\r\n            return;\r\n        }\r\n        Store.saveHost(next);\r\n    },\r\n    finish() {\r\n        const mine = Store.mine();\r\n        const game = Store.view();\r\n        if (!mine || !Store.sameRoom(mine)) return;\r\n        if (mine.r === \"h\") {\r\n            this.clear(true);\r\n            return;\r\n        }\r\n        if (mine.r === \"g\") {\r\n            if (game && game.s !== \"e\") Room.say(Room.myName() + \" 结束了一场\" + Content.name() + \"游戏\");\r\n            if (Room.online(mine.h)) Room.tell(mine.h, { k: \"e\" });\r\n            Store.clear();\r\n        }\r\n    },\r\n    clear(announce) {\r\n        const mine = Store.mine();\r\n        if (!mine || mine.r !== \"h\") return;\r\n        const guest = mine.g || 0;\r\n        if (announce) Room.say(Room.myName() + \" 结束了一场\" + Content.name() + \"游戏\");\r\n        if (guest && Room.online(guest)) Room.tell(guest, { k: \"x\" });\r\n        Store.clear();\r\n    },\r\n    requestRestart() {\r\n        const mine = Store.mine();\r\n        const game = Store.view();\r\n        if (!mine || !game || !Store.sameRoom(mine) || game.s !== \"e\" || (game.e !== \"win\" && game.e !== \"draw\")) return;\r\n        if (mine.r === \"h\") {\r\n            this.restart();\r\n            return;\r\n        }\r\n        if (mine.r === \"g\") {\r\n            Room.tell(mine.h, { k: \"n\" });\r\n            const next = Store.fresh(mine.h, Room.me());\r\n            next.id = mine.id;\r\n            next.rm = mine.rm || Room.id();\r\n            Store.saveGuest(mine.h, 0, Store.pack(next));\r\n        }\r\n    },\r\n    restart() {\r\n        const mine = Store.mine();\r\n        if (!mine || mine.r !== \"h\" || !mine.g || !Store.sameRoom(mine)) return;\r\n        if (Room.waiting(mine.g) || !Store.guestOf(mine.g, Room.me())) return;\r\n        const next = Store.fresh(mine.h, mine.g);\r\n        next.id = mine.id;\r\n        next.rm = mine.rm;\r\n        Store.saveHost(next);\r\n    },\r\n    hostTick() {\r\n        const mine = Store.mine();\r\n        if (!mine || mine.r !== \"h\" || !Store.sameRoom(mine)) return;\r\n        let guest = mine.g || 0;\r\n        let guestReady = mine.gr ? 1 : 0;\r\n        let dirty = false;\r\n        if (guest && Room.waiting(guest)) return;\r\n        if (guest && !Store.guestOf(guest, Room.me())) {\r\n            if (mine.s === \"e\") return;\r\n            if (mine.s === \"p\") {\r\n                this.clear(true);\r\n                return;\r\n            }\r\n            guest = 0;\r\n            guestReady = 0;\r\n            dirty = true;\r\n        }\r\n        if (mine.s === \"w\" && !guest) {\r\n            const people = LSCharacter.list();\r\n            for (let i = 0; i < people.length; i++) {\r\n                const person = people[i];\r\n                if (person.member === Room.me()) continue;\r\n                const data = Store.guestOf(person.member, Room.me());\r\n                if (!data) continue;\r\n                guest = person.member;\r\n                guestReady = data.rd ? 1 : 0;\r\n                dirty = true;\r\n                break;\r\n            }\r\n        } else if (guest) {\r\n            const data = Store.guestOf(guest, Room.me());\r\n            if (data) {\r\n                const ready = data.rd ? 1 : 0;\r\n                if (ready !== guestReady && mine.s === \"w\") {\r\n                    guestReady = ready;\r\n                    dirty = true;\r\n                }\r\n            }\r\n        }\r\n        if (dirty) {\r\n            const next = {\r\n                id: mine.id, rm: mine.rm, h: mine.h, g: guest,\r\n                hr: mine.hr ? 1 : 0, gr: guestReady,\r\n                s: mine.s, t: mine.t, w: mine.w || 0, e: mine.e || \"\",\r\n            };\r\n            const play = Logic.read(mine);\r\n            for (const key in play) next[key] = play[key];\r\n            Store.saveHost(next);\r\n        }\r\n        this.maybeStart();\r\n    },\r\n    guestTick() {\r\n        const mine = Store.mine();\r\n        if (!mine || mine.r !== \"g\" || !Store.sameRoom(mine)) return;\r\n        if (Room.waiting(mine.h)) {\r\n            if (!Room.online(mine.h) && mine.c && mine.c.s === \"e\") Store.clear();\r\n            return;\r\n        }\r\n        const live = Store.hostOf(mine.h);\r\n        if (!live) {\r\n            Store.clear();\r\n            return;\r\n        }\r\n        if (live.g && live.g !== Room.me()) {\r\n            Store.clear();\r\n            return;\r\n        }\r\n        const packed = Store.pack(live);\r\n        const before = mine.c ? JSON.stringify(mine.c) : \"\";\r\n        if (before === JSON.stringify(packed) && !(live.s === \"w\" && mine.rd && !live.gr)) return;\r\n        Store.saveGuest(mine.h, live.s === \"w\" ? mine.rd : 0, packed);\r\n    },\r\n};\r\n\r\n// 界面：大厅、状态、按钮。棋盘由 Content.board 提供。开着时由宿主用 uiTree 刷新。\r\nconst Ui = {\r\n    open() {\r\n        LSUi.show(this.tree());\r\n    },\r\n    close() {\r\n        LSUi.close(Content.key);\r\n    },\r\n    inGame() {\r\n        const mine = Store.mine();\r\n        const game = Store.view();\r\n        return Boolean(mine && Store.sameRoom(mine) && (mine.r === \"h\" || mine.r === \"g\") && game && game.s !== \"e\");\r\n    },\r\n    status() {\r\n        const game = Store.view();\r\n        if (!game) return \"点左侧对局观看，确认后再加入\";\r\n        const hostName = Room.nameOf(game.h);\r\n        const guestName = game.g ? Room.nameOf(game.g) : \"等待加入\";\r\n        const prefix = Store.watching() ? \"观战 · \" : \"\";\r\n        if (game.g && (Room.waiting(game.h) || Room.waiting(game.g))) {\r\n            return prefix + hostName + \" vs \" + guestName + \" · 对方掉线，连回后可继续\";\r\n        }\r\n        if (Store.watching()) {\r\n            if (game.s === \"w\") return prefix + hostName + \" vs \" + guestName + (game.g ? \" · 等待准备\" : \" · 可加入\");\r\n            if (game.s === \"p\") return prefix + hostName + \" vs \" + guestName + \" · 轮到 \" + Room.nameOf(game.t);\r\n            if (game.w === -1) return prefix + hostName + \" vs \" + guestName + \" · 平局\";\r\n            if (game.w) return prefix + hostName + \" vs \" + guestName + \" · \" + Room.nameOf(game.w) + \" 获胜\";\r\n            return prefix + hostName + \" vs \" + guestName;\r\n        }\r\n        if (game.s === \"w\") {\r\n            const ready = (game.hr ? 1 : 0) + (game.gr ? 1 : 0);\r\n            return hostName + \" vs \" + guestName + \" · 准备 \" + ready + \"/2，双方准备后自动开始\";\r\n        }\r\n        if (game.s === \"p\") return hostName + \" vs \" + guestName + \" · 轮到 \" + Room.nameOf(game.t);\r\n        if (game.w === -1) return hostName + \" vs \" + guestName + \" · 平局\";\r\n        if (game.e === \"stop\") return hostName + \" vs \" + guestName + \" · 已结束\";\r\n        if (game.w) return hostName + \" vs \" + guestName + \" · \" + Room.nameOf(game.w) + \" 获胜\";\r\n        return hostName + \" vs \" + guestName;\r\n    },\r\n    listLabel(item, selected) {\r\n        if (!item) return \"空位\";\r\n        const right = item.guestName || \"等待\";\r\n        const tag = item.status === \"p\" ? \"进行中\" : \"未开始\";\r\n        return (selected ? \"▶ \" : \"\") + item.hostName + \" vs \" + right + \" · \" + tag;\r\n    },\r\n    tree() {\r\n        const games = Lobby.list();\r\n        const game = Store.view();\r\n        const mine = Store.mine();\r\n        const watchingNow = Store.watching();\r\n        const playing = Boolean(game && game.s === \"p\" && this.inGame());\r\n        const waiting = Boolean(game && game.s === \"w\" && this.inGame());\r\n        const finished = Boolean(game && game.s === \"e\" && (game.e === \"win\" || game.e === \"draw\") && mine && Store.sameRoom(mine) && (mine.r === \"h\" || mine.r === \"g\"));\r\n        const canJoin = Boolean(watchingNow && game && game.s === \"w\" && !game.g && game.h !== Room.me());\r\n        const selected = Store.watch();\r\n        const rows = [];\r\n        for (let i = 0; i < 4; i++) {\r\n            const on = Boolean(games[i] && games[i].host === selected);\r\n            rows.push({\r\n                type: \"button\",\r\n                id: \"list\" + i,\r\n                label: this.listLabel(games[i], on),\r\n                hidden: !games[i],\r\n                background: on ? \"#2a2114\" : \"\",\r\n            });\r\n        }\r\n        const readyOn = mine && ((mine.r === \"h\" && mine.hr) || (mine.r === \"g\" && mine.rd));\r\n        return {\r\n            type: \"panel\",\r\n            key: Content.key,\r\n            x: 0.05, y: 0.08, w: 0.78, h: 0.78,\r\n            title: title,\r\n            children: [\r\n                { type: \"grid\", tracks: \"176px minmax(0,1fr)\", gap: 12, grow: 1, children: [\r\n                    { type: \"col\", gap: 6, children: [\r\n                        { type: \"text\", id: \"lobby\", text: \"对局\" },\r\n                        rows[0], rows[1], rows[2], rows[3],\r\n                        { type: \"button\", id: \"create\", label: \"创建游戏\", hidden: Boolean(mine && Store.sameRoom(mine)) },\r\n                    ]},\r\n                    { type: \"col\", gap: 8, children: [\r\n                        { type: \"text\", id: \"status\", text: this.status() },\r\n                        Content.board(game),\r\n                        { type: \"row\", gap: 6, children: [\r\n                            { type: \"button\", id: \"join\", label: \"加入\", hidden: !canJoin },\r\n                            { type: \"button\", id: \"ready\", label: readyOn ? \"取消准备\" : \"准备\", hidden: !waiting },\r\n                            { type: \"button\", id: \"restart\", label: \"重新开始\", hidden: !finished },\r\n                            { type: \"button\", id: \"finish\", label: \"结束游戏\", hidden: !(waiting || playing || finished) },\r\n                            { type: \"button\", id: \"leave\", label: \"关闭\", hidden: playing },\r\n                        ]},\r\n                    ]},\r\n                ]},\r\n            ],\r\n        };\r\n    },\r\n};\r\n";
+var tictactoeSource = "// @use table@1\r\n// @use table-ui@1\r\nlet title = \"井字棋\"; // @param 标题\r\n\r\nfunction onClick() {\r\n    LSUi.show(uiTree());\r\n}\r\n\r\nfunction onTick() {\r\n    Table.onTick();\r\n}\r\n\r\nfunction onMessage(member, params) {\r\n    Table.onMessage(member, params);\r\n}\r\n\r\nfunction onPlayerLeave(member) {\r\n    Table.onPlayerLeave(member);\r\n}\r\n\r\nfunction onUi(id) {\r\n    const handled = TableUi.handle(id);\r\n    if (handled === \"close\") {\r\n        LSUi.close(\"ttt\");\r\n        return;\r\n    }\r\n    if (handled !== false) return;\r\n    const action = Content.actionOf(id);\r\n    if (action != null) Table.act(action);\r\n}\r\n\r\nfunction uiTree() {\r\n    return Ui.tree();\r\n}\r\n\r\nconst Logic = {\r\n    empty() {\r\n        return { b: [0, 0, 0, 0, 0, 0, 0, 0, 0] };\r\n    },\r\n    read(game) {\r\n        const board = this.empty().b;\r\n        const value = game && game.b;\r\n        if (value && typeof value.length === \"number\") {\r\n            for (let i = 0; i < 9; i++) board[i] = value[i] === 1 || value[i] === 2 ? value[i] : 0;\r\n        }\r\n        return { b: board };\r\n    },\r\n    mark(game, index) {\r\n        return this.read(game).b[index] || 0;\r\n    },\r\n    line(board, a, b, c) {\r\n        const mark = board[a];\r\n        return mark && mark === board[b] && mark === board[c] ? mark : 0;\r\n    },\r\n    winner(board) {\r\n        return this.line(board, 0, 1, 2)\r\n            || this.line(board, 3, 4, 5)\r\n            || this.line(board, 6, 7, 8)\r\n            || this.line(board, 0, 3, 6)\r\n            || this.line(board, 1, 4, 7)\r\n            || this.line(board, 2, 5, 8)\r\n            || this.line(board, 0, 4, 8)\r\n            || this.line(board, 2, 4, 6);\r\n    },\r\n    full(board) {\r\n        for (let i = 0; i < 9; i++) {\r\n            if (!board[i]) return false;\r\n        }\r\n        return true;\r\n    },\r\n    play(state, member, action, info) {\r\n        const board = this.read(state).b;\r\n        const cell = Number(action);\r\n        if (!(cell >= 0 && cell <= 8) || board[cell]) return { ok: false };\r\n        const seat = info.seat(member);\r\n        board[cell] = seat === 0 ? 1 : 2;\r\n        const next = { b: board };\r\n        if (this.winner(board)) return { ok: true, state: next, result: { winners: [member], reason: \"win\" } };\r\n        if (this.full(board)) return { ok: true, state: next, result: { winners: [], reason: \"draw\" } };\r\n        return { ok: true, state: next };\r\n    },\r\n};\r\n\r\nconst Content = {\r\n    actionOf(id) {\r\n        if (!id || id.indexOf(\"cell\") !== 0) return null;\r\n        return Number(id.slice(4));\r\n    },\r\n    cellLabel(game, index) {\r\n        const mark = Logic.mark(game, index);\r\n        if (mark === 1) return \"X\";\r\n        if (mark === 2) return \"O\";\r\n        return \"·\";\r\n    },\r\n    cellLook(game, index) {\r\n        const mark = Logic.mark(game, index);\r\n        if (mark === 1) return { color: \"#e7b15a\", background: \"#2a2114\", fontSize: 32 };\r\n        if (mark === 2) return { color: \"#7ee0d6\", background: \"#142422\", fontSize: 32 };\r\n        return { color: \"#ece8e1\", background: \"#101014\", fontSize: 32 };\r\n    },\r\n    board(game) {\r\n        const cells = [];\r\n        for (let index = 0; index < 9; index++) {\r\n            const look = this.cellLook(game, index);\r\n            cells.push({\r\n                type: \"button\",\r\n                id: \"cell\" + index,\r\n                label: this.cellLabel(game, index),\r\n                color: look.color,\r\n                background: look.background,\r\n                fontSize: look.fontSize,\r\n                high: 92,\r\n            });\r\n        }\r\n        return { type: \"grid\", cols: 3, gap: 8, children: cells };\r\n    },\r\n};\r\n\r\nconst Ui = {\r\n    status(view) {\r\n        if (!view.state && !view.seats.length) return \"点左侧对局观看，确认后再加入\";\r\n        const names = view.seats.map(function (seat) { return seat.name; }).join(\" vs \") || \"等待加入\";\r\n        const prefix = view.watching ? \"观战 · \" : \"\";\r\n        if (view.waitingFor) return prefix + names + \" · 对方掉线，连回后可继续\";\r\n        if (view.stage === \"w\") return prefix + names + \" · 准备后自动开始\";\r\n        if (view.stage === \"p\") return prefix + names + \" · 轮到 \" + Room.nameOf(view.turn);\r\n        if (view.reason === \"draw\") return prefix + names + \" · 平局\";\r\n        if (view.winners && view.winners.length) return prefix + names + \" · \" + Room.nameOf(view.winners[0]) + \" 获胜\";\r\n        return prefix + names;\r\n    },\r\n    tree() {\r\n        const view = Table.view();\r\n        return {\r\n            type: \"panel\",\r\n            key: \"ttt\",\r\n            x: 0.05, y: 0.08, w: 0.78, h: 0.78,\r\n            title: title,\r\n            children: [\r\n                { type: \"grid\", tracks: \"176px minmax(0,1fr)\", gap: 12, grow: 1, children: [\r\n                    { type: \"col\", gap: 6, children: [\r\n                        { type: \"text\", id: \"lobby\", text: \"对局\" },\r\n                        TableUi.list(view),\r\n                        { type: \"button\", id: \"create\", label: \"创建游戏\", hidden: !view.canCreate },\r\n                    ]},\r\n                    { type: \"col\", gap: 8, children: [\r\n                        TableUi.status(this.status(view)),\r\n                        Content.board(view.state),\r\n                        TableUi.buttons(view),\r\n                    ]},\r\n                ]},\r\n            ],\r\n        };\r\n    },\r\n};\r\n\r\nTable.define({\r\n    key: \"ttt\",\r\n    title: function () { return title; },\r\n    seats: { min: 2, max: 2 },\r\n    empty: function () { return Logic.empty(); },\r\n    read: function (state) { return Logic.read(state); },\r\n    play: function (state, member, action, info) { return Logic.play(state, member, action, info); },\r\n});\r\n";
 
-var drawguessSource = "let title = \"你画我猜\"; // @param 标题\r\nlet wordBank = \"亡羊补牢,颠三倒四,拔苗助长,画蛇添足,顺手牵羊,三长两短,抱头鼠窜,鸡鸣狗盗,头破血流,坐井观天,眼高手低,目瞪口呆,胸无点墨,鸡飞狗跳,鼠目寸光,盲人摸象,画龙点睛,狗急跳墙,虎背熊腰,守株待兔,对牛弹琴,如鱼得水,打草惊蛇,走马观花,三头六臂,丢三落四,红杏出墙,声东击西,鹿死谁手,掩耳盗铃,藕断丝连,靠山吃山靠水吃水,可歌可泣,眉飞色舞,连蹦带跳,左顾右盼,嬉皮笑脸,愁眉苦脸,东倒西歪,蹑手蹑脚,喜出望外,垂头丧气,暴跳如雷,狼吞虎咽,见钱眼开,摇头晃脑,昂首挺胸,捧腹大笑,幸灾乐祸,贼眉鼠眼,牛头马面,虎头蛇尾,兔死狐悲,龙腾虎跃,号啕大哭,自言自语,撒腿就跑,手舞足蹈,张牙舞爪,眉开眼笑,大惊小怪,从容不迫,兴高采烈,呆若木鸡,神气十足,唉声叹气,哭笑不得,指手划脚,东张西望,一瘸一拐,挤眉弄眼,废寝忘食,闻鸡起舞,长吁短叹,抓耳挠腮,哈哈大笑,恍然大悟,一五一十,三心二意,争先恐后,一刀两断,快马加鞭,空调,面粉,口红,皮影,铅笔,足球,酱油,自行车,大米,香水,评剧,橡皮,篮球,牛奶,电视机,馒头,雨伞,京剧,书包,排球,豆浆,冰箱,油条,餐巾纸,话剧,眼镜,乒乓球,啤酒,洗衣机,面条,超市,小品,音响,网球,象棋,电风扇,蛋糕,电话,相声,羽毛球,围棋,饮水机,苹果,围裙,舞蹈,风筝,杂技,军棋,电脑,香蕉,手机,武术,蜡烛,魔术,跳棋,镜子,电梯,台灯,手套,灯笼,火锅,凳子,手电筒,温度计,熨斗,剪刀,雨衣,菜刀,灭火器,床,香皂,帽子,牙膏,纽扣,皮鞋,红领巾,袜子,雨鞋,水龙头,水杯,门,杯子,碗,筷子,日光灯,勺子,茶叶,牙刷,围巾,毛巾,脸盆,打印机,日历,狐狸,老虎,大象,海豚,恐龙,老鼠,蟑螂,蝴蝶,北极熊,熊猫,长颈鹿,蝎子,鸭子,金鱼,蜈蚣,狮子,孔雀,猩猩,大灰狼,猴子,小鸡,老鹰,白马,螃蟹,青蛙,蜻蜓,鸵鸟,山羊,蜗牛,萤火虫,猫,猫头鹰,刺猬,燕子,虾,马蜂,螳螂,蚂蚁,小白兔,叶公好龙,狐假虎威,刻舟求剑,井底之蛙,自相矛盾,愚公移山,指鹿为马,破釜沉舟,卧薪尝胆,负荆请罪,望梅止渴,水中捞月,火中取栗,画饼充饥,杯弓蛇影,鹤立鸡群,一箭双雕,一鸣惊人,百发百中,九牛一毛,七上八下,七手八脚,五体投地,四脚朝天,五花大绑,张灯结彩,八仙过海,大快朵颐,一网打尽,心花怒放,火烧眉毛,心急如焚,抱薪救火,隔岸观火,火上浇油,雪中送炭,锦上添花,点石成金,滴水穿石,铁杵成针,拔刀相助,以卵击石,螳臂当车,骑虎难下,调虎离山,引蛇出洞,关门打狗,鸡犬不宁,鸡毛蒜皮,杀鸡取卵,杀鸡儆猴,羊入虎口,狼狈为奸,虎口拔牙,如虎添翼,龙飞凤舞,龙凤呈祥,生龙活虎,车水马龙,手忙脚乱,前俯后仰,前仰后合,大摇大摆,轻手轻脚,喜笑颜开,泪流满面,泪如雨下,面红耳赤,满头大汗,汗流浃背,气喘吁吁,筋疲力尽,无精打采,精神抖擞,翩翩起舞,载歌载舞,敲锣打鼓,摩拳擦掌,昂首阔步,大步流星,健步如飞,连滚带爬,翻山越岭,跋山涉水,西瓜,葡萄,草莓,橘子,菠萝,胡萝卜,白菜,茄子,黄瓜,玉米,辣椒,蘑菇,南瓜,桃子,汉堡,披萨,饺子,包子,冰淇淋,棒棒糖,巧克力,爆米花,鸡蛋,面包,薯条,粽子,月饼,冰糖葫芦,锅,铲子,水壶,微波炉,沙发,椅子,桌子,闹钟,手表,相机,吹风机,钢笔,毛笔,尺子,书本,黑板,衬衫,裤子,裙子,领带,高跟鞋,拖鞋,口罩,耳机,戒指,项链,汽车,火车,飞机,轮船,公交车,摩托车,滑板,轮椅,热气球,直升机,消防车,救护车,锤子,螺丝刀,锯子,梯子,扫把,拖把,水桶,钥匙,锁,钱包,望远镜,放大镜,地球仪,行李箱,背包,气球,积木,魔方,扑克牌,钢琴,吉他,小提琴,喇叭,鼓,太阳,月亮,星星,彩虹,雪人,闪电,火山,仙人掌,蝙蝠,企鹅,海豹,鲸鱼,鲨鱼,章鱼,海星,水母,海龟,蛇,蜥蜴,鳄鱼,河马,犀牛,斑马,骆驼,松鼠,袋鼠,浣熊,黄鼠狼,奶牛,小猪,小羊,公鸡,母鸡,鹅,鸽子,麻雀,鹦鹉,啄木鸟,天鹅,丹顶鹤,火烈鸟,蜘蛛,蚯蚓,毛毛虫,蝌蚪,鲤鱼,热带鱼,海马\"; // @param 词库\r\n\r\nlet rounds = 4; // @param 轮次数 [1, 16]\r\nlet drawSeconds = 90; // @param 绘制时间 [20, 300]\r\nlet hintSeconds = 30; // @param 提示时间 [0, 180]\r\nlet showSeconds = 10; // @param 公布时间 [3, 60]\r\nlet countSeconds = 10; // @param 开局倒计时 [3, 30]\r\n\r\n// 画布、指针和画线由插件提供。开窗先观战，加入后才进右侧名单、准备和游戏。\r\n// 笔迹走大数据 ink。画手本地抽词，公开数据只写长度和提示。猜词由画手判定。\r\n\r\nfunction onClick() {\r\n    Ui.open();\r\n}\r\n\r\nfunction onTick() {\r\n    if (!Match.live()) return;\r\n    Store.holdSeat();\r\n    Match.tick();\r\n    Draw.syncLive();\r\n    Draw.pushInk();\r\n    Draw.replay();\r\n}\r\n\r\nfunction onPlayerLeave(member) {\r\n    if (!Match.live()) return;\r\n    Match.remoteLeave(member);\r\n}\r\n\r\nfunction onMessage(member, params) {\r\n    if (LSEvent.node !== LSEvent.entity) return;   // 只收本节点发出的消息\r\n    if (!Match.live()) return;\r\n    if (!params || typeof params !== \"object\") return;\r\n    if (params.k === \"L\") Match.takeLen(member, params);\r\n    if (params.k === \"h\") Match.takeHint(member, params);\r\n    if (params.k === \"g\") Match.takeGuess(member, String(params.t || \"\"));\r\n    if (params.k === \"k\") Match.takeJudge(member, params);\r\n    if (params.k === \"r\") Match.takeResult(member, params);\r\n    if (params.k === \"A\") Match.announceWord(member);\r\n    if (params.k === \"a\") Match.takeAnswer(member, params);\r\n    if (params.k === \"z\") Match.takeSkip(member, params);\r\n    if (params.k === \"x\") Match.remoteLeave(member);\r\n    if (params.k === \"H\") Match.takeHost(member, params);\r\n}\r\n\r\nfunction onBigData(member, key, text) {\r\n    if (!Match.live()) return;\r\n    Draw.takeInk(member, key, text);\r\n}\r\n\r\nfunction onUi(id, value) {\r\n    if (id === \"close\") return Ui.askLeave();\r\n    if (id === \"leaveAsk\") {\r\n        if (value) return Ui.leave();\r\n        return;\r\n    }\r\n    if (id === \"enter\") return Lobby.enter();\r\n    if (id === \"ready\") return Lobby.ready();\r\n    if (id === \"like\") return Match.vote(1);\r\n    if (id === \"dislike\") return Match.vote(-1);\r\n    if (id === \"board\") return Draw.points(String(value || \"\"));\r\n    if (id === \"undo\") return Draw.undo();\r\n    if (id.indexOf(\"ink\") === 0) return Draw.useColor(Number(id.slice(3)));\r\n    if (id === \"guess\") {\r\n        if (LSPlayer.getLocal(\"pending\")) return;\r\n        LSPlayer.setLocal(\"guessText\", String(value || \"\"));\r\n        return;\r\n    }\r\n    if (id === \"sendGuess\") {\r\n        if (LSPlayer.getLocal(\"pending\")) return;\r\n        const text = String(LSPlayer.getLocal(\"guessText\") || \"\");\r\n        return Match.guess(text);\r\n    }\r\n}\r\n\r\nfunction uiTree() {\r\n    return Ui.tree();\r\n}\r\n\r\nconst Content = {\r\n    key: \"dg\",\r\n    hostKey: \"dgh\",\r\n    inkKey: \"dgi\",\r\n    ui: \"dg\",\r\n    board: \"board\",\r\n    rankMs: 10000,\r\n    inkMs: 500,\r\n    maxPlay: 16,\r\n    slotChars: 16000,\r\n    inkChars: 15900,\r\n    sampleGap: 3,\r\n    pen: 3,\r\n    colors: [\"#111111\", \"#ffffff\", \"#d23c3c\", \"#e08a2c\", \"#e0c12c\", \"#3c9a4a\", \"#2c6ad2\", \"#7a3cb5\", \"#8a5a32\", \"#e08ab0\"],\r\n    words() {\r\n        const raw = String(wordBank || \"\").replace(/[，、\\n]/g, \",\");\r\n        const list = [];\r\n        const parts = raw.split(\",\");\r\n        for (let i = 0; i < parts.length; i++) {\r\n            const word = parts[i].trim();\r\n            if (word) list.push(word);\r\n        }\r\n        if (list.length) return list;\r\n        return [\"苹果\", \"香蕉\", \"太阳\", \"月亮\", \"房子\", \"小猫\"];\r\n    },\r\n    hasWord(word) {\r\n        const list = this.words();\r\n        const want = Logic.norm(word);\r\n        for (let i = 0; i < list.length; i++) {\r\n            if (Logic.norm(list[i]) === want) return true;\r\n        }\r\n        return false;\r\n    },\r\n    usedList(game) {\r\n        const text = String(game && game.u || \"\");\r\n        return text ? text.split(\",\") : [];\r\n    },\r\n    unusedWords(game) {\r\n        const used = this.usedList(game);\r\n        const list = this.words();\r\n        const free = [];\r\n        for (let i = 0; i < list.length; i++) {\r\n            if (used.indexOf(list[i]) < 0) free.push(list[i]);\r\n        }\r\n        return free.length ? free : list;\r\n    },\r\n    addUsed(game, word) {\r\n        const used = this.usedList(game);\r\n        if (word && used.indexOf(word) < 0) used.push(word);\r\n        let text = used.join(\",\");\r\n        while (text.length > 800 && used.length) {\r\n            used.shift();\r\n            text = used.join(\",\");\r\n        }\r\n        return text;\r\n    },\r\n    emptyHost() {\r\n        return { s: \"l\", r: 1, i: 0, d: 0, t: 0, c: 0, p: [], o: [], sc: [], a: \"\", n: 0, L: 0, H: \"\", u: \"\", ok: [] };\r\n    },\r\n    rounds() {\r\n        return Math.max(1, Math.min(16, Math.floor(Number(rounds) || 4)));\r\n    },\r\n    drawMs() {\r\n        return Math.max(20, Math.min(300, Math.floor(Number(drawSeconds) || 120))) * 1000;\r\n    },\r\n    hintMs() {\r\n        const value = Number(hintSeconds);\r\n        return Math.max(0, Math.min(180, Math.floor(Number.isFinite(value) ? value : 30))) * 1000;\r\n    },\r\n    showMs() {\r\n        return Math.max(3, Math.min(60, Math.floor(Number(showSeconds) || 10))) * 1000;\r\n    },\r\n    countMs() {\r\n        return Math.max(3, Math.min(30, Math.floor(Number(countSeconds) || 10))) * 1000;\r\n    },\r\n};\r\n\r\nconst Room = {\r\n    me() {\r\n        const self = LSCharacter.self();\r\n        return self ? self.member : 0;\r\n    },\r\n    person(member) {\r\n        return LSCharacter.get(member);\r\n    },\r\n    nameOf(member) {\r\n        const person = this.person(member);\r\n        if (!person) return String(member || \"\");\r\n        return person.nickname || person.name || String(member);\r\n    },\r\n    colorOf(member) {\r\n        const person = this.person(member);\r\n        return this.lift(person && person.labelColor ? person.labelColor : \"White\");\r\n    },\r\n    lift(color) {\r\n        const rgb = this.rgbOf(color);\r\n        if (!rgb) return \"#f4f1ea\";\r\n        return \"#\" + this.hex2(Math.round(rgb[0] + (255 - rgb[0]) * 0.5))\r\n            + this.hex2(Math.round(rgb[1] + (255 - rgb[1]) * 0.5))\r\n            + this.hex2(Math.round(rgb[2] + (255 - rgb[2]) * 0.5));\r\n    },\r\n    hex2(value) {\r\n        const text = Math.max(0, Math.min(255, value)).toString(16);\r\n        return text.length < 2 ? \"0\" + text : text;\r\n    },\r\n    rgbOf(color) {\r\n        const raw = String(color || \"\").trim();\r\n        const named = {\r\n            White: [255, 255, 255], Black: [20, 20, 20], Grey: [128, 128, 128], Gray: [128, 128, 128],\r\n            Red: [220, 48, 48], Pink: [232, 120, 168], Purple: [150, 80, 200], Blue: [48, 96, 220],\r\n            Cyan: [40, 180, 200], Green: [48, 160, 72], Yellow: [220, 190, 40], Orange: [230, 140, 40],\r\n            Brown: [140, 90, 48], Default: [236, 232, 225],\r\n        };\r\n        if (named[raw]) return named[raw];\r\n        const hex = raw.charAt(0) === \"#\" ? raw.slice(1) : \"\";\r\n        if (hex.length === 3) {\r\n            return [parseInt(hex.charAt(0) + hex.charAt(0), 16), parseInt(hex.charAt(1) + hex.charAt(1), 16), parseInt(hex.charAt(2) + hex.charAt(2), 16)];\r\n        }\r\n        if (hex.length >= 6) {\r\n            return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];\r\n        }\r\n        return null;\r\n    },\r\n    ready(member) {\r\n        return LSCharacter.online(member) && LSCharacter.dataReady(member);\r\n    },\r\n    say(text) {\r\n        LSChatRoom.sendAction(text);\r\n    },\r\n};\r\n\r\nconst Store = {\r\n    asObj(value) {\r\n        return value && typeof value === \"object\" ? value : null;\r\n    },\r\n    mine() {\r\n        return this.asObj(LSPlayer.getData(Content.key));\r\n    },\r\n    of(member) {\r\n        if (member === Room.me()) return this.mine();\r\n        return this.asObj(LSCharacter.getData(member, Content.key));\r\n    },\r\n    save(next) {\r\n        return LSPlayer.setData(Content.key, next);\r\n    },\r\n    host() {\r\n        const id = Lobby.hostId();\r\n        let game = null;\r\n        if (id) game = id === Room.me() ? this.asObj(LSPlayer.getData(Content.hostKey)) : this.asObj(LSCharacter.getData(id, Content.hostKey));\r\n        return game;\r\n    },\r\n    saveHost(next) {\r\n        return LSPlayer.setData(Content.hostKey, next);\r\n    },\r\n    localInk() {\r\n        return this.asObj(LSPlayer.getLocal(\"ink\"));\r\n    },\r\n    saveInk(next) {\r\n        LSPlayer.setLocal(\"ink\", next);\r\n    },\r\n    seated() {\r\n        const mine = this.mine();\r\n        return Boolean(LSPlayer.getLocal(\"joined\") || (mine && mine.j));\r\n    },\r\n    joinLobby() {\r\n        if (LSPlayer.getLocal(\"left\")) return;\r\n        LSPlayer.setLocal(\"joined\", 1);\r\n        const mine = this.mine();\r\n        if (mine && mine.j) return;\r\n        if (LSPlayer.getData(Content.inkKey) != null) LSPlayer.deleteData(Content.inkKey);\r\n        this.save({ j: 1, rd: 0, pl: 0, sc: 0, ok: 0, gs: \"\", vt: 0, tx: \"\" });\r\n    },\r\n    holdSeat() {\r\n        if (LSPlayer.getLocal(\"left\") || LSPlayer.getLocal(\"joined\")) return;\r\n        const people = LSCharacter.list();\r\n        for (let i = 0; i < people.length; i++) {\r\n            if (!Room.ready(people[i].member)) return;\r\n        }\r\n        const game = Store.host();\r\n        if (game && game.s !== \"l\" && (game.p || []).indexOf(Room.me()) >= 0) {\r\n            LSPlayer.setLocal(\"joined\", 1);\r\n            return;\r\n        }\r\n        const mine = this.mine();\r\n        if (mine && mine.j) this.quit();\r\n    },\r\n    quit() {\r\n        LSPlayer.setLocal(\"left\", 1);\r\n        LSPlayer.deleteLocal(\"joined\");\r\n        LSPlayer.deleteData(Content.key);\r\n        if (LSPlayer.getData(Content.inkKey) != null) LSPlayer.deleteData(Content.inkKey);\r\n        LSPlayer.deleteLocal(\"ink\");\r\n    },\r\n    patch(fields) {\r\n        const mine = this.mine() || { j: 1, rd: 0, pl: 0, sc: 0, ok: 0, gs: \"\", vt: 0, tx: \"\" };\r\n        for (const key in fields) mine[key] = fields[key];\r\n        this.save(mine);\r\n    },\r\n};\r\n\r\n// 本机每个节点最多 32 个 local 键，新键写不进会静默失败（画笔颜色、笔迹都会丢）。\r\n// 各种\"同一回合只发一次 / 1 秒内只发一次\"的节流合成一个键，每项存 [回合, 时间]。\r\nconst Gate = {\r\n    all() {\r\n        return Store.asObj(LSPlayer.getLocal(\"gate\")) || {};\r\n    },\r\n    /** every 毫秒内同一回合只放行一次；every 为 0 时同一回合只放行一次。 */\r\n    pass(kind, turn, now, every) {\r\n        const all = this.all();\r\n        const last = all[kind];\r\n        if (Array.isArray(last) && last[0] === turn && (!every || now - Number(last[1] || 0) < every)) return false;\r\n        all[kind] = [turn, now];\r\n        LSPlayer.setLocal(\"gate\", all);\r\n        return true;\r\n    },\r\n    clear(kind) {\r\n        const all = this.all();\r\n        if (!(kind in all)) return;\r\n        delete all[kind];\r\n        LSPlayer.setLocal(\"gate\", all);\r\n    },\r\n    reset() {\r\n        LSPlayer.deleteLocal(\"gate\");\r\n    },\r\n};\r\n\r\nconst Lobby = {\r\n    members() {\r\n        const list = [];\r\n        const people = LSCharacter.list();\r\n        for (let i = 0; i < people.length; i++) {\r\n            const member = people[i].member;\r\n            if (!Room.ready(member)) continue;\r\n            if (list.indexOf(member) >= 0) continue;\r\n            const data = Store.of(member);\r\n            if (data && data.j) list.push(member);\r\n        }\r\n        return list;\r\n    },\r\n    hostId() {\r\n        const list = this.members();\r\n        let host = 0;\r\n        for (let i = 0; i < list.length; i++) {\r\n            if (!host || list[i] < host) host = list[i];\r\n        }\r\n        return host;\r\n    },\r\n    nextHost(except) {\r\n        const list = this.members();\r\n        let host = 0;\r\n        for (let i = 0; i < list.length; i++) {\r\n            if (list[i] === except) continue;\r\n            if (!host || list[i] < host) host = list[i];\r\n        }\r\n        return host;\r\n    },\r\n    amHost() {\r\n        return this.hostId() === Room.me();\r\n    },\r\n    enter() {\r\n        const game = Store.host();\r\n        const playing = game && (game.s === \"d\" || game.s === \"v\");\r\n        if (playing && (game.p || []).indexOf(Room.me()) < 0 && (game.p || []).length >= Content.maxPlay) {\r\n            LSUi.toast(\"正式玩家已满\");\r\n            return;\r\n        }\r\n        Store.joinLobby();\r\n    },\r\n    ready() {\r\n        if (!Store.seated()) return;\r\n        Store.joinLobby();\r\n        const mine = Store.mine();\r\n        const game = Store.host();\r\n        if (!mine) return;\r\n        if (game && game.s !== \"l\") return;\r\n        Store.patch({ rd: mine.rd ? 0 : 1 });\r\n    },\r\n};\r\n\r\nconst Pack = {\r\n    alph: \"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_\",\r\n    rdpEps: 1.4,\r\n    liveGap: 3,\r\n    enc(n) {\r\n        return this.alph.charAt(Math.max(0, Math.min(63, n)));\r\n    },\r\n    dec(ch) {\r\n        const at = this.alph.indexOf(ch);\r\n        return at < 0 ? 0 : at;\r\n    },\r\n    clamp(v) {\r\n        return Math.max(0, Math.min(511, Math.round(Number(v) || 0)));\r\n    },\r\n    clean(points) {\r\n        const out = [];\r\n        for (let i = 0; i < points.length; i++) {\r\n            const point = { x: this.clamp(points[i].x), y: this.clamp(points[i].y) };\r\n            const last = out[out.length - 1];\r\n            if (last && last.x === point.x && last.y === point.y) continue;\r\n            out.push(point);\r\n        }\r\n        return out;\r\n    },\r\n    distToSeg(point, start, end) {\r\n        const dx = end.x - start.x;\r\n        const dy = end.y - start.y;\r\n        const len2 = dx * dx + dy * dy;\r\n        if (!len2) {\r\n            const ox = point.x - start.x;\r\n            const oy = point.y - start.y;\r\n            return Math.sqrt(ox * ox + oy * oy);\r\n        }\r\n        let t = ((point.x - start.x) * dx + (point.y - start.y) * dy) / len2;\r\n        if (t < 0) t = 0;\r\n        if (t > 1) t = 1;\r\n        const px = point.x - (start.x + t * dx);\r\n        const py = point.y - (start.y + t * dy);\r\n        return Math.sqrt(px * px + py * py);\r\n    },\r\n    rdp(points, eps) {\r\n        if (points.length <= 2) return points.slice();\r\n        const keep = [];\r\n        for (let i = 0; i < points.length; i++) keep[i] = false;\r\n        keep[0] = true;\r\n        keep[points.length - 1] = true;\r\n        const stack = [[0, points.length - 1]];\r\n        while (stack.length) {\r\n            const span = stack.pop();\r\n            const from = span[0];\r\n            const to = span[1];\r\n            let best = 0;\r\n            let at = -1;\r\n            for (let i = from + 1; i < to; i++) {\r\n                const dist = this.distToSeg(points[i], points[from], points[to]);\r\n                if (dist > best) {\r\n                    best = dist;\r\n                    at = i;\r\n                }\r\n            }\r\n            if (at >= 0 && best > eps) {\r\n                keep[at] = true;\r\n                stack.push([from, at], [at, to]);\r\n            }\r\n        }\r\n        const out = [];\r\n        for (let i = 0; i < points.length; i++) {\r\n            if (keep[i]) out.push(points[i]);\r\n        }\r\n        return out;\r\n    },\r\n    thinLive(points, gap) {\r\n        if (!points.length) return [];\r\n        const out = [points[0]];\r\n        const min2 = gap * gap;\r\n        for (let i = 1; i < points.length; i++) {\r\n            const last = out[out.length - 1];\r\n            const dx = points[i].x - last.x;\r\n            const dy = points[i].y - last.y;\r\n            if (dx * dx + dy * dy >= min2) out.push(points[i]);\r\n        }\r\n        const end = points[points.length - 1];\r\n        const last = out[out.length - 1];\r\n        if (end.x !== last.x || end.y !== last.y) out.push(end);\r\n        return out;\r\n    },\r\n    zigzag(n) {\r\n        return n < 0 ? (-n) * 2 - 1 : n * 2;\r\n    },\r\n    unzigzag(n) {\r\n        return (n & 1) ? -((n + 1) >> 1) : (n >> 1);\r\n    },\r\n    encVar(n) {\r\n        let value = Math.max(0, Math.floor(Number(n) || 0));\r\n        let out = \"\";\r\n        while (value >= 32) {\r\n            out += this.enc((value & 31) | 32);\r\n            value = value >> 5;\r\n        }\r\n        return out + this.enc(value);\r\n    },\r\n    decVar(text, at) {\r\n        let value = 0;\r\n        let shift = 0;\r\n        let next = at;\r\n        while (next < text.length) {\r\n            const chunk = this.dec(text.charAt(next));\r\n            next += 1;\r\n            value |= (chunk & 31) << shift;\r\n            if ((chunk & 32) === 0) return { value: value, next: next };\r\n            shift += 5;\r\n            if (shift > 20) break;\r\n        }\r\n        return null;\r\n    },\r\n    simplify(points, mode) {\r\n        const clean = this.clean(points);\r\n        if (mode === \"rdp\") return this.rdp(clean, this.rdpEps);\r\n        if (mode === \"live\") return this.thinLive(clean, this.liveGap);\r\n        return clean;\r\n    },\r\n    compress(color, points, mode) {\r\n        const slim = this.simplify(points || [], mode || \"raw\");\r\n        if (!slim.length) return \"\";\r\n        let out = this.enc(color) + this.encVar(slim[0].x) + this.encVar(slim[0].y);\r\n        let px = slim[0].x;\r\n        let py = slim[0].y;\r\n        for (let i = 1; i < slim.length; i++) {\r\n            out += this.encVar(this.zigzag(slim[i].x - px)) + this.encVar(this.zigzag(slim[i].y - py));\r\n            px = slim[i].x;\r\n            py = slim[i].y;\r\n        }\r\n        return out;\r\n    },\r\n    unpackStroke(item) {\r\n        if (!item || item.length < 3) return null;\r\n        const color = this.dec(item.charAt(0));\r\n        let at = 1;\r\n        const startX = this.decVar(item, at);\r\n        if (!startX) return null;\r\n        at = startX.next;\r\n        const startY = this.decVar(item, at);\r\n        if (!startY) return null;\r\n        at = startY.next;\r\n        const points = [{ x: this.clamp(startX.value), y: this.clamp(startY.value) }];\r\n        let px = points[0].x;\r\n        let py = points[0].y;\r\n        while (at < item.length) {\r\n            const dx = this.decVar(item, at);\r\n            if (!dx) break;\r\n            at = dx.next;\r\n            const dy = this.decVar(item, at);\r\n            if (!dy) break;\r\n            at = dy.next;\r\n            px = this.clamp(px + this.unzigzag(dx.value));\r\n            py = this.clamp(py + this.unzigzag(dy.value));\r\n            points.push({ x: px, y: py });\r\n        }\r\n        return { color: color, points: points };\r\n    },\r\n    unpack(text) {\r\n        const strokes = [];\r\n        const parts = String(text || \"\").split(\";\");\r\n        for (let i = 0; i < parts.length; i++) {\r\n            const stroke = this.unpackStroke(parts[i]);\r\n            if (stroke && stroke.points.length) strokes.push(stroke);\r\n        }\r\n        return strokes;\r\n    },\r\n};\r\n\r\nconst Draw = {\r\n    ink() {\r\n        const index = Number(LSPlayer.getLocal(\"inkColor\"));\r\n        return index >= 0 && index < Content.colors.length ? index : 0;\r\n    },\r\n    useColor(index) {\r\n        if (index >= 0 && index < Content.colors.length) LSPlayer.setLocal(\"inkColor\", index);\r\n    },\r\n    canDraw() {\r\n        const game = Store.host();\r\n        return Boolean(game && game.s === \"d\" && game.d === Room.me());\r\n    },\r\n    loadLive() {\r\n        const text = String(LSPlayer.getLocal(\"live\") || \"\");\r\n        if (!text) return [];\r\n        if (text.indexOf(\",\") >= 0) {\r\n            const points = [];\r\n            const parts = text.split(\";\");\r\n            for (let i = 0; i < parts.length; i++) {\r\n                const nums = parts[i].split(\",\");\r\n                if (nums.length < 2) continue;\r\n                points.push({ x: Number(nums[0]) || 0, y: Number(nums[1]) || 0 });\r\n            }\r\n            return points;\r\n        }\r\n        const strokes = Pack.unpack(text);\r\n        return strokes.length ? strokes[0].points : [];\r\n    },\r\n    writeLivePacked(packed) {\r\n        const text = String(packed || \"\");\r\n        if (text.length > Content.slotChars) return false;\r\n        if (text) LSPlayer.setLocal(\"live\", text);\r\n        else LSPlayer.deleteLocal(\"live\");\r\n        return true;\r\n    },\r\n    saveLive(points) {\r\n        if (!points.length) {\r\n            this.clearLive();\r\n            return;\r\n        }\r\n        const raw = Pack.compress(this.ink(), points, \"raw\");\r\n        if (raw.length <= Content.slotChars && this.writeLivePacked(raw)) return;\r\n        let rest = points;\r\n        while (rest.length) {\r\n            const packed = Pack.compress(this.ink(), rest, \"raw\");\r\n            if (packed.length <= Content.slotChars && this.writeLivePacked(packed)) return;\r\n            const fit = this.fitLive(rest, \"rdp\");\r\n            const ink = this.inkState();\r\n            if (!this.placeStroke(ink, fit.packed)) {\r\n                LSUi.toast(\"笔迹已满，后续不再同步\");\r\n                this.writeLivePacked(Pack.compress(this.ink(), rest, \"raw\").slice(0, Content.slotChars));\r\n                return;\r\n            }\r\n            ink.live = \"\";\r\n            Store.saveInk(ink);\r\n            if (fit.rest.length >= rest.length) return;\r\n            rest = fit.rest;\r\n        }\r\n        this.clearLive();\r\n    },\r\n    clearLive() {\r\n        LSPlayer.deleteLocal(\"live\");\r\n    },\r\n    penColor() {\r\n        return Content.colors[this.ink()] || Content.colors[0];\r\n    },\r\n    drawTo(from, to) {\r\n        const color = this.penColor();\r\n        if (!from) LSUi.line(Content.board, to.x, to.y, to.x, to.y, color, Content.pen);\r\n        else LSUi.line(Content.board, from.x, from.y, to.x, to.y, color, Content.pen);\r\n    },\r\n    tipPoint() {\r\n        const raw = String(LSPlayer.getLocal(\"inkTip\") || \"\");\r\n        const nums = raw.split(\",\");\r\n        if (nums.length < 2) return null;\r\n        return { x: Number(nums[0]) || 0, y: Number(nums[1]) || 0 };\r\n    },\r\n    setTip(point) {\r\n        if (!point) LSPlayer.deleteLocal(\"inkTip\");\r\n        else LSPlayer.setLocal(\"inkTip\", point.x + \",\" + point.y);\r\n    },\r\n    points(value) {\r\n        if (!this.canDraw()) return;\r\n        const live = this.loadLive();\r\n        let tip = this.tipPoint();\r\n        const parts = value.split(\"|\");\r\n        for (let i = 0; i < parts.length; i++) {\r\n            const item = parts[i];\r\n            const phase = item.charAt(0);\r\n            const nums = item.slice(2).split(\",\");\r\n            const point = { x: Number(nums[0]) || 0, y: Number(nums[1]) || 0 };\r\n            if (phase === \"d\") {\r\n                if (live.length) {\r\n                    this.saveLive(live);\r\n                    this.finishStroke();\r\n                }\r\n                live.length = 0;\r\n                live.push(point);\r\n                tip = point;\r\n                LSPlayer.setLocal(\"inkAdd\", 0);\r\n                this.drawTo(null, point);\r\n            } else {\r\n                this.drawTo(tip || live[live.length - 1] || null, point);\r\n                tip = point;\r\n                const last = live[live.length - 1];\r\n                const dx = last ? point.x - last.x : Content.sampleGap;\r\n                const dy = last ? point.y - last.y : Content.sampleGap;\r\n                if (phase === \"m\" && dx * dx + dy * dy < Content.sampleGap * Content.sampleGap) continue;\r\n                live.push(point);\r\n            }\r\n            if (phase === \"u\") {\r\n                this.setTip(null);\r\n                this.saveLive(live);\r\n                this.finishStroke();\r\n                return;\r\n            }\r\n        }\r\n        this.setTip(tip);\r\n        this.saveLive(live);\r\n    },\r\n    inkState() {\r\n        const game = Store.host();\r\n        const ink = Store.localInk() || { n: game ? game.n : 0 };\r\n        if (game && ink.n !== game.n) {\r\n            ink.n = game.n;\r\n            ink.live = \"\";\r\n            for (let i = 0; i < 8; i++) ink[\"s\" + i] = \"\";\r\n        }\r\n        return ink;\r\n    },\r\n    placeStroke(ink, packed) {\r\n        if (!packed) return true;\r\n        for (let i = 0; i < 8; i++) {\r\n            const key = \"s\" + i;\r\n            const cur = typeof ink[key] === \"string\" ? ink[key] : \"\";\r\n            const next = cur ? cur + \";\" + packed : packed;\r\n            if (next.length <= Content.slotChars) {\r\n                const trial = { n: ink.n, live: ink.live };\r\n                for (let slot = 0; slot < 8; slot++) trial[\"s\" + slot] = ink[\"s\" + slot];\r\n                trial[key] = next;\r\n                if (this.inkText(trial).length > Content.inkChars) return false;\r\n                ink[key] = next;\r\n                return true;\r\n            }\r\n        }\r\n        return false;\r\n    },\r\n    fitSpan(points, limit, mode) {\r\n        let packed = Pack.compress(this.ink(), points, mode);\r\n        if (packed.length <= limit) return { packed: packed, rest: points };\r\n        let lo = 2;\r\n        let hi = points.length;\r\n        let best = 2;\r\n        while (lo <= hi) {\r\n            const mid = Math.floor((lo + hi) / 2);\r\n            const piece = Pack.compress(this.ink(), points.slice(0, mid), mode);\r\n            if (piece.length <= limit) {\r\n                best = mid;\r\n                lo = mid + 1;\r\n            } else hi = mid - 1;\r\n        }\r\n        return { packed: Pack.compress(this.ink(), points.slice(0, best), mode), rest: points.slice(best - 1) };\r\n    },\r\n    fitLive(points, mode) {\r\n        return this.fitSpan(points, Content.slotChars, mode || \"rdp\");\r\n    },\r\n    syncLive() {\r\n        if (!this.canDraw()) return;\r\n        const points = this.loadLive();\r\n        if (!points.length) return;\r\n        const now = LSEvent.time;\r\n        if (now - Number(LSPlayer.getLocal(\"inkSync\") || 0) < Content.inkMs) return;\r\n        const fit = this.fitLive(points, \"live\");\r\n        const ink = this.inkState();\r\n        if (fit.rest.length < points.length) {\r\n            if (!this.placeStroke(ink, Pack.compress(this.ink(), points.slice(0, points.length - fit.rest.length + 1), \"rdp\"))) {\r\n                LSUi.toast(\"笔迹已满，后续不再同步\");\r\n                return;\r\n            }\r\n            LSPlayer.setLocal(\"inkAdd\", Number(LSPlayer.getLocal(\"inkAdd\") || 0) + 1);\r\n            this.saveLive(fit.rest);\r\n        }\r\n        const live = Pack.compress(this.ink(), this.loadLive(), \"live\");\r\n        if (String(ink.live || \"\") === live && fit.rest.length === points.length) {\r\n            LSPlayer.setLocal(\"inkSync\", now);\r\n            return;\r\n        }\r\n        ink.live = live.length <= Content.slotChars ? live : live.slice(0, Content.slotChars);\r\n        if (this.inkText(ink).length > Content.inkChars) {\r\n            LSUi.toast(\"笔迹已满，后续不再同步\");\r\n            return;\r\n        }\r\n        Store.saveInk(ink);\r\n        LSPlayer.setLocal(\"inkSync\", now);\r\n        this.rememberInk(ink.n, this.inkText(ink), false);\r\n    },\r\n    finishStroke() {\r\n        const points = this.loadLive();\r\n        this.clearLive();\r\n        LSPlayer.deleteLocal(\"inkSync\");\r\n        if (!points.length) {\r\n            LSPlayer.deleteLocal(\"inkAdd\");\r\n            return;\r\n        }\r\n        const ink = this.inkState();\r\n        let rest = points;\r\n        let added = Number(LSPlayer.getLocal(\"inkAdd\") || 0);\r\n        while (rest.length) {\r\n            const fit = this.fitLive(rest, \"rdp\");\r\n            if (!this.placeStroke(ink, fit.packed)) {\r\n                LSUi.toast(\"笔迹已满，后续不再同步\");\r\n                break;\r\n            }\r\n            added += 1;\r\n            if (fit.rest.length >= rest.length) break;\r\n            rest = fit.rest;\r\n            if (rest.length < 2) break;\r\n        }\r\n        ink.live = \"\";\r\n        Store.saveInk(ink);\r\n        this.rememberInk(ink.n, this.inkText(ink), false);\r\n        if (added) this.pushHist(added);\r\n        LSPlayer.deleteLocal(\"inkAdd\");\r\n    },\r\n    hist() {\r\n        const text = String(LSPlayer.getLocal(\"inkHist\") || \"\");\r\n        return text ? text.split(\",\") : [];\r\n    },\r\n    pushHist(count) {\r\n        const list = this.hist();\r\n        list.push(String(count));\r\n        LSPlayer.setLocal(\"inkHist\", list.join(\",\"));\r\n    },\r\n    popHist() {\r\n        const list = this.hist();\r\n        const last = list.length ? Math.max(0, Math.floor(Number(list.pop()) || 0)) : 0;\r\n        if (list.length) LSPlayer.setLocal(\"inkHist\", list.join(\",\"));\r\n        else LSPlayer.deleteLocal(\"inkHist\");\r\n        return last;\r\n    },\r\n    hasInk() {\r\n        if (this.loadLive().length) return true;\r\n        if (Number(LSPlayer.getLocal(\"inkAdd\") || 0) > 0) return true;\r\n        if (this.hist().length) return true;\r\n        const ink = Store.localInk();\r\n        return Boolean(ink && this.inkText(ink));\r\n    },\r\n    dropPieces(count) {\r\n        const ink = this.inkState();\r\n        let text = \"\";\r\n        for (let i = 0; i < 8; i++) {\r\n            const part = ink[\"s\" + i];\r\n            if (typeof part === \"string\" && part) text += (text ? \";\" : \"\") + part;\r\n        }\r\n        const strokes = Pack.unpack(text);\r\n        const keep = Math.max(0, strokes.length - Math.max(0, count));\r\n        ink.live = \"\";\r\n        for (let i = 0; i < 8; i++) ink[\"s\" + i] = \"\";\r\n        for (let i = 0; i < keep; i++) {\r\n            this.placeStroke(ink, Pack.compress(strokes[i].color, strokes[i].points, \"rdp\"));\r\n        }\r\n        Store.saveInk(ink);\r\n        this.rememberInk(ink.n, this.inkText(ink), false);\r\n    },\r\n    undo() {\r\n        if (!this.canDraw()) return;\r\n        const live = this.loadLive().length > 0;\r\n        const placing = Number(LSPlayer.getLocal(\"inkAdd\") || 0);\r\n        if (live || placing) {\r\n            this.clearLive();\r\n            this.setTip(null);\r\n            if (placing) this.dropPieces(placing);\r\n            else {\r\n                const ink = this.inkState();\r\n                ink.live = \"\";\r\n                Store.saveInk(ink);\r\n                this.rememberInk(ink.n, this.inkText(ink), false);\r\n            }\r\n            LSPlayer.deleteLocal(\"inkAdd\");\r\n            this.repaint();\r\n            return;\r\n        }\r\n        const count = this.popHist();\r\n        if (!count && !this.hasInk()) return;\r\n        this.dropPieces(count || 1);\r\n        this.repaint();\r\n    },\r\n    repaint() {\r\n        LSUi.clearCanvas(Content.board);\r\n        LSPlayer.deleteLocal(\"inkLast\");\r\n        LSPlayer.deleteLocal(\"inkAt\");\r\n        this.replay();\r\n    },\r\n    inkText(ink) {\r\n        if (!ink) return \"\";\r\n        let text = \"\";\r\n        for (let i = 0; i < 8; i++) {\r\n            const part = ink[\"s\" + i];\r\n            if (typeof part === \"string\" && part) text += (text ? \";\" : \"\") + part;\r\n        }\r\n        if (typeof ink.live === \"string\" && ink.live) text += (text ? \";\" : \"\") + ink.live;\r\n        return text;\r\n    },\r\n    clearInk(turn) {\r\n        const ink = { n: turn || 0, live: \"\" };\r\n        for (let i = 0; i < 8; i++) ink[\"s\" + i] = \"\";\r\n        Store.saveInk(ink);\r\n        LSPlayer.deleteLocal(\"inkSync\");\r\n        LSPlayer.deleteLocal(\"inkHist\");\r\n        LSPlayer.deleteLocal(\"inkAdd\");\r\n        this.rememberInk(turn, \"\", false);\r\n    },\r\n    packInk(turn, text) {\r\n        return String(turn || 0) + \"\\n\" + String(text || \"\");\r\n    },\r\n    unpackInk(packed) {\r\n        const raw = String(packed || \"\");\r\n        const split = raw.indexOf(\"\\n\");\r\n        if (split < 0) return { n: 0, text: \"\" };\r\n        return { n: Math.floor(Number(raw.slice(0, split)) || 0), text: raw.slice(split + 1) };\r\n    },\r\n    pushInk() {\r\n        const game = Store.host();\r\n        if (!game || (game.s !== \"d\" && game.s !== \"v\") || game.d !== Room.me()) return;\r\n        const ink = Store.localInk();\r\n        const text = ink && ink.n === game.n ? this.inkText(ink) : \"\";\r\n        LSPlayer.setBigData(\"ink\", this.packInk(game.n, text));\r\n    },\r\n    takeInk(member, key, text) {\r\n        const game = Store.host();\r\n        if (!game || key !== \"ink\" || member !== game.d || member === Room.me()) return;\r\n        const got = this.unpackInk(text);\r\n        if (got.n !== game.n) return;\r\n        this.replay();\r\n    },\r\n    clearBoard() {\r\n        LSPlayer.deleteLocal(\"inkLast\");\r\n        LSPlayer.deleteLocal(\"inkAt\");\r\n        LSPlayer.deleteLocal(\"inkPaint\");\r\n        LSPlayer.deleteLocal(\"inkTip\");\r\n        this.clearPrev();\r\n        this.clearLive();\r\n        LSPlayer.deleteLocal(\"ink\");\r\n        LSPlayer.deleteLocal(\"inkHist\");\r\n        LSPlayer.deleteLocal(\"inkAdd\");\r\n        LSPlayer.deleteBigData(\"ink\");\r\n        LSUi.clearCanvas(Content.board);\r\n    },\r\n    inkMark(turn, text) {\r\n        const source = String(turn || 0) + \":\" + String(text || \"\");\r\n        let hash = 5381;\r\n        for (let i = 0; i < source.length; i++) hash = ((hash << 5) + hash + source.charCodeAt(i)) | 0;\r\n        return String(hash) + \":\" + source.length;\r\n    },\r\n    loadPrev() {\r\n        return String(LSPlayer.getLocal(\"pv\") || \"\");\r\n    },\r\n    savePrev(text) {\r\n        const rest = String(text || \"\");\r\n        if (rest) LSPlayer.setLocal(\"pv\", rest.slice(0, Content.slotChars));\r\n        else LSPlayer.deleteLocal(\"pv\");\r\n    },\r\n    clearPrev() {\r\n        LSPlayer.deleteLocal(\"pv\");\r\n    },\r\n    rememberInk(turn, text, keepPrev) {\r\n        if (keepPrev) this.savePrev(text);\r\n        else this.clearPrev();\r\n        LSPlayer.setLocal(\"inkLast\", this.inkMark(turn, text));\r\n        LSPlayer.deleteLocal(\"inkAt\");\r\n        LSPlayer.deleteLocal(\"inkPaint\");\r\n    },\r\n    dropIdle() {\r\n        this.clearLive();\r\n        LSPlayer.deleteLocal(\"word\");\r\n        LSPlayer.deleteLocal(\"wordN\");\r\n        LSPlayer.deleteLocal(\"hinted\");\r\n        LSPlayer.deleteLocal(\"hintText\");\r\n        LSPlayer.deleteLocal(\"inkSync\");\r\n        LSPlayer.deleteLocal(\"inkHist\");\r\n        LSPlayer.deleteLocal(\"inkAdd\");\r\n        Gate.reset();\r\n    },\r\n    paintAll(text) {\r\n        const strokes = Pack.unpack(text);\r\n        let at = Math.max(0, Math.floor(Number(LSPlayer.getLocal(\"inkAt\") || 0)));\r\n        if (!at) LSUi.clearCanvas(Content.board);\r\n        let lines = 0;\r\n        while (at < strokes.length && lines < 160) {\r\n            this.drawStroke(strokes[at], 1);\r\n            lines += Math.max(1, strokes[at].points.length);\r\n            at += 1;\r\n        }\r\n        if (at < strokes.length) {\r\n            LSPlayer.setLocal(\"inkAt\", at);\r\n            return false;\r\n        }\r\n        LSPlayer.deleteLocal(\"inkAt\");\r\n        return true;\r\n    },\r\n    replay() {\r\n        const game = Store.host();\r\n        if (!game || (game.s !== \"d\" && game.s !== \"v\")) return;\r\n        let text = \"\";\r\n        if (game.d === Room.me()) {\r\n            const ink = Store.localInk();\r\n            text = ink && ink.n === game.n ? this.inkText(ink) : \"\";\r\n        } else {\r\n            const got = this.unpackInk(LSCharacter.getBigData(game.d, \"ink\"));\r\n            text = got.n === game.n ? got.text : \"\";\r\n        }\r\n        const mark = this.inkMark(game.n, text);\r\n        if (LSPlayer.getLocal(\"inkLast\") === mark && !LSPlayer.getLocal(\"inkAt\")) return;\r\n        if (game.d === Room.me()) {\r\n            if (LSPlayer.getLocal(\"live\")) return;\r\n            if (!LSPlayer.getLocal(\"inkLast\")) {\r\n                if (!this.paintAll(text)) return;\r\n            }\r\n            this.rememberInk(game.n, text, false);\r\n            return;\r\n        }\r\n        const prev = this.loadPrev();\r\n        if (!LSPlayer.getLocal(\"inkAt\") && this.drawDelta(prev, text)) {\r\n            this.rememberInk(game.n, text, true);\r\n            return;\r\n        }\r\n        if (String(LSPlayer.getLocal(\"inkPaint\") || \"\") !== mark) {\r\n            LSPlayer.setLocal(\"inkPaint\", mark);\r\n            LSPlayer.setLocal(\"inkAt\", 0);\r\n        }\r\n        if (!this.paintAll(text)) return;\r\n        LSPlayer.deleteLocal(\"inkPaint\");\r\n        this.rememberInk(game.n, text, true);\r\n    },\r\n    sameStroke(left, right) {\r\n        if (!left || !right || left.color !== right.color || left.points.length !== right.points.length) return false;\r\n        for (let i = 0; i < left.points.length; i++) {\r\n            if (left.points[i].x !== right.points[i].x || left.points[i].y !== right.points[i].y) return false;\r\n        }\r\n        return true;\r\n    },\r\n    drawStroke(stroke, from) {\r\n        const color = Content.colors[stroke.color] || Content.colors[0];\r\n        if (stroke.points.length === 1) {\r\n            const dot = stroke.points[0];\r\n            LSUi.line(Content.board, dot.x, dot.y, dot.x, dot.y, color, Content.pen);\r\n            return;\r\n        }\r\n        const flat = [];\r\n        for (let p = Math.max(1, from || 1) - 1; p < stroke.points.length; p++) flat.push(stroke.points[p].x, stroke.points[p].y);\r\n        LSUi.lines(Content.board, flat, color, Content.pen);\r\n    },\r\n    drawDelta(before, after) {\r\n        const prev = Pack.unpack(before);\r\n        const next = Pack.unpack(after);\r\n        if (!next.length || next.length < prev.length) return false;\r\n        const shared = prev.length ? prev.length - 1 : 0;\r\n        for (let i = 0; i < shared; i++) {\r\n            if (!this.sameStroke(prev[i], next[i])) return false;\r\n        }\r\n        if (prev.length) {\r\n            const oldLast = prev[prev.length - 1];\r\n            const newLast = next[prev.length - 1];\r\n            if (!oldLast || !newLast || oldLast.color !== newLast.color) return false;\r\n            let grow = newLast.points.length >= oldLast.points.length;\r\n            for (let i = 0; grow && i < oldLast.points.length; i++) {\r\n                if (oldLast.points[i].x !== newLast.points[i].x || oldLast.points[i].y !== newLast.points[i].y) grow = false;\r\n            }\r\n            if (grow) this.drawStroke(newLast, oldLast.points.length);\r\n            else {\r\n                // 实时笔画收笔后换成抽稀版，起点相同就直接叠画，不整张重画。\r\n                const a = oldLast.points[0];\r\n                const b = newLast.points[0];\r\n                if (a.x !== b.x || a.y !== b.y) return false;\r\n                this.drawStroke(newLast, 1);\r\n            }\r\n        }\r\n        for (let i = prev.length; i < next.length; i++) this.drawStroke(next[i], 1);\r\n        return true;\r\n    },\r\n    resetLocal() {\r\n        this.clearBoard();\r\n        LSPlayer.deleteLocal(\"word\");\r\n    },\r\n};\r\n\r\nconst Logic = {\r\n    norm(text) {\r\n        return String(text || \"\").replace(/\\s+/g, \"\").toLowerCase();\r\n    },\r\n    hint(word) {\r\n        const text = String(word || \"\");\r\n        let out = \"\";\r\n        for (let i = 0; i < text.length; i++) out += (out ? \" \" : \"\") + \"_\";\r\n        return out || \"_\";\r\n    },\r\n    scoreGuess(order) {\r\n        if (order <= 1) return 5;\r\n        if (order === 2) return 4;\r\n        if (order === 3) return 3;\r\n        return 2;\r\n    },\r\n    scoreDraw(ok, total) {\r\n        if (!total || !ok) return 0;\r\n        if (ok >= total) return 5;\r\n        if (ok * 2 >= total) return 4;\r\n        return 3;\r\n    },\r\n};\r\n\r\nconst Match = {\r\n    live() {\r\n        if (LSPlayer.getLocal(\"left\")) return false;\r\n        if (LSPlayer.getLocal(\"joined\")) return true;\r\n        if (LSUi.shown(Content.ui)) return true;\r\n        const mine = Store.mine();\r\n        return Boolean(mine && mine.j);\r\n    },\r\n    tick() {\r\n        this.adopt();\r\n        const game = Store.host();\r\n        if (game && !LSPlayer.getLocal(\"left\")) LSPlayer.setLocal(\"snap\", game);\r\n        this.resetIfLobby(game);\r\n        this.syncPlay(game);\r\n        this.waitGuess();\r\n        this.pickWord(game);\r\n        this.revealHint(game);\r\n        this.tryAnnounce(game);\r\n        if (Lobby.amHost()) this.hostTick(game);\r\n    },\r\n    adopt() {\r\n        if (!Lobby.amHost() || Store.host()) return;\r\n        const snap = LSPlayer.getLocal(\"snap\");\r\n        if (!snap || typeof snap !== \"object\" || !snap.s) return;\r\n        Store.saveHost(snap);\r\n        if (snap.s !== \"l\") this.dropGone(snap);\r\n    },\r\n    amDrawer(game) {\r\n        return Boolean(game && game.d === Room.me());\r\n    },\r\n    inPlay(game) {\r\n        return Boolean(game && (game.p || []).indexOf(Room.me()) >= 0);\r\n    },\r\n    pickWord(game) {\r\n        if (!game || game.s !== \"d\" || !this.amDrawer(game)) return;\r\n        if (LSPlayer.getLocal(\"wordN\") === game.n && LSPlayer.getLocal(\"word\")) {\r\n            if (!game.L) this.publishLen(game);\r\n            return;\r\n        }\r\n        if (game.L) {\r\n            this.lostWord(game);\r\n            return;\r\n        }\r\n        const pool = Content.unusedWords(game);\r\n        const word = pool[Math.floor(Math.random() * pool.length)];\r\n        LSPlayer.setLocal(\"word\", word);\r\n        LSPlayer.setLocal(\"wordN\", game.n);\r\n        LSPlayer.deleteLocal(\"hinted\");\r\n        Gate.clear(\"a\");\r\n        this.publishLen(game);\r\n    },\r\n    publishLen(game) {\r\n        const word = String(LSPlayer.getLocal(\"word\") || \"\");\r\n        if (!word || !game) return;\r\n        if (Lobby.amHost()) {\r\n            if (!game.L) Store.saveHost(this.copyHost(game, { L: word.length }));\r\n            return;\r\n        }\r\n        const host = Lobby.hostId();\r\n        if (!host || !Gate.pass(\"L\", game.n, LSEvent.time, 1000)) return;\r\n        LSChatRoom.sendMessage(host, { k: \"L\", n: game.n, L: word.length });\r\n    },\r\n    takeLen(member, params) {\r\n        if (!Lobby.amHost()) return;\r\n        const game = Store.host();\r\n        if (!game || game.s !== \"d\" || member !== game.d || game.L) return;\r\n        if (params.n !== game.n) return;\r\n        const len = Math.floor(Number(params.L) || 0);\r\n        if (len < 1 || len > 40) return;\r\n        Store.saveHost(this.copyHost(game, { L: len }));\r\n    },\r\n    syncPlay(game) {\r\n        const mine = Store.mine();\r\n        if (!mine || !game || game.s === \"l\") return;\r\n        if (game.n && game.n !== LSPlayer.getLocal(\"turn\")) {\r\n            Store.patch({ gs: \"\", vt: 0 });\r\n            LSPlayer.setLocal(\"turn\", game.n);\r\n            LSPlayer.deleteLocal(\"guessText\");\r\n            LSPlayer.deleteLocal(\"pending\");\r\n            LSPlayer.deleteLocal(\"pendingAt\");\r\n            Gate.reset();\r\n            Draw.clearBoard();\r\n            if (game.s === \"d\" && game.d === Room.me()) Draw.clearInk(game.n);\r\n            else Draw.dropIdle();\r\n            LSPlayer.deleteBigData(\"ink\");\r\n        }\r\n        if (game.s === \"r\" && mine.rd) Store.patch({ rd: 0 });\r\n    },\r\n    resetIfLobby(game) {\r\n        const mine = Store.mine();\r\n        if (!mine || !game) return;\r\n        if (game.s !== \"l\") {\r\n            LSPlayer.deleteLocal(\"lobbyClean\");\r\n            return;\r\n        }\r\n        if (LSPlayer.getLocal(\"lobbyClean\")) return;\r\n        Store.patch({ rd: 0, pl: 0, sc: 0, ok: 0, gs: \"\", vt: 0, tx: \"\" });\r\n        LSPlayer.setLocal(\"lobbyClean\", 1);\r\n        Draw.resetLocal();\r\n    },\r\n    hostTick(game) {\r\n        const now = LSEvent.time;\r\n        const members = Lobby.members();\r\n        if (!game) {\r\n            Store.saveHost(Content.emptyHost());\r\n            return;\r\n        }\r\n        if (game.s === \"l\") {\r\n            this.lobbyTick(game, members, now);\r\n            return;\r\n        }\r\n        this.dropGone(game);\r\n        game = Store.host() || game;\r\n        if (game.s === \"d\" || game.s === \"v\") this.acceptJoin(game);\r\n        game = Store.host() || game;\r\n        if (game.s === \"d\") {\r\n            if (this.allGuessed(game) || now >= game.t) this.endDraw(game, now);\r\n            return;\r\n        }\r\n        if (game.s === \"v\" && now >= game.t) this.afterShow(game, now);\r\n        if (game.s === \"r\" && now >= game.t) this.backLobby();\r\n    },\r\n    lobbyTick(game, members, now) {\r\n        let ready = 0;\r\n        for (let i = 0; i < members.length; i++) {\r\n            const data = members[i] === Room.me() ? Store.mine() : Store.of(members[i]);\r\n            if (data && data.rd) ready += 1;\r\n        }\r\n        if (members.length < 2) {\r\n            if (game.c) Store.saveHost(this.copyHost(game, { c: 0 }));\r\n            return;\r\n        }\r\n        if (ready === members.length) {\r\n            this.startGame(members, now);\r\n            return;\r\n        }\r\n        if (ready > members.length / 2) {\r\n            if (!game.c) Store.saveHost(this.copyHost(game, { c: now + Content.countMs() }));\r\n            else if (now >= game.c) this.startGame(this.readyMembers(members), now);\r\n            return;\r\n        }\r\n        if (game.c) Store.saveHost(this.copyHost(game, { c: 0 }));\r\n    },\r\n    readyMembers(members) {\r\n        const list = [];\r\n        for (let i = 0; i < members.length; i++) {\r\n            const data = members[i] === Room.me() ? Store.mine() : Store.of(members[i]);\r\n            if (data && data.rd) list.push(members[i]);\r\n        }\r\n        return list;\r\n    },\r\n    startGame(players, now) {\r\n        if (players.length < 2) return;\r\n        const order = players.slice(0, Content.maxPlay);\r\n        const scores = [];\r\n        for (let i = 0; i < order.length; i++) scores.push(0);\r\n        const next = { s: \"d\", r: 1, i: 0, d: order[0], t: 0, c: 0, p: order, o: order.slice(), sc: scores, a: \"\", n: 1, L: 0, H: \"\", u: \"\", ok: [] };\r\n        this.beginTurn(next, now);\r\n    },\r\n    beginTurn(game, now) {\r\n        game.s = \"d\";\r\n        game.d = game.o[game.i] || 0;\r\n        game.t = now + Content.drawMs();\r\n        game.a = \"\";\r\n        game.L = 0;\r\n        game.H = \"\";\r\n        game.ok = [];\r\n        game.n = (game.n || 0) + 1;\r\n        Store.saveHost(game);\r\n        Draw.resetLocal();\r\n        LSPlayer.deleteLocal(\"word\");\r\n        LSPlayer.deleteLocal(\"wordN\");\r\n        LSPlayer.deleteLocal(\"hintText\");\r\n        Gate.clear(\"z\");\r\n        if (game.d === Room.me()) {\r\n            this.pickWord(Store.host() || game);\r\n            Draw.clearInk(game.n);\r\n        }\r\n    },\r\n    acceptJoin(game) {\r\n        const people = LSCharacter.list();\r\n        let dirty = false;\r\n        const players = (game.p || []).slice();\r\n        const order = (game.o || []).slice();\r\n        const scores = (game.sc || []).slice();\r\n        for (let i = 0; i < people.length; i++) {\r\n            const member = people[i].member;\r\n            const data = Store.of(member);\r\n            if (!data || !data.j) continue;\r\n            if (players.indexOf(member) >= 0) continue;\r\n            if (players.length >= Content.maxPlay) continue;\r\n            players.push(member);\r\n            order.push(member);\r\n            scores.push(data.sc || 0);\r\n            dirty = true;\r\n        }\r\n        if (!dirty) return;\r\n        Store.saveHost(this.copyHost(game, { p: players, o: order, sc: scores }));\r\n    },\r\n    allGuessed(game) {\r\n        const players = game.p || [];\r\n        let need = 0;\r\n        let ok = 0;\r\n        for (let i = 0; i < players.length; i++) {\r\n            if (players[i] === game.d) continue;\r\n            need += 1;\r\n            if ((game.ok || []).indexOf(players[i]) >= 0) ok += 1;\r\n        }\r\n        return need > 0 && ok === need;\r\n    },\r\n    endDraw(game, now) {\r\n        if (game.a) {\r\n            this.openShow(game, now, game.a);\r\n            return;\r\n        }\r\n        if (this.amDrawer(game)) {\r\n            this.announceWord(Lobby.hostId());\r\n            return;\r\n        }\r\n        if (game.d && Gate.pass(\"A\", game.n, now, 0)) LSChatRoom.sendMessage(game.d, { k: \"A\", n: game.n });\r\n        if (now >= (game.t || 0) + 5000) this.openShow(game, now, \"\");\r\n    },\r\n    openShow(game, now, word) {\r\n        const players = game.p || [];\r\n        const scores = (game.sc || []).slice();\r\n        const guessed = (game.ok || []).length;\r\n        let guessers = 0;\r\n        for (let i = 0; i < players.length; i++) {\r\n            if (players[i] !== game.d) guessers += 1;\r\n        }\r\n        const add = Logic.scoreDraw(guessed, guessers);\r\n        const drawerAt = players.indexOf(game.d);\r\n        if (drawerAt >= 0) scores[drawerAt] = (scores[drawerAt] || 0) + add;\r\n        const next = this.copyHost(game, {\r\n            s: \"v\",\r\n            t: now + Content.showMs(),\r\n            a: word || \"\",\r\n            sc: scores,\r\n            u: word ? Content.addUsed(game, word) : (game.u || \"\"),\r\n        });\r\n        Store.saveHost(next);\r\n    },\r\n    tryAnnounce(game) {\r\n        if (!game || game.s !== \"d\" || !this.amDrawer(game) || game.a) return;\r\n        if (!this.allGuessed(game) && LSEvent.time < game.t) return;\r\n        this.announceWord(Lobby.hostId());\r\n    },\r\n    announceWord(member) {\r\n        const game = Store.host();\r\n        const word = String(LSPlayer.getLocal(\"word\") || \"\");\r\n        if (!game || game.s !== \"d\" || !this.amDrawer(game) || !word) return;\r\n        if (member && member !== Lobby.hostId() && member !== Room.me()) return;\r\n        if (Lobby.amHost()) {\r\n            this.takeAnswer(Room.me(), { k: \"a\", n: game.n, w: word });\r\n            return;\r\n        }\r\n        const host = Lobby.hostId();\r\n        if (!host || !Gate.pass(\"a\", game.n, LSEvent.time, 1000)) return;\r\n        LSChatRoom.sendMessage(host, { k: \"a\", n: game.n, w: word });\r\n    },\r\n    takeAnswer(member, params) {\r\n        if (!Lobby.amHost()) return;\r\n        const game = Store.host();\r\n        if (!game || game.s !== \"d\" || member !== game.d || game.a || !game.L) return;\r\n        if (params.n !== game.n) return;\r\n        const word = String(params.w || \"\").trim();\r\n        if (!this.validAnswer(game, word)) return;\r\n        this.openShow(game, LSEvent.time, word);\r\n    },\r\n    takeSkip(member, params) {\r\n        if (!Lobby.amHost()) return;\r\n        const game = Store.host();\r\n        if (!game || game.s !== \"d\" || member !== game.d || game.a) return;\r\n        if (params.n !== game.n) return;\r\n        this.openShow(game, LSEvent.time, \"\");\r\n    },\r\n    lostWord(game) {\r\n        if (!game) return;\r\n        if (Lobby.amHost()) {\r\n            this.openShow(game, LSEvent.time, \"\");\r\n            return;\r\n        }\r\n        const host = Lobby.hostId();\r\n        if (!host || !Gate.pass(\"z\", game.n, LSEvent.time, 1000)) return;\r\n        LSChatRoom.sendMessage(host, { k: \"z\", n: game.n });\r\n    },\r\n    validAnswer(game, word) {\r\n        if (!word || !Content.hasWord(word)) return false;\r\n        if (game.L && word.length !== game.L) return false;\r\n        if (Content.usedList(game).indexOf(word) >= 0 && Content.unusedWords(game).length < Content.words().length) return false;\r\n        const hint = String(game.H || \"\");\r\n        const split = hint.indexOf(\":\");\r\n        if (split >= 0) {\r\n            const at = Number(hint.slice(0, split));\r\n            const shown = hint.slice(split + 1);\r\n            if (word.charAt(at) !== shown) return false;\r\n        }\r\n        return true;\r\n    },\r\n    afterShow(game, now) {\r\n        const order = game.o || [];\r\n        const nextIndex = (game.i || 0) + 1;\r\n        if (nextIndex < order.length) {\r\n            const next = this.copyHost(game, { i: nextIndex });\r\n            this.beginTurn(next, now);\r\n            return;\r\n        }\r\n        if ((game.r || 1) >= Content.rounds()) {\r\n            this.showRank(this.copyHost(game, { d: 0 }), now);\r\n            return;\r\n        }\r\n        const next = this.copyHost(game, { r: (game.r || 1) + 1, i: 0 });\r\n        this.beginTurn(next, now);\r\n    },\r\n    revealHint(game) {\r\n        if (!game || game.s !== \"d\" || !this.amDrawer(game) || game.H) return;\r\n        const wait = Content.hintMs();\r\n        if (!wait || (game.t || 0) - LSEvent.time > wait) return;\r\n        const word = String(LSPlayer.getLocal(\"word\") || \"\");\r\n        if (!word || word.length < 2 || (game.L && game.L < 2)) return;\r\n        let hint = String(LSPlayer.getLocal(\"hintText\") || \"\");\r\n        if (LSPlayer.getLocal(\"hinted\") !== game.n || !hint) {\r\n            const index = Math.floor(Math.random() * word.length);\r\n            hint = index + \":\" + word.charAt(index);\r\n            LSPlayer.setLocal(\"hinted\", game.n);\r\n            LSPlayer.setLocal(\"hintText\", hint);\r\n        }\r\n        if (Lobby.amHost()) {\r\n            Store.saveHost(this.copyHost(game, { H: hint }));\r\n            return;\r\n        }\r\n        const host = Lobby.hostId();\r\n        if (!host || !Gate.pass(\"h\", game.n, LSEvent.time, 1000)) return;\r\n        LSChatRoom.sendMessage(host, { k: \"h\", n: game.n, H: hint });\r\n    },\r\n    takeHint(member, params) {\r\n        if (!Lobby.amHost()) return;\r\n        const game = Store.host();\r\n        if (!game || game.s !== \"d\" || member !== game.d || game.H) return;\r\n        if (params.n !== game.n) return;\r\n        if (game.L && game.L < 2) return;\r\n        const hint = String(params.H || \"\");\r\n        const split = hint.indexOf(\":\");\r\n        if (split < 1) return;\r\n        const at = Number(hint.slice(0, split));\r\n        const shown = hint.slice(split + 1);\r\n        if (!(at >= 0) || (game.L && at >= game.L) || shown.length !== 1) return;\r\n        Store.saveHost(this.copyHost(game, { H: hint }));\r\n    },\r\n    showRank(game, now) {\r\n        const next = this.copyHost(game, { s: \"r\", t: now + Content.rankMs, d: 0 });\r\n        Store.saveHost(next);\r\n        Room.say(Ui.rankLine(next));\r\n    },\r\n    backLobby() {\r\n        Store.saveHost(Content.emptyHost());\r\n        Draw.resetLocal();\r\n    },\r\n    dropGone(game) {\r\n        if (!game || game.s === \"l\") return;\r\n        const players = game.p || [];\r\n        for (let i = 0; i < players.length; i++) {\r\n            const member = players[i];\r\n            if (LSCharacter.online(member) && !LSCharacter.dataReady(member)) continue;\r\n            const data = member === Room.me() ? Store.mine() : Store.of(member);\r\n            if (Room.ready(member) && data && data.j) continue;\r\n            this.dropPlayer(member);\r\n            return;\r\n        }\r\n    },\r\n    remoteLeave(member) {\r\n        if (!Lobby.amHost()) return;\r\n        this.dropPlayer(member);\r\n    },\r\n    takeHost(member, params) {\r\n        if (!params || !params.g || typeof params.g !== \"object\") return;\r\n        if (Lobby.nextHost(member) !== Room.me() && Lobby.hostId() !== Room.me()) return;\r\n        Store.saveHost(params.g);\r\n        LSPlayer.setLocal(\"snap\", params.g);\r\n        if (params.g.s && params.g.s !== \"l\") this.dropPlayer(member);\r\n    },\r\n    dropPlayer(member) {\r\n        const game = Store.host();\r\n        if (!game || game.s === \"l\") return;\r\n        const players = (game.p || []).slice();\r\n        const at = players.indexOf(member);\r\n        if (at < 0) return;\r\n        const order = (game.o || []).slice();\r\n        const scores = (game.sc || []).slice();\r\n        const orderAt = order.indexOf(member);\r\n        players.splice(at, 1);\r\n        scores.splice(at, 1);\r\n        if (orderAt >= 0) order.splice(orderAt, 1);\r\n        let index = game.i || 0;\r\n        if (orderAt >= 0 && orderAt < index) index -= 1;\r\n        if (players.length < 2) {\r\n            this.backLobby();\r\n            return;\r\n        }\r\n        const next = this.copyHost(game, { p: players, o: order, sc: scores, i: Math.max(0, index) });\r\n        if (game.d === member && (game.s === \"d\" || game.s === \"v\")) {\r\n            if (index >= order.length) {\r\n                if ((game.r || 1) >= Content.rounds()) {\r\n                    this.showRank(next, LSEvent.time);\r\n                    return;\r\n                }\r\n                this.beginTurn(this.copyHost(next, { r: (game.r || 1) + 1, i: 0 }), LSEvent.time);\r\n                return;\r\n            }\r\n            next.i = index;\r\n            this.beginTurn(next, LSEvent.time);\r\n            return;\r\n        }\r\n        Store.saveHost(next);\r\n    },\r\n    copyHost(game, fields) {\r\n        const next = {\r\n            s: game.s, r: game.r, i: game.i, d: game.d, t: game.t, c: game.c,\r\n            p: game.p || [], o: game.o || [], sc: game.sc || [], a: game.a || \"\", n: game.n || 0, L: game.L || 0, H: game.H || \"\",\r\n            u: game.u || \"\", ok: game.ok || [],\r\n        };\r\n        for (const key in fields) next[key] = fields[key];\r\n        return next;\r\n    },\r\n    guess(text) {\r\n        const game = Store.host();\r\n        const mine = Store.mine();\r\n        if (!game || !mine || game.s !== \"d\" || !this.inPlay(game) || game.d === Room.me()) return;\r\n        const said = String(text || \"\").trim();\r\n        if (!said) return;\r\n        if (this.guessed(game, Room.me()) || LSPlayer.getLocal(\"pending\")) return;\r\n        LSPlayer.setLocal(\"pending\", said);\r\n        LSPlayer.setLocal(\"pendingAt\", LSEvent.time);\r\n        LSPlayer.setLocal(\"guessText\", said);\r\n        if (game.d === Room.me()) {\r\n            this.takeGuess(Room.me(), said);\r\n            return;\r\n        }\r\n        if (!game.d) return;\r\n        LSChatRoom.sendMessage(game.d, { k: \"g\", t: said });\r\n    },\r\n    guessed(game, member) {\r\n        return Boolean(game && (game.ok || []).indexOf(member) >= 0);\r\n    },\r\n    takeGuess(member, text) {\r\n        const game = Store.host();\r\n        const said = String(text || \"\").trim();\r\n        if (!game || game.s !== \"d\" || !this.amDrawer(game) || !said) return;\r\n        if ((game.p || []).indexOf(member) < 0 || member === game.d) return;\r\n        if (this.guessed(game, member)) return;\r\n        const word = String(LSPlayer.getLocal(\"word\") || \"\");\r\n        if (!word) return;\r\n        const hit = Logic.norm(said) === Logic.norm(word) ? 1 : 0;\r\n        if (member !== Room.me()) LSChatRoom.sendMessage(member, { k: \"r\", ok: hit, t: said });\r\n        if (Lobby.amHost()) this.takeJudge(Room.me(), { k: \"k\", m: member, ok: hit, n: game.n });\r\n        else {\r\n            const host = Lobby.hostId();\r\n            if (host) LSChatRoom.sendMessage(host, { k: \"k\", m: member, ok: hit, n: game.n });\r\n        }\r\n        if (member === Room.me()) this.takeResult(Room.me(), { k: \"r\", ok: hit, t: said });\r\n    },\r\n    takeJudge(member, params) {\r\n        if (!Lobby.amHost()) return;\r\n        const game = Store.host();\r\n        if (!game || game.s !== \"d\" || member !== game.d || params.n !== game.n) return;\r\n        const who = Math.floor(Number(params.m) || 0);\r\n        if (!who || (game.p || []).indexOf(who) < 0 || who === game.d) return;\r\n        if (this.guessed(game, who)) return;\r\n        if (!params.ok) return;\r\n        const players = game.p || [];\r\n        const scores = (game.sc || []).slice();\r\n        const at = players.indexOf(who);\r\n        const add = Logic.scoreGuess((game.ok || []).length + 1);\r\n        if (at >= 0) scores[at] = (scores[at] || 0) + add;\r\n        const ok = (game.ok || []).slice();\r\n        ok.push(who);\r\n        Store.saveHost(this.copyHost(game, { sc: scores, ok: ok }));\r\n    },\r\n    takeResult(member, params) {\r\n        const game = Store.host();\r\n        if (!game || member !== game.d) return;\r\n        const mine = Store.mine();\r\n        const said = String(params.t || LSPlayer.getLocal(\"pending\") || \"\");\r\n        if (!mine || !said) return;\r\n        LSPlayer.deleteLocal(\"pending\");\r\n        LSPlayer.deleteLocal(\"pendingAt\");\r\n        if (params.ok) {\r\n            LSPlayer.deleteLocal(\"guessText\");\r\n            Room.say(\"🎉 \" + Room.nameOf(Room.me()) + \" 猜对了答案！\");\r\n            return;\r\n        }\r\n        const seen = String(mine.gs || \"\").split(\" / \");\r\n        for (let i = 0; i < seen.length; i++) {\r\n            if (Logic.norm(seen[i]) === Logic.norm(said)) return;\r\n        }\r\n        const gs = mine.gs ? mine.gs + \" / \" + said : said;\r\n        Store.patch({ gs: gs.slice(0, 80) });\r\n        LSPlayer.deleteLocal(\"guessText\");\r\n        Room.say(Room.nameOf(Room.me()) + \" 猜测答案是 \" + said);\r\n    },\r\n    waitGuess() {\r\n        if (!LSPlayer.getLocal(\"pending\")) return;\r\n        if (LSEvent.time - Number(LSPlayer.getLocal(\"pendingAt\") || 0) < 5000) return;\r\n        LSPlayer.deleteLocal(\"pending\");\r\n        LSPlayer.deleteLocal(\"pendingAt\");\r\n    },\r\n    vote(dir) {\r\n        const game = Store.host();\r\n        const mine = Store.mine();\r\n        if (!game || !mine || game.s !== \"v\" || !this.inPlay(game) || mine.vt || game.d === Room.me()) return;\r\n        Store.patch({ vt: dir });\r\n        if (dir > 0) Room.say(\"👍 \" + Room.nameOf(Room.me()) + \" 点了一个赞\");\r\n        else Room.say(\"👎 \" + Room.nameOf(Room.me()) + \" 点了一个踩\");\r\n    },\r\n};\r\n\r\nconst Ui = {\r\n    open() {\r\n        LSPlayer.deleteLocal(\"left\");\r\n        const mine = Store.mine();\r\n        if (mine && mine.j) LSPlayer.setLocal(\"joined\", 1);\r\n        else LSPlayer.deleteLocal(\"joined\");\r\n        LSPlayer.deleteLocal(\"inkLast\");\r\n        LSPlayer.deleteLocal(\"inkAt\");\r\n        LSPlayer.deleteLocal(\"inkPaint\");\r\n        Draw.clearPrev();\r\n        LSUi.show(this.tree());\r\n    },\r\n    close() {\r\n        LSUi.close(Content.ui);\r\n    },\r\n    askLeave() {\r\n        if (!Store.seated()) {\r\n            this.close();\r\n            return;\r\n        }\r\n        LSUi.confirm(\"leaveAsk\", \"确认离开游戏？\");\r\n    },\r\n    leave() {\r\n        const game = Store.host();\r\n        const me = Room.me();\r\n        if (Lobby.amHost()) {\r\n            const next = Lobby.nextHost(me);\r\n            if (next && game) {\r\n                LSChatRoom.sendMessage(next, { k: \"H\", g: game });\r\n            }\r\n            LSPlayer.deleteData(Content.hostKey);\r\n        } else if (game && game.s !== \"l\") {\r\n            const host = Lobby.hostId();\r\n            if (host) LSChatRoom.sendMessage(host, { k: \"x\" });\r\n        }\r\n        Store.quit();\r\n        Draw.resetLocal();\r\n        this.close();\r\n    },\r\n    tree() {\r\n        const game = Store.host() || { s: \"l\", r: 1, c: 0, t: 0, d: 0, p: [], sc: [], a: \"\", n: 0 };\r\n        const mine = Store.mine();\r\n        const seated = Store.seated();\r\n        const inPlay = Match.inPlay(game);\r\n        const drawer = game.d === Room.me();\r\n        const playing = game.s === \"d\" || game.s === \"v\";\r\n        const canDraw = Boolean(playing && game.s === \"d\" && drawer);\r\n        const word = String(LSPlayer.getLocal(\"word\") || \"\");\r\n        const pending = String(LSPlayer.getLocal(\"pending\") || \"\");\r\n        const locked = Boolean(pending || Match.guessed(game, Room.me()));\r\n        return {\r\n            type: \"panel\",\r\n            key: Content.ui,\r\n            x: 0.06, y: 0.05, w: 0.88, h: 0.88,\r\n            title: title,\r\n            children: [\r\n                { type: \"row\", gap: 10, pack: \"center\", place: \"center\", children: [\r\n                    { type: \"text\", id: \"status\", text: this.status(game) },\r\n                    { type: \"text\", id: \"hint\", text: this.hintText(game, word, drawer) },\r\n                ]},\r\n                { type: \"grid\", tracks: \"minmax(0,1fr) 200px\", gap: 12, grow: 1, children: [\r\n                    { type: \"col\", gap: 8, children: [\r\n                        { type: \"canvas\", id: Content.board, background: \"#f4f1ea\", color: Content.colors[Draw.ink()], draw: canDraw },\r\n                        this.colorRow(canDraw),\r\n                    ]},\r\n                    { type: \"col\", gap: 4, clip: \"auto\", children: this.seats(game) },\r\n                ]},\r\n                { type: \"row\", gap: 6, place: \"center\", hidden: !(game.s === \"d\" && inPlay && !drawer), children: [\r\n                    { type: \"text\", id: \"guessLabel\", text: \"输入答案：\", grow: 0 },\r\n                    { type: \"input\", id: \"guess\", value: pending || String(LSPlayer.getLocal(\"guessText\") || \"\"), grow: 1, submit: \"sendGuess\", disabled: locked },\r\n                    { type: \"button\", id: \"sendGuess\", label: pending ? \"判定中\" : \"确定\", grow: 0, disabled: locked },\r\n                ]},\r\n                { type: \"row\", gap: 6, children: [\r\n                    { type: \"button\", id: \"enter\", label: \"加入\", hidden: seated },\r\n                    { type: \"button\", id: \"ready\", label: mine && mine.rd ? \"取消准备\" : \"准备\", hidden: game.s !== \"l\" || !seated },\r\n                    { type: \"button\", id: \"like\", label: \"👍 点赞\", hidden: !(game.s === \"v\" && inPlay && mine && !mine.vt && !drawer) },\r\n                    { type: \"button\", id: \"dislike\", label: \"👎 点踩\", hidden: !(game.s === \"v\" && inPlay && mine && !mine.vt && !drawer) },\r\n                ]},\r\n                { type: \"text\", id: \"rank\", text: this.rankText(game), hidden: game.s !== \"r\" },\r\n            ],\r\n        };\r\n    },\r\n    status(game) {\r\n        const now = LSEvent.time;\r\n        if (!Store.seated()) return \"观战中 · 加入后才能准备和游戏\";\r\n        if (!game || game.s === \"l\") {\r\n            if (game && game.c) return \"开局倒计时 \" + Math.max(0, Math.ceil((game.c - now) / 1000)) + \" 秒\";\r\n            return \"大厅 · 准备后开始，人数至少 2\";\r\n        }\r\n        if (game.s === \"d\") return \"第 \" + game.r + \"/\" + Content.rounds() + \" 轮 · 作画 \" + Math.max(0, Math.ceil((game.t - now) / 1000)) + \" 秒\";\r\n        if (game.s === \"v\") return \"第 \" + game.r + \"/\" + Content.rounds() + \" 轮 · 公布 \" + Math.max(0, Math.ceil((game.t - now) / 1000)) + \" 秒\";\r\n        return \"本局结束\";\r\n    },\r\n    hintText(game, word, drawer) {\r\n        if (!game || game.s === \"l\") return \"等人准备后开始\";\r\n        if (game.s === \"v\" || game.s === \"r\") return \"答案：\" + (game.a || \"\");\r\n        if (game.s === \"d\" && !game.L) return \"等待画手出题\";\r\n        if (drawer && word) return \"请画：\" + word;\r\n        let marks = \"\";\r\n        const count = game.L || 0;\r\n        const hint = String(game.H || \"\");\r\n        const split = hint.indexOf(\":\");\r\n        const at = split >= 0 ? Number(hint.slice(0, split)) : -1;\r\n        const shown = split >= 0 ? hint.slice(split + 1) : \"\";\r\n        for (let i = 0; i < count; i++) marks += (marks ? \" \" : \"\") + (i === at && shown ? shown : \"_\");\r\n        const name = game.d ? Room.nameOf(game.d) : \"\";\r\n        return name ? name + \" 正在画 \" + marks : marks;\r\n    },\r\n    colorRow(show) {\r\n        const buttons = [];\r\n        for (let i = 0; i < Content.colors.length; i++) {\r\n            buttons.push({\r\n                type: \"button\",\r\n                id: \"ink\" + i,\r\n                label: \"●\",\r\n                color: Content.colors[i],\r\n                background: Draw.ink() === i ? \"#2a2114\" : \"\",\r\n                hidden: !show,\r\n            });\r\n        }\r\n        buttons.push({\r\n            type: \"button\",\r\n            id: \"undo\",\r\n            label: \"撤销\",\r\n            hidden: !show,\r\n            disabled: !Draw.hasInk(),\r\n        });\r\n        return { type: \"row\", gap: 4, wrap: true, children: buttons };\r\n    },\r\n    seats(game) {\r\n        const nodes = [];\r\n        const lobby = !game || game.s === \"l\";\r\n        const players = lobby ? Lobby.members() : (game.p || []);\r\n        for (let i = 0; i < players.length; i++) {\r\n            const member = players[i];\r\n            if (players.indexOf(member) !== i) continue;\r\n            const data = (member === Room.me() ? Store.mine() : Store.of(member)) || {};\r\n            const at = players.indexOf(member);\r\n            const score = game && game.sc && at >= 0 && typeof game.sc[at] === \"number\" ? game.sc[at] : 0;\r\n            const hit = Boolean(game && (game.ok || []).indexOf(member) >= 0);\r\n            let right = lobby ? (data.rd ? \"已准备\" : \"未准备\") : (!lobby && member === game.d ? \"作画中\" : (hit ? \"已猜对\" : (data.gs || \"\")));\r\n            nodes.push({\r\n                type: \"text\",\r\n                id: \"p\" + member,\r\n                text: lobby ? (Room.nameOf(member) + \"  \" + right) : (Room.nameOf(member) + \"  \" + score + \"分  \" + right),\r\n                color: Room.colorOf(member),\r\n            });\r\n        }\r\n        if (!nodes.length) nodes.push({ type: \"text\", id: \"p0\", text: lobby ? \"还没有人进入大厅\" : \"还没有正式玩家\" });\r\n        return nodes;\r\n    },\r\n    rankText(game) {\r\n        const players = (game.p || []).slice();\r\n        const rows = [];\r\n        for (let i = 0; i < players.length; i++) {\r\n            const data = Store.of(players[i]) || {};\r\n            const score = game.sc && typeof game.sc[i] === \"number\" ? game.sc[i] : (data.sc || 0);\r\n            rows.push({ member: players[i], sc: score });\r\n        }\r\n        rows.sort(function (a, b) { return b.sc - a.sc; });\r\n        let text = \"你画我猜 最终排名\";\r\n        for (let i = 0; i < rows.length; i++) {\r\n            text += \"\\n\" + (i + 1) + \". \" + Room.nameOf(rows[i].member) + \"  \" + rows[i].sc + \"分\";\r\n        }\r\n        return text;\r\n    },\r\n    rankLine(game) {\r\n        return this.rankText(game).replace(/\\n/g, \"  \");\r\n    },\r\n};\r\n";
+var drawguessSource = "// @use party@1\nlet title = \"你画我猜\"; // @param 标题\nlet wordBank = \"亡羊补牢,颠三倒四,拔苗助长,画蛇添足,顺手牵羊,三长两短,抱头鼠窜,鸡鸣狗盗,头破血流,坐井观天,眼高手低,目瞪口呆,胸无点墨,鸡飞狗跳,鼠目寸光,盲人摸象,画龙点睛,狗急跳墙,虎背熊腰,守株待兔,对牛弹琴,如鱼得水,打草惊蛇,走马观花,三头六臂,丢三落四,红杏出墙,声东击西,鹿死谁手,掩耳盗铃,藕断丝连,靠山吃山靠水吃水,可歌可泣,眉飞色舞,连蹦带跳,左顾右盼,嬉皮笑脸,愁眉苦脸,东倒西歪,蹑手蹑脚,喜出望外,垂头丧气,暴跳如雷,狼吞虎咽,见钱眼开,摇头晃脑,昂首挺胸,捧腹大笑,幸灾乐祸,贼眉鼠眼,牛头马面,虎头蛇尾,兔死狐悲,龙腾虎跃,号啕大哭,自言自语,撒腿就跑,手舞足蹈,张牙舞爪,眉开眼笑,大惊小怪,从容不迫,兴高采烈,呆若木鸡,神气十足,唉声叹气,哭笑不得,指手划脚,东张西望,一瘸一拐,挤眉弄眼,废寝忘食,闻鸡起舞,长吁短叹,抓耳挠腮,哈哈大笑,恍然大悟,一五一十,三心二意,争先恐后,一刀两断,快马加鞭,空调,面粉,口红,皮影,铅笔,足球,酱油,自行车,大米,香水,评剧,橡皮,篮球,牛奶,电视机,馒头,雨伞,京剧,书包,排球,豆浆,冰箱,油条,餐巾纸,话剧,眼镜,乒乓球,啤酒,洗衣机,面条,超市,小品,音响,网球,象棋,电风扇,蛋糕,电话,相声,羽毛球,围棋,饮水机,苹果,围裙,舞蹈,风筝,杂技,军棋,电脑,香蕉,手机,武术,蜡烛,魔术,跳棋,镜子,电梯,台灯,手套,灯笼,火锅,凳子,手电筒,温度计,熨斗,剪刀,雨衣,菜刀,灭火器,床,香皂,帽子,牙膏,纽扣,皮鞋,红领巾,袜子,雨鞋,水龙头,水杯,门,杯子,碗,筷子,日光灯,勺子,茶叶,牙刷,围巾,毛巾,脸盆,打印机,日历,狐狸,老虎,大象,海豚,恐龙,老鼠,蟑螂,蝴蝶,北极熊,熊猫,长颈鹿,蝎子,鸭子,金鱼,蜈蚣,狮子,孔雀,猩猩,大灰狼,猴子,小鸡,老鹰,白马,螃蟹,青蛙,蜻蜓,鸵鸟,山羊,蜗牛,萤火虫,猫,猫头鹰,刺猬,燕子,虾,马蜂,螳螂,蚂蚁,小白兔,叶公好龙,狐假虎威,刻舟求剑,井底之蛙,自相矛盾,愚公移山,指鹿为马,破釜沉舟,卧薪尝胆,负荆请罪,望梅止渴,水中捞月,火中取栗,画饼充饥,杯弓蛇影,鹤立鸡群,一箭双雕,一鸣惊人,百发百中,九牛一毛,七上八下,七手八脚,五体投地,四脚朝天,五花大绑,张灯结彩,八仙过海,大快朵颐,一网打尽,心花怒放,火烧眉毛,心急如焚,抱薪救火,隔岸观火,火上浇油,雪中送炭,锦上添花,点石成金,滴水穿石,铁杵成针,拔刀相助,以卵击石,螳臂当车,骑虎难下,调虎离山,引蛇出洞,关门打狗,鸡犬不宁,鸡毛蒜皮,杀鸡取卵,杀鸡儆猴,羊入虎口,狼狈为奸,虎口拔牙,如虎添翼,龙飞凤舞,龙凤呈祥,生龙活虎,车水马龙,手忙脚乱,前俯后仰,前仰后合,大摇大摆,轻手轻脚,喜笑颜开,泪流满面,泪如雨下,面红耳赤,满头大汗,汗流浃背,气喘吁吁,筋疲力尽,无精打采,精神抖擞,翩翩起舞,载歌载舞,敲锣打鼓,摩拳擦掌,昂首阔步,大步流星,健步如飞,连滚带爬,翻山越岭,跋山涉水,西瓜,葡萄,草莓,橘子,菠萝,胡萝卜,白菜,茄子,黄瓜,玉米,辣椒,蘑菇,南瓜,桃子,汉堡,披萨,饺子,包子,冰淇淋,棒棒糖,巧克力,爆米花,鸡蛋,面包,薯条,粽子,月饼,冰糖葫芦,锅,铲子,水壶,微波炉,沙发,椅子,桌子,闹钟,手表,相机,吹风机,钢笔,毛笔,尺子,书本,黑板,衬衫,裤子,裙子,领带,高跟鞋,拖鞋,口罩,耳机,戒指,项链,汽车,火车,飞机,轮船,公交车,摩托车,滑板,轮椅,热气球,直升机,消防车,救护车,锤子,螺丝刀,锯子,梯子,扫把,拖把,水桶,钥匙,锁,钱包,望远镜,放大镜,地球仪,行李箱,背包,气球,积木,魔方,扑克牌,钢琴,吉他,小提琴,喇叭,鼓,太阳,月亮,星星,彩虹,雪人,闪电,火山,仙人掌,蝙蝠,企鹅,海豹,鲸鱼,鲨鱼,章鱼,海星,水母,海龟,蛇,蜥蜴,鳄鱼,河马,犀牛,斑马,骆驼,松鼠,袋鼠,浣熊,黄鼠狼,奶牛,小猪,小羊,公鸡,母鸡,鹅,鸽子,麻雀,鹦鹉,啄木鸟,天鹅,丹顶鹤,火烈鸟,蜘蛛,蚯蚓,毛毛虫,蝌蚪,鲤鱼,热带鱼,海马\"; // @param 词库\r\n\r\nlet rounds = 4; // @param 轮次数 [1, 16]\r\nlet drawSeconds = 90; // @param 绘制时间 [20, 300]\r\nlet hintSeconds = 30; // @param 提示时间 [0, 180]\r\nlet showSeconds = 10; // @param 公布时间 [3, 60]\r\nlet countSeconds = 10; // @param 开局倒计时 [3, 30]\r\n\r\n// 画布、指针和画线由插件提供。大厅、房主、轮次和计时由 party@1 负责。\n// 笔迹走大数据 ink。画手本地抽词，公开数据只写长度和提示。猜词由画手判定。\n\nfunction onClick() {\n    Ui.open();\n}\n\nfunction onTick() {\n    if (!Match.live()) return;\n    Party.onTick();\n    Match.tick();\n    Draw.syncLive();\n    Draw.pushInk();\n    Draw.replay();\n}\n\nfunction onPlayerLeave(member) {\n    Party.onPlayerLeave(member);\n}\n\nfunction onMessage(member, params) {\n    if (LSEvent.node !== LSEvent.entity) return;\n    if (!params || typeof params !== \"object\") return;\n    Party.onMessage(member, params);\n    if (!Match.live()) return;\n    if (params.k === \"L\") Match.takeLen(member, params);\n    if (params.k === \"h\") Match.takeHint(member, params);\n    if (params.k === \"g\") Match.takeGuess(member, String(params.t || \"\"));\n    if (params.k === \"k\") Match.takeJudge(member, params);\n    if (params.k === \"r\") Match.takeResult(member, params);\n    if (params.k === \"A\") Match.announceWord(member);\n    if (params.k === \"a\") Match.takeAnswer(member, params);\n    if (params.k === \"z\") Match.takeSkip(member, params);\n}\n\nfunction onBigData(member, key, text) {\n    if (!Match.live()) return;\n    Draw.takeInk(member, key, text);\n}\n\nfunction onUi(id, value) {\n    if (id === \"close\") return Ui.askLeave();\n    if (id === \"leaveAsk\") {\n        if (value) return Ui.leave();\n        return;\n    }\n    if (id === \"enter\") return Party.join();\n    if (id === \"ready\") return Party.ready();\n    if (id === \"like\") return Match.vote(1);\n    if (id === \"dislike\") return Match.vote(-1);\n    if (id === \"board\") return Draw.points(String(value || \"\"));\n    if (id === \"undo\") return Draw.undo();\n    if (id.indexOf(\"ink\") === 0) return Draw.useColor(Number(id.slice(3)));\n    if (id === \"guess\") {\n        if (LSPlayer.getLocal(\"pending\")) return;\n        LSPlayer.setLocal(\"guessText\", String(value || \"\"));\n        return;\n    }\n    if (id === \"sendGuess\") {\n        if (LSPlayer.getLocal(\"pending\")) return;\n        const text = String(LSPlayer.getLocal(\"guessText\") || \"\");\n        return Match.guess(text);\n    }\n}\n\nfunction uiTree() {\n    return Ui.tree();\n}\n\nconst Content = {\r\n    key: \"dg\",\r\n    hostKey: \"dgh\",\r\n    inkKey: \"dgi\",\r\n    ui: \"dg\",\r\n    board: \"board\",\r\n    rankMs: 10000,\r\n    inkMs: 500,\r\n    maxPlay: 16,\r\n    slotChars: 16000,\r\n    inkChars: 15900,\r\n    sampleGap: 3,\r\n    pen: 3,\r\n    colors: [\"#111111\", \"#ffffff\", \"#d23c3c\", \"#e08a2c\", \"#e0c12c\", \"#3c9a4a\", \"#2c6ad2\", \"#7a3cb5\", \"#8a5a32\", \"#e08ab0\"],\r\n    words() {\r\n        const raw = String(wordBank || \"\").replace(/[，、\\n]/g, \",\");\r\n        const list = [];\r\n        const parts = raw.split(\",\");\r\n        for (let i = 0; i < parts.length; i++) {\r\n            const word = parts[i].trim();\r\n            if (word) list.push(word);\r\n        }\r\n        if (list.length) return list;\r\n        return [\"苹果\", \"香蕉\", \"太阳\", \"月亮\", \"房子\", \"小猫\"];\r\n    },\r\n    hasWord(word) {\r\n        const list = this.words();\r\n        const want = Logic.norm(word);\r\n        for (let i = 0; i < list.length; i++) {\r\n            if (Logic.norm(list[i]) === want) return true;\r\n        }\r\n        return false;\r\n    },\r\n    usedList(game) {\r\n        const text = String(game && game.u || \"\");\r\n        return text ? text.split(\",\") : [];\r\n    },\r\n    unusedWords(game) {\r\n        const used = this.usedList(game);\r\n        const list = this.words();\r\n        const free = [];\r\n        for (let i = 0; i < list.length; i++) {\r\n            if (used.indexOf(list[i]) < 0) free.push(list[i]);\r\n        }\r\n        return free.length ? free : list;\r\n    },\r\n    addUsed(game, word) {\r\n        const used = this.usedList(game);\r\n        if (word && used.indexOf(word) < 0) used.push(word);\r\n        let text = used.join(\",\");\r\n        while (text.length > 800 && used.length) {\r\n            used.shift();\r\n            text = used.join(\",\");\r\n        }\r\n        return text;\r\n    },\r\n    rounds() {\r\n        return Math.max(1, Math.min(16, Math.floor(Number(rounds) || 4)));\r\n    },\r\n    drawMs() {\r\n        return Math.max(20, Math.min(300, Math.floor(Number(drawSeconds) || 120))) * 1000;\r\n    },\r\n    hintMs() {\r\n        const value = Number(hintSeconds);\r\n        return Math.max(0, Math.min(180, Math.floor(Number.isFinite(value) ? value : 30))) * 1000;\r\n    },\r\n    showMs() {\r\n        return Math.max(3, Math.min(60, Math.floor(Number(showSeconds) || 10))) * 1000;\r\n    },\r\n    countMs() {\r\n        return Math.max(3, Math.min(30, Math.floor(Number(countSeconds) || 10))) * 1000;\r\n    },\r\n};\r\n\r\nconst Pack = {\r\n    alph: \"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_\",\r\n    rdpEps: 1.4,\r\n    liveGap: 3,\r\n    enc(n) {\r\n        return this.alph.charAt(Math.max(0, Math.min(63, n)));\r\n    },\r\n    dec(ch) {\r\n        const at = this.alph.indexOf(ch);\r\n        return at < 0 ? 0 : at;\r\n    },\r\n    clamp(v) {\r\n        return Math.max(0, Math.min(511, Math.round(Number(v) || 0)));\r\n    },\r\n    clean(points) {\r\n        const out = [];\r\n        for (let i = 0; i < points.length; i++) {\r\n            const point = { x: this.clamp(points[i].x), y: this.clamp(points[i].y) };\r\n            const last = out[out.length - 1];\r\n            if (last && last.x === point.x && last.y === point.y) continue;\r\n            out.push(point);\r\n        }\r\n        return out;\r\n    },\r\n    distToSeg(point, start, end) {\r\n        const dx = end.x - start.x;\r\n        const dy = end.y - start.y;\r\n        const len2 = dx * dx + dy * dy;\r\n        if (!len2) {\r\n            const ox = point.x - start.x;\r\n            const oy = point.y - start.y;\r\n            return Math.sqrt(ox * ox + oy * oy);\r\n        }\r\n        let t = ((point.x - start.x) * dx + (point.y - start.y) * dy) / len2;\r\n        if (t < 0) t = 0;\r\n        if (t > 1) t = 1;\r\n        const px = point.x - (start.x + t * dx);\r\n        const py = point.y - (start.y + t * dy);\r\n        return Math.sqrt(px * px + py * py);\r\n    },\r\n    rdp(points, eps) {\r\n        if (points.length <= 2) return points.slice();\r\n        const keep = [];\r\n        for (let i = 0; i < points.length; i++) keep[i] = false;\r\n        keep[0] = true;\r\n        keep[points.length - 1] = true;\r\n        const stack = [[0, points.length - 1]];\r\n        while (stack.length) {\r\n            const span = stack.pop();\r\n            const from = span[0];\r\n            const to = span[1];\r\n            let best = 0;\r\n            let at = -1;\r\n            for (let i = from + 1; i < to; i++) {\r\n                const dist = this.distToSeg(points[i], points[from], points[to]);\r\n                if (dist > best) {\r\n                    best = dist;\r\n                    at = i;\r\n                }\r\n            }\r\n            if (at >= 0 && best > eps) {\r\n                keep[at] = true;\r\n                stack.push([from, at], [at, to]);\r\n            }\r\n        }\r\n        const out = [];\r\n        for (let i = 0; i < points.length; i++) {\r\n            if (keep[i]) out.push(points[i]);\r\n        }\r\n        return out;\r\n    },\r\n    thinLive(points, gap) {\r\n        if (!points.length) return [];\r\n        const out = [points[0]];\r\n        const min2 = gap * gap;\r\n        for (let i = 1; i < points.length; i++) {\r\n            const last = out[out.length - 1];\r\n            const dx = points[i].x - last.x;\r\n            const dy = points[i].y - last.y;\r\n            if (dx * dx + dy * dy >= min2) out.push(points[i]);\r\n        }\r\n        const end = points[points.length - 1];\r\n        const last = out[out.length - 1];\r\n        if (end.x !== last.x || end.y !== last.y) out.push(end);\r\n        return out;\r\n    },\r\n    zigzag(n) {\r\n        return n < 0 ? (-n) * 2 - 1 : n * 2;\r\n    },\r\n    unzigzag(n) {\r\n        return (n & 1) ? -((n + 1) >> 1) : (n >> 1);\r\n    },\r\n    encVar(n) {\r\n        let value = Math.max(0, Math.floor(Number(n) || 0));\r\n        let out = \"\";\r\n        while (value >= 32) {\r\n            out += this.enc((value & 31) | 32);\r\n            value = value >> 5;\r\n        }\r\n        return out + this.enc(value);\r\n    },\r\n    decVar(text, at) {\r\n        let value = 0;\r\n        let shift = 0;\r\n        let next = at;\r\n        while (next < text.length) {\r\n            const chunk = this.dec(text.charAt(next));\r\n            next += 1;\r\n            value |= (chunk & 31) << shift;\r\n            if ((chunk & 32) === 0) return { value: value, next: next };\r\n            shift += 5;\r\n            if (shift > 20) break;\r\n        }\r\n        return null;\r\n    },\r\n    simplify(points, mode) {\r\n        const clean = this.clean(points);\r\n        if (mode === \"rdp\") return this.rdp(clean, this.rdpEps);\r\n        if (mode === \"live\") return this.thinLive(clean, this.liveGap);\r\n        return clean;\r\n    },\r\n    compress(color, points, mode) {\r\n        const slim = this.simplify(points || [], mode || \"raw\");\r\n        if (!slim.length) return \"\";\r\n        let out = this.enc(color) + this.encVar(slim[0].x) + this.encVar(slim[0].y);\r\n        let px = slim[0].x;\r\n        let py = slim[0].y;\r\n        for (let i = 1; i < slim.length; i++) {\r\n            out += this.encVar(this.zigzag(slim[i].x - px)) + this.encVar(this.zigzag(slim[i].y - py));\r\n            px = slim[i].x;\r\n            py = slim[i].y;\r\n        }\r\n        return out;\r\n    },\r\n    unpackStroke(item) {\r\n        if (!item || item.length < 3) return null;\r\n        const color = this.dec(item.charAt(0));\r\n        let at = 1;\r\n        const startX = this.decVar(item, at);\r\n        if (!startX) return null;\r\n        at = startX.next;\r\n        const startY = this.decVar(item, at);\r\n        if (!startY) return null;\r\n        at = startY.next;\r\n        const points = [{ x: this.clamp(startX.value), y: this.clamp(startY.value) }];\r\n        let px = points[0].x;\r\n        let py = points[0].y;\r\n        while (at < item.length) {\r\n            const dx = this.decVar(item, at);\r\n            if (!dx) break;\r\n            at = dx.next;\r\n            const dy = this.decVar(item, at);\r\n            if (!dy) break;\r\n            at = dy.next;\r\n            px = this.clamp(px + this.unzigzag(dx.value));\r\n            py = this.clamp(py + this.unzigzag(dy.value));\r\n            points.push({ x: px, y: py });\r\n        }\r\n        return { color: color, points: points };\r\n    },\r\n    unpack(text) {\r\n        const strokes = [];\r\n        const parts = String(text || \"\").split(\";\");\r\n        for (let i = 0; i < parts.length; i++) {\r\n            const stroke = this.unpackStroke(parts[i]);\r\n            if (stroke && stroke.points.length) strokes.push(stroke);\r\n        }\r\n        return strokes;\r\n    },\r\n};\r\n\r\nconst Draw = {\r\n    ink() {\r\n        const index = Number(LSPlayer.getLocal(\"inkColor\"));\r\n        return index >= 0 && index < Content.colors.length ? index : 0;\r\n    },\r\n    useColor(index) {\r\n        if (index >= 0 && index < Content.colors.length) LSPlayer.setLocal(\"inkColor\", index);\r\n    },\r\n    canDraw() {\r\n        const game = Match.host();\r\n        return Boolean(game && game.s === \"d\" && game.d === Room.me());\r\n    },\r\n    loadLive() {\r\n        const text = String(LSPlayer.getLocal(\"live\") || \"\");\r\n        if (!text) return [];\r\n        if (text.indexOf(\",\") >= 0) {\r\n            const points = [];\r\n            const parts = text.split(\";\");\r\n            for (let i = 0; i < parts.length; i++) {\r\n                const nums = parts[i].split(\",\");\r\n                if (nums.length < 2) continue;\r\n                points.push({ x: Number(nums[0]) || 0, y: Number(nums[1]) || 0 });\r\n            }\r\n            return points;\r\n        }\r\n        const strokes = Pack.unpack(text);\r\n        return strokes.length ? strokes[0].points : [];\r\n    },\r\n    writeLivePacked(packed) {\r\n        const text = String(packed || \"\");\r\n        if (text.length > Content.slotChars) return false;\r\n        if (text) LSPlayer.setLocal(\"live\", text);\r\n        else LSPlayer.deleteLocal(\"live\");\r\n        return true;\r\n    },\r\n    saveLive(points) {\r\n        if (!points.length) {\r\n            this.clearLive();\r\n            return;\r\n        }\r\n        const raw = Pack.compress(this.ink(), points, \"raw\");\r\n        if (raw.length <= Content.slotChars && this.writeLivePacked(raw)) return;\r\n        let rest = points;\r\n        while (rest.length) {\r\n            const packed = Pack.compress(this.ink(), rest, \"raw\");\r\n            if (packed.length <= Content.slotChars && this.writeLivePacked(packed)) return;\r\n            const fit = this.fitLive(rest, \"rdp\");\r\n            const ink = this.inkState();\r\n            if (!this.placeStroke(ink, fit.packed)) {\r\n                LSUi.toast(\"笔迹已满，后续不再同步\");\r\n                this.writeLivePacked(Pack.compress(this.ink(), rest, \"raw\").slice(0, Content.slotChars));\r\n                return;\r\n            }\r\n            ink.live = \"\";\r\n            Match.saveInk(ink);\r\n            if (fit.rest.length >= rest.length) return;\r\n            rest = fit.rest;\r\n        }\r\n        this.clearLive();\r\n    },\r\n    clearLive() {\r\n        LSPlayer.deleteLocal(\"live\");\r\n    },\r\n    penColor() {\r\n        return Content.colors[this.ink()] || Content.colors[0];\r\n    },\r\n    drawTo(from, to) {\r\n        const color = this.penColor();\r\n        if (!from) LSUi.line(Content.board, to.x, to.y, to.x, to.y, color, Content.pen);\r\n        else LSUi.line(Content.board, from.x, from.y, to.x, to.y, color, Content.pen);\r\n    },\r\n    tipPoint() {\r\n        const raw = String(LSPlayer.getLocal(\"inkTip\") || \"\");\r\n        const nums = raw.split(\",\");\r\n        if (nums.length < 2) return null;\r\n        return { x: Number(nums[0]) || 0, y: Number(nums[1]) || 0 };\r\n    },\r\n    setTip(point) {\r\n        if (!point) LSPlayer.deleteLocal(\"inkTip\");\r\n        else LSPlayer.setLocal(\"inkTip\", point.x + \",\" + point.y);\r\n    },\r\n    points(value) {\r\n        if (!this.canDraw()) return;\r\n        const live = this.loadLive();\r\n        let tip = this.tipPoint();\r\n        const parts = value.split(\"|\");\r\n        for (let i = 0; i < parts.length; i++) {\r\n            const item = parts[i];\r\n            const phase = item.charAt(0);\r\n            const nums = item.slice(2).split(\",\");\r\n            const point = { x: Number(nums[0]) || 0, y: Number(nums[1]) || 0 };\r\n            if (phase === \"d\") {\r\n                if (live.length) {\r\n                    this.saveLive(live);\r\n                    this.finishStroke();\r\n                }\r\n                live.length = 0;\r\n                live.push(point);\r\n                tip = point;\r\n                LSPlayer.setLocal(\"inkAdd\", 0);\r\n                this.drawTo(null, point);\r\n            } else {\r\n                this.drawTo(tip || live[live.length - 1] || null, point);\r\n                tip = point;\r\n                const last = live[live.length - 1];\r\n                const dx = last ? point.x - last.x : Content.sampleGap;\r\n                const dy = last ? point.y - last.y : Content.sampleGap;\r\n                if (phase === \"m\" && dx * dx + dy * dy < Content.sampleGap * Content.sampleGap) continue;\r\n                live.push(point);\r\n            }\r\n            if (phase === \"u\") {\r\n                this.setTip(null);\r\n                this.saveLive(live);\r\n                this.finishStroke();\r\n                return;\r\n            }\r\n        }\r\n        this.setTip(tip);\r\n        this.saveLive(live);\r\n    },\r\n    inkState() {\r\n        const game = Match.host();\r\n        const ink = Match.localInk() || { n: game ? game.n : 0 };\r\n        if (game && ink.n !== game.n) {\r\n            ink.n = game.n;\r\n            ink.live = \"\";\r\n            for (let i = 0; i < 8; i++) ink[\"s\" + i] = \"\";\r\n        }\r\n        return ink;\r\n    },\r\n    placeStroke(ink, packed) {\r\n        if (!packed) return true;\r\n        for (let i = 0; i < 8; i++) {\r\n            const key = \"s\" + i;\r\n            const cur = typeof ink[key] === \"string\" ? ink[key] : \"\";\r\n            const next = cur ? cur + \";\" + packed : packed;\r\n            if (next.length <= Content.slotChars) {\r\n                const trial = { n: ink.n, live: ink.live };\r\n                for (let slot = 0; slot < 8; slot++) trial[\"s\" + slot] = ink[\"s\" + slot];\r\n                trial[key] = next;\r\n                if (this.inkText(trial).length > Content.inkChars) return false;\r\n                ink[key] = next;\r\n                return true;\r\n            }\r\n        }\r\n        return false;\r\n    },\r\n    fitSpan(points, limit, mode) {\r\n        let packed = Pack.compress(this.ink(), points, mode);\r\n        if (packed.length <= limit) return { packed: packed, rest: points };\r\n        let lo = 2;\r\n        let hi = points.length;\r\n        let best = 2;\r\n        while (lo <= hi) {\r\n            const mid = Math.floor((lo + hi) / 2);\r\n            const piece = Pack.compress(this.ink(), points.slice(0, mid), mode);\r\n            if (piece.length <= limit) {\r\n                best = mid;\r\n                lo = mid + 1;\r\n            } else hi = mid - 1;\r\n        }\r\n        return { packed: Pack.compress(this.ink(), points.slice(0, best), mode), rest: points.slice(best - 1) };\r\n    },\r\n    fitLive(points, mode) {\r\n        return this.fitSpan(points, Content.slotChars, mode || \"rdp\");\r\n    },\r\n    syncLive() {\r\n        if (!this.canDraw()) return;\r\n        const points = this.loadLive();\r\n        if (!points.length) return;\r\n        const now = LSEvent.time;\r\n        if (now - Number(LSPlayer.getLocal(\"inkSync\") || 0) < Content.inkMs) return;\r\n        const fit = this.fitLive(points, \"live\");\r\n        const ink = this.inkState();\r\n        if (fit.rest.length < points.length) {\r\n            if (!this.placeStroke(ink, Pack.compress(this.ink(), points.slice(0, points.length - fit.rest.length + 1), \"rdp\"))) {\r\n                LSUi.toast(\"笔迹已满，后续不再同步\");\r\n                return;\r\n            }\r\n            LSPlayer.setLocal(\"inkAdd\", Number(LSPlayer.getLocal(\"inkAdd\") || 0) + 1);\r\n            this.saveLive(fit.rest);\r\n        }\r\n        const live = Pack.compress(this.ink(), this.loadLive(), \"live\");\r\n        if (String(ink.live || \"\") === live && fit.rest.length === points.length) {\r\n            LSPlayer.setLocal(\"inkSync\", now);\r\n            return;\r\n        }\r\n        ink.live = live.length <= Content.slotChars ? live : live.slice(0, Content.slotChars);\r\n        if (this.inkText(ink).length > Content.inkChars) {\r\n            LSUi.toast(\"笔迹已满，后续不再同步\");\r\n            return;\r\n        }\r\n        Match.saveInk(ink);\r\n        LSPlayer.setLocal(\"inkSync\", now);\r\n        this.rememberInk(ink.n, this.inkText(ink), false);\r\n    },\r\n    finishStroke() {\r\n        const points = this.loadLive();\r\n        this.clearLive();\r\n        LSPlayer.deleteLocal(\"inkSync\");\r\n        if (!points.length) {\r\n            LSPlayer.deleteLocal(\"inkAdd\");\r\n            return;\r\n        }\r\n        const ink = this.inkState();\r\n        let rest = points;\r\n        let added = Number(LSPlayer.getLocal(\"inkAdd\") || 0);\r\n        while (rest.length) {\r\n            const fit = this.fitLive(rest, \"rdp\");\r\n            if (!this.placeStroke(ink, fit.packed)) {\r\n                LSUi.toast(\"笔迹已满，后续不再同步\");\r\n                break;\r\n            }\r\n            added += 1;\r\n            if (fit.rest.length >= rest.length) break;\r\n            rest = fit.rest;\r\n            if (rest.length < 2) break;\r\n        }\r\n        ink.live = \"\";\r\n        Match.saveInk(ink);\r\n        this.rememberInk(ink.n, this.inkText(ink), false);\r\n        if (added) this.pushHist(added);\r\n        LSPlayer.deleteLocal(\"inkAdd\");\r\n    },\r\n    hist() {\r\n        const text = String(LSPlayer.getLocal(\"inkHist\") || \"\");\r\n        return text ? text.split(\",\") : [];\r\n    },\r\n    pushHist(count) {\r\n        const list = this.hist();\r\n        list.push(String(count));\r\n        LSPlayer.setLocal(\"inkHist\", list.join(\",\"));\r\n    },\r\n    popHist() {\r\n        const list = this.hist();\r\n        const last = list.length ? Math.max(0, Math.floor(Number(list.pop()) || 0)) : 0;\r\n        if (list.length) LSPlayer.setLocal(\"inkHist\", list.join(\",\"));\r\n        else LSPlayer.deleteLocal(\"inkHist\");\r\n        return last;\r\n    },\r\n    hasInk() {\r\n        if (this.loadLive().length) return true;\r\n        if (Number(LSPlayer.getLocal(\"inkAdd\") || 0) > 0) return true;\r\n        if (this.hist().length) return true;\r\n        const ink = Match.localInk();\r\n        return Boolean(ink && this.inkText(ink));\r\n    },\r\n    dropPieces(count) {\r\n        const ink = this.inkState();\r\n        let text = \"\";\r\n        for (let i = 0; i < 8; i++) {\r\n            const part = ink[\"s\" + i];\r\n            if (typeof part === \"string\" && part) text += (text ? \";\" : \"\") + part;\r\n        }\r\n        const strokes = Pack.unpack(text);\r\n        const keep = Math.max(0, strokes.length - Math.max(0, count));\r\n        ink.live = \"\";\r\n        for (let i = 0; i < 8; i++) ink[\"s\" + i] = \"\";\r\n        for (let i = 0; i < keep; i++) {\r\n            this.placeStroke(ink, Pack.compress(strokes[i].color, strokes[i].points, \"rdp\"));\r\n        }\r\n        Match.saveInk(ink);\r\n        this.rememberInk(ink.n, this.inkText(ink), false);\r\n    },\r\n    undo() {\r\n        if (!this.canDraw()) return;\r\n        const live = this.loadLive().length > 0;\r\n        const placing = Number(LSPlayer.getLocal(\"inkAdd\") || 0);\r\n        if (live || placing) {\r\n            this.clearLive();\r\n            this.setTip(null);\r\n            if (placing) this.dropPieces(placing);\r\n            else {\r\n                const ink = this.inkState();\r\n                ink.live = \"\";\r\n                Match.saveInk(ink);\r\n                this.rememberInk(ink.n, this.inkText(ink), false);\r\n            }\r\n            LSPlayer.deleteLocal(\"inkAdd\");\r\n            this.repaint();\r\n            return;\r\n        }\r\n        const count = this.popHist();\r\n        if (!count && !this.hasInk()) return;\r\n        this.dropPieces(count || 1);\r\n        this.repaint();\r\n    },\r\n    repaint() {\r\n        LSUi.clearCanvas(Content.board);\r\n        LSPlayer.deleteLocal(\"inkLast\");\r\n        LSPlayer.deleteLocal(\"inkAt\");\r\n        this.replay();\r\n    },\r\n    inkText(ink) {\r\n        if (!ink) return \"\";\r\n        let text = \"\";\r\n        for (let i = 0; i < 8; i++) {\r\n            const part = ink[\"s\" + i];\r\n            if (typeof part === \"string\" && part) text += (text ? \";\" : \"\") + part;\r\n        }\r\n        if (typeof ink.live === \"string\" && ink.live) text += (text ? \";\" : \"\") + ink.live;\r\n        return text;\r\n    },\r\n    clearInk(turn) {\r\n        const ink = { n: turn || 0, live: \"\" };\r\n        for (let i = 0; i < 8; i++) ink[\"s\" + i] = \"\";\r\n        Match.saveInk(ink);\r\n        LSPlayer.deleteLocal(\"inkSync\");\r\n        LSPlayer.deleteLocal(\"inkHist\");\r\n        LSPlayer.deleteLocal(\"inkAdd\");\r\n        this.rememberInk(turn, \"\", false);\r\n    },\r\n    packInk(turn, text) {\r\n        return String(turn || 0) + \"\\n\" + String(text || \"\");\r\n    },\r\n    unpackInk(packed) {\r\n        const raw = String(packed || \"\");\r\n        const split = raw.indexOf(\"\\n\");\r\n        if (split < 0) return { n: 0, text: \"\" };\r\n        return { n: Math.floor(Number(raw.slice(0, split)) || 0), text: raw.slice(split + 1) };\r\n    },\r\n    pushInk() {\r\n        const game = Match.host();\r\n        if (!game || (game.s !== \"d\" && game.s !== \"v\") || game.d !== Room.me()) return;\r\n        const ink = Match.localInk();\r\n        const text = ink && ink.n === game.n ? this.inkText(ink) : \"\";\r\n        LSPlayer.setBigData(\"ink\", this.packInk(game.n, text));\r\n    },\r\n    takeInk(member, key, text) {\r\n        const game = Match.host();\r\n        if (!game || key !== \"ink\" || member !== game.d || member === Room.me()) return;\r\n        const got = this.unpackInk(text);\r\n        if (got.n !== game.n) return;\r\n        this.replay();\r\n    },\r\n    clearBoard() {\r\n        LSPlayer.deleteLocal(\"inkLast\");\r\n        LSPlayer.deleteLocal(\"inkAt\");\r\n        LSPlayer.deleteLocal(\"inkPaint\");\r\n        LSPlayer.deleteLocal(\"inkTip\");\r\n        this.clearPrev();\r\n        this.clearLive();\r\n        LSPlayer.deleteLocal(\"ink\");\r\n        LSPlayer.deleteLocal(\"inkHist\");\r\n        LSPlayer.deleteLocal(\"inkAdd\");\r\n        LSPlayer.deleteBigData(\"ink\");\r\n        LSUi.clearCanvas(Content.board);\r\n    },\r\n    inkMark(turn, text) {\r\n        const source = String(turn || 0) + \":\" + String(text || \"\");\r\n        let hash = 5381;\r\n        for (let i = 0; i < source.length; i++) hash = ((hash << 5) + hash + source.charCodeAt(i)) | 0;\r\n        return String(hash) + \":\" + source.length;\r\n    },\r\n    loadPrev() {\r\n        return String(LSPlayer.getLocal(\"pv\") || \"\");\r\n    },\r\n    savePrev(text) {\r\n        const rest = String(text || \"\");\r\n        if (rest) LSPlayer.setLocal(\"pv\", rest.slice(0, Content.slotChars));\r\n        else LSPlayer.deleteLocal(\"pv\");\r\n    },\r\n    clearPrev() {\r\n        LSPlayer.deleteLocal(\"pv\");\r\n    },\r\n    rememberInk(turn, text, keepPrev) {\r\n        if (keepPrev) this.savePrev(text);\r\n        else this.clearPrev();\r\n        LSPlayer.setLocal(\"inkLast\", this.inkMark(turn, text));\r\n        LSPlayer.deleteLocal(\"inkAt\");\r\n        LSPlayer.deleteLocal(\"inkPaint\");\r\n    },\r\n    dropIdle() {\r\n        this.clearLive();\r\n        LSPlayer.deleteLocal(\"word\");\r\n        LSPlayer.deleteLocal(\"wordN\");\r\n        LSPlayer.deleteLocal(\"hinted\");\r\n        LSPlayer.deleteLocal(\"hintText\");\r\n        LSPlayer.deleteLocal(\"inkSync\");\r\n        LSPlayer.deleteLocal(\"inkHist\");\r\n        LSPlayer.deleteLocal(\"inkAdd\");\r\n        Gate.reset();\r\n    },\r\n    paintAll(text) {\r\n        const strokes = Pack.unpack(text);\r\n        let at = Math.max(0, Math.floor(Number(LSPlayer.getLocal(\"inkAt\") || 0)));\r\n        if (!at) LSUi.clearCanvas(Content.board);\r\n        let lines = 0;\r\n        while (at < strokes.length && lines < 160) {\r\n            this.drawStroke(strokes[at], 1);\r\n            lines += Math.max(1, strokes[at].points.length);\r\n            at += 1;\r\n        }\r\n        if (at < strokes.length) {\r\n            LSPlayer.setLocal(\"inkAt\", at);\r\n            return false;\r\n        }\r\n        LSPlayer.deleteLocal(\"inkAt\");\r\n        return true;\r\n    },\r\n    replay() {\r\n        const game = Match.host();\r\n        if (!game || (game.s !== \"d\" && game.s !== \"v\")) return;\r\n        let text = \"\";\r\n        if (game.d === Room.me()) {\r\n            const ink = Match.localInk();\r\n            text = ink && ink.n === game.n ? this.inkText(ink) : \"\";\r\n        } else {\r\n            const got = this.unpackInk(LSCharacter.getBigData(game.d, \"ink\"));\r\n            text = got.n === game.n ? got.text : \"\";\r\n        }\r\n        const mark = this.inkMark(game.n, text);\r\n        if (LSPlayer.getLocal(\"inkLast\") === mark && !LSPlayer.getLocal(\"inkAt\")) return;\r\n        if (game.d === Room.me()) {\r\n            if (LSPlayer.getLocal(\"live\")) return;\r\n            if (!LSPlayer.getLocal(\"inkLast\")) {\r\n                if (!this.paintAll(text)) return;\r\n            }\r\n            this.rememberInk(game.n, text, false);\r\n            return;\r\n        }\r\n        const prev = this.loadPrev();\r\n        if (!LSPlayer.getLocal(\"inkAt\") && this.drawDelta(prev, text)) {\r\n            this.rememberInk(game.n, text, true);\r\n            return;\r\n        }\r\n        if (String(LSPlayer.getLocal(\"inkPaint\") || \"\") !== mark) {\r\n            LSPlayer.setLocal(\"inkPaint\", mark);\r\n            LSPlayer.setLocal(\"inkAt\", 0);\r\n        }\r\n        if (!this.paintAll(text)) return;\r\n        LSPlayer.deleteLocal(\"inkPaint\");\r\n        this.rememberInk(game.n, text, true);\r\n    },\r\n    sameStroke(left, right) {\r\n        if (!left || !right || left.color !== right.color || left.points.length !== right.points.length) return false;\r\n        for (let i = 0; i < left.points.length; i++) {\r\n            if (left.points[i].x !== right.points[i].x || left.points[i].y !== right.points[i].y) return false;\r\n        }\r\n        return true;\r\n    },\r\n    drawStroke(stroke, from) {\r\n        const color = Content.colors[stroke.color] || Content.colors[0];\r\n        if (stroke.points.length === 1) {\r\n            const dot = stroke.points[0];\r\n            LSUi.line(Content.board, dot.x, dot.y, dot.x, dot.y, color, Content.pen);\r\n            return;\r\n        }\r\n        const flat = [];\r\n        for (let p = Math.max(1, from || 1) - 1; p < stroke.points.length; p++) flat.push(stroke.points[p].x, stroke.points[p].y);\r\n        LSUi.lines(Content.board, flat, color, Content.pen);\r\n    },\r\n    drawDelta(before, after) {\r\n        const prev = Pack.unpack(before);\r\n        const next = Pack.unpack(after);\r\n        if (!next.length || next.length < prev.length) return false;\r\n        const shared = prev.length ? prev.length - 1 : 0;\r\n        for (let i = 0; i < shared; i++) {\r\n            if (!this.sameStroke(prev[i], next[i])) return false;\r\n        }\r\n        if (prev.length) {\r\n            const oldLast = prev[prev.length - 1];\r\n            const newLast = next[prev.length - 1];\r\n            if (!oldLast || !newLast || oldLast.color !== newLast.color) return false;\r\n            let grow = newLast.points.length >= oldLast.points.length;\r\n            for (let i = 0; grow && i < oldLast.points.length; i++) {\r\n                if (oldLast.points[i].x !== newLast.points[i].x || oldLast.points[i].y !== newLast.points[i].y) grow = false;\r\n            }\r\n            if (grow) this.drawStroke(newLast, oldLast.points.length);\r\n            else {\r\n                // 实时笔画收笔后换成抽稀版，起点相同就直接叠画，不整张重画。\r\n                const a = oldLast.points[0];\r\n                const b = newLast.points[0];\r\n                if (a.x !== b.x || a.y !== b.y) return false;\r\n                this.drawStroke(newLast, 1);\r\n            }\r\n        }\r\n        for (let i = prev.length; i < next.length; i++) this.drawStroke(next[i], 1);\r\n        return true;\r\n    },\r\n    resetLocal() {\r\n        this.clearBoard();\r\n        LSPlayer.deleteLocal(\"word\");\r\n    },\r\n};\r\n\r\nconst Logic = {\n    norm(text) {\n        return String(text || \"\").replace(/\\s+/g, \"\").toLowerCase();\n    },\n    hint(word) {\n        const text = String(word || \"\");\n        let out = \"\";\n        for (let i = 0; i < text.length; i++) out += (out ? \" \" : \"\") + \"_\";\n        return out || \"_\";\n    },\n    scoreGuess(order) {\n        if (order <= 1) return 5;\n        if (order === 2) return 4;\n        if (order === 3) return 3;\n        return 2;\n    },\n    scoreDraw(ok, total) {\n        if (!total || !ok) return 0;\n        if (ok >= total) return 5;\n        if (ok * 2 >= total) return 4;\n        return 3;\n    },\n};\n\nconst Match = {\n    live() {\n        const view = Party.view();\n        return Boolean(view.joined || LSUi.shown(Content.ui));\n    },\n    host() {\n        const raw = Party.hostState();\n        if (!raw) return null;\n        const x = raw.x && typeof raw.x === \"object\" ? raw.x : {};\n        const phase = raw.s === \"p\" ? (raw.ph || \"d\") : raw.s;\n        return {\n            s: phase,\n            r: raw.r,\n            i: raw.i,\n            d: raw.d,\n            n: raw.n,\n            t: 0,\n            c: raw.cLeft || 0,\n            p: raw.p || [],\n            o: raw.o || [],\n            sc: raw.sc || [],\n            a: x.a || \"\",\n            L: x.L || 0,\n            H: x.H || \"\",\n            u: x.u || \"\",\n            ok: x.ok || [],\n        };\n    },\n    localInk() {\n        const value = LSPlayer.getLocal(\"ink\");\n        return value && typeof value === \"object\" ? value : null;\n    },\n    saveInk(next) {\n        LSPlayer.setLocal(\"ink\", next);\n    },\n    amHost() {\n        return Party.view().amHost;\n    },\n    amDrawer(game) {\n        return Boolean(game && game.d === Room.me());\n    },\n    inPlay(game) {\n        return Boolean(game && (game.p || []).indexOf(Room.me()) >= 0);\n    },\n    guessed(game, member) {\n        return Boolean(game && (game.ok || []).indexOf(member) >= 0);\n    },\n    saveX(fields) {\n        Party.patchHost(fields);\n    },\n    tick() {\n        const game = this.host();\n        this.syncPlay(game);\n        this.waitGuess();\n        this.pickWord(game);\n        this.revealHint(game);\n        this.tryAnnounce(game);\n    },\n    pickWord(game) {\n        if (!game || game.s !== \"d\" || !this.amDrawer(game)) return;\n        if (LSPlayer.getLocal(\"wordN\") === game.n && LSPlayer.getLocal(\"word\")) {\n            if (!game.L) this.publishLen(game);\n            return;\n        }\n        if (game.L) {\n            this.lostWord(game);\n            return;\n        }\n        const pool = Content.unusedWords(game);\n        const word = Rand.pick(pool);\n        LSPlayer.setLocal(\"word\", word);\n        LSPlayer.setLocal(\"wordN\", game.n);\n        LSPlayer.deleteLocal(\"hinted\");\n        Gate.clear(\"a\");\n        this.publishLen(game);\n    },\n    publishLen(game) {\n        const word = String(LSPlayer.getLocal(\"word\") || \"\");\n        if (!word || !game) return;\n        if (this.amHost()) {\n            if (!game.L) this.saveX({ L: word.length });\n            return;\n        }\n        if (!Gate.pass(\"L\", game.n, 1000)) return;\n        Party.tellHost({ k: \"L\", n: game.n, L: word.length });\n    },\n    takeLen(member, params) {\n        if (!this.amHost()) return;\n        const game = this.host();\n        if (!game || game.s !== \"d\" || member !== game.d || game.L) return;\n        if (params.n !== game.n) return;\n        const len = Math.floor(Number(params.L) || 0);\n        if (len < 1 || len > 40) return;\n        this.saveX({ L: len });\n    },\n    syncPlay(game) {\n        const mine = Store.mine(Content.key);\n        if (!mine || !game || game.s === \"l\") return;\n        if (game.n && game.n !== LSPlayer.getLocal(\"turn\")) {\n            Party.patch({ gs: \"\", vt: 0 });\n            LSPlayer.setLocal(\"turn\", game.n);\n            LSPlayer.deleteLocal(\"guessText\");\n            LSPlayer.deleteLocal(\"pending\");\n            LSPlayer.deleteLocal(\"pendingAt\");\n            Gate.reset();\n            Draw.clearBoard();\n            if (game.s === \"d\" && game.d === Room.me()) Draw.clearInk(game.n);\n            else Draw.dropIdle();\n            LSPlayer.deleteBigData(\"ink\");\n        }\n        if (game.s === \"r\" && mine.rd) Party.patch({ rd: 0 });\n        if (game.s === \"l\" && !LSPlayer.getLocal(\"lobbyClean\")) {\n            Party.patch({ rd: 0, gs: \"\", vt: 0 });\n            LSPlayer.setLocal(\"lobbyClean\", 1);\n            Draw.resetLocal();\n        }\n        if (game.s !== \"l\") LSPlayer.deleteLocal(\"lobbyClean\");\n    },\n    allGuessed(game) {\n        const players = game.p || [];\n        let need = 0;\n        let ok = 0;\n        for (let i = 0; i < players.length; i++) {\n            if (players[i] === game.d) continue;\n            need += 1;\n            if ((game.ok || []).indexOf(players[i]) >= 0) ok += 1;\n        }\n        return need > 0 && ok === need;\n    },\n    openShow(word) {\n        const game = this.host();\n        if (!game || !this.amHost()) return;\n        const players = game.p || [];\n        let guessers = 0;\n        for (let i = 0; i < players.length; i++) if (players[i] !== game.d) guessers += 1;\n        Party.addScore(game.d, Logic.scoreDraw((game.ok || []).length, guessers));\n        this.saveX({\n            a: word || \"\",\n            u: word ? Content.addUsed(game, word) : (game.u || \"\"),\n        });\n        const raw = Party.hostState();\n        if (!raw) return;\n        raw.ph = \"v\";\n        raw.left = Content.showMs();\n        Party.saveHost(raw);\n    },\n    tryAnnounce(game) {\n        if (!game || game.s !== \"d\" || !this.amDrawer(game) || game.a) return;\n        if (!this.allGuessed(game) && Party.view().left > 0) return;\n        this.announceWord(Party.view().host);\n    },\n    announceWord(member) {\n        const game = this.host();\n        const word = String(LSPlayer.getLocal(\"word\") || \"\");\n        if (!game || game.s !== \"d\" || !this.amDrawer(game) || !word) return;\n        if (member && member !== Party.view().host && member !== Room.me()) return;\n        if (this.amHost()) {\n            this.takeAnswer(Room.me(), { k: \"a\", n: game.n, w: word });\n            return;\n        }\n        if (!Gate.pass(\"a\", game.n, 1000)) return;\n        Party.tellHost({ k: \"a\", n: game.n, w: word });\n    },\n    takeAnswer(member, params) {\n        if (!this.amHost()) return;\n        const game = this.host();\n        if (!game || game.s !== \"d\" || member !== game.d || game.a || !game.L) return;\n        if (params.n !== game.n) return;\n        const word = String(params.w || \"\").trim();\n        if (!this.validAnswer(game, word)) return;\n        this.openShow(word);\n    },\n    takeSkip(member, params) {\n        if (!this.amHost()) return;\n        const game = this.host();\n        if (!game || game.s !== \"d\" || member !== game.d || game.a) return;\n        if (params.n !== game.n) return;\n        this.openShow(\"\");\n    },\n    lostWord(game) {\n        if (!game) return;\n        if (this.amHost()) {\n            this.openShow(\"\");\n            return;\n        }\n        if (!Gate.pass(\"z\", game.n, 1000)) return;\n        Party.tellHost({ k: \"z\", n: game.n });\n    },\n    validAnswer(game, word) {\n        if (!word || !Content.hasWord(word)) return false;\n        if (game.L && word.length !== game.L) return false;\n        if (Content.usedList(game).indexOf(word) >= 0 && Content.unusedWords(game).length < Content.words().length) return false;\n        const hint = String(game.H || \"\");\n        const split = hint.indexOf(\":\");\n        if (split >= 0) {\n            const at = Number(hint.slice(0, split));\n            const shown = hint.slice(split + 1);\n            if (word.charAt(at) !== shown) return false;\n        }\n        return true;\n    },\n    revealHint(game) {\n        if (!game || game.s !== \"d\" || !this.amDrawer(game) || game.H) return;\n        const wait = Content.hintMs();\n        if (!wait || Party.view().left > wait) return;\n        const word = String(LSPlayer.getLocal(\"word\") || \"\");\n        if (!word || word.length < 2 || (game.L && game.L < 2)) return;\n        let hint = String(LSPlayer.getLocal(\"hintText\") || \"\");\n        if (LSPlayer.getLocal(\"hinted\") !== game.n || !hint) {\n            const index = Rand.int(word.length);\n            hint = index + \":\" + word.charAt(index);\n            LSPlayer.setLocal(\"hinted\", game.n);\n            LSPlayer.setLocal(\"hintText\", hint);\n        }\n        if (this.amHost()) {\n            this.saveX({ H: hint });\n            return;\n        }\n        if (!Gate.pass(\"h\", game.n, 1000)) return;\n        Party.tellHost({ k: \"h\", n: game.n, H: hint });\n    },\n    takeHint(member, params) {\n        if (!this.amHost()) return;\n        const game = this.host();\n        if (!game || game.s !== \"d\" || member !== game.d || game.H) return;\n        if (params.n !== game.n) return;\n        if (game.L && game.L < 2) return;\n        const hint = String(params.H || \"\");\n        const split = hint.indexOf(\":\");\n        if (split < 1) return;\n        const at = Number(hint.slice(0, split));\n        const shown = hint.slice(split + 1);\n        if (!(at >= 0) || (game.L && at >= game.L) || shown.length !== 1) return;\n        this.saveX({ H: hint });\n    },\n    guess(text) {\n        const game = this.host();\n        const mine = Store.mine(Content.key);\n        if (!game || !mine || game.s !== \"d\" || !this.inPlay(game) || game.d === Room.me()) return;\n        const said = String(text || \"\").trim();\n        if (!said) return;\n        if (this.guessed(game, Room.me()) || LSPlayer.getLocal(\"pending\")) return;\n        LSPlayer.setLocal(\"pending\", said);\n        LSPlayer.setLocal(\"pendingAt\", LSEvent.time);\n        LSPlayer.setLocal(\"guessText\", said);\n        if (!game.d) return;\n        LSChatRoom.sendMessage(game.d, { k: \"g\", t: said });\n    },\n    takeGuess(member, text) {\n        const game = this.host();\n        const said = String(text || \"\").trim();\n        if (!game || game.s !== \"d\" || !this.amDrawer(game) || !said) return;\n        if ((game.p || []).indexOf(member) < 0 || member === game.d) return;\n        if (this.guessed(game, member)) return;\n        const word = String(LSPlayer.getLocal(\"word\") || \"\");\n        if (!word) return;\n        const hit = Logic.norm(said) === Logic.norm(word) ? 1 : 0;\n        if (member !== Room.me()) LSChatRoom.sendMessage(member, { k: \"r\", ok: hit, t: said });\n        if (this.amHost()) this.takeJudge(Room.me(), { k: \"k\", m: member, ok: hit, n: game.n });\n        else Party.tellHost({ k: \"k\", m: member, ok: hit, n: game.n });\n        if (member === Room.me()) this.takeResult(Room.me(), { k: \"r\", ok: hit, t: said });\n    },\n    takeJudge(member, params) {\n        if (!this.amHost()) return;\n        const game = this.host();\n        if (!game || game.s !== \"d\" || member !== game.d || params.n !== game.n) return;\n        const who = Math.floor(Number(params.m) || 0);\n        if (!who || (game.p || []).indexOf(who) < 0 || who === game.d) return;\n        if (this.guessed(game, who)) return;\n        if (!params.ok) return;\n        Party.addScore(who, Logic.scoreGuess((game.ok || []).length + 1));\n        const ok = (game.ok || []).slice();\n        ok.push(who);\n        this.saveX({ ok: ok });\n    },\n    takeResult(member, params) {\n        const game = this.host();\n        if (!game || member !== game.d) return;\n        const mine = Store.mine(Content.key);\n        const said = String(params.t || LSPlayer.getLocal(\"pending\") || \"\");\n        if (!mine || !said) return;\n        LSPlayer.deleteLocal(\"pending\");\n        LSPlayer.deleteLocal(\"pendingAt\");\n        if (params.ok) {\n            LSPlayer.deleteLocal(\"guessText\");\n            Room.say(\"🎉 \" + Room.nameOf(Room.me()) + \" 猜对了答案！\");\n            return;\n        }\n        const seen = String(mine.gs || \"\").split(\" / \");\n        for (let i = 0; i < seen.length; i++) {\n            if (Logic.norm(seen[i]) === Logic.norm(said)) return;\n        }\n        const gs = mine.gs ? mine.gs + \" / \" + said : said;\n        Party.patch({ gs: gs.slice(0, 80) });\n        LSPlayer.deleteLocal(\"guessText\");\n        Room.say(Room.nameOf(Room.me()) + \" 猜测答案是 \" + said);\n    },\n    waitGuess() {\n        if (!LSPlayer.getLocal(\"pending\")) return;\n        if (LSEvent.time - Number(LSPlayer.getLocal(\"pendingAt\") || 0) < 5000) return;\n        LSPlayer.deleteLocal(\"pending\");\n        LSPlayer.deleteLocal(\"pendingAt\");\n    },\n    vote(dir) {\n        const game = this.host();\n        const mine = Store.mine(Content.key);\n        if (!game || !mine || game.s !== \"v\" || !this.inPlay(game) || mine.vt || game.d === Room.me()) return;\n        Party.patch({ vt: dir });\n        if (dir > 0) Room.say(\"👍 \" + Room.nameOf(Room.me()) + \" 点了一个赞\");\n        else Room.say(\"👎 \" + Room.nameOf(Room.me()) + \" 点了一个踩\");\n    },\n};\n\nconst Ui = {\n    open() {\n        LSPlayer.deleteLocal(\"inkLast\");\n        Draw.clearPrev();\n        LSUi.show(this.tree());\n    },\n    askLeave() {\n        if (!Party.view().joined) {\n            LSUi.close(Content.ui);\n            return;\n        }\n        LSUi.confirm(\"leaveAsk\", \"确认离开游戏？\");\n    },\n    leave() {\n        Party.leave();\n        Draw.resetLocal();\n        LSUi.close(Content.ui);\n    },\n    tree() {\n        const view = Party.view();\n        const game = Match.host() || { s: \"l\", r: 1, d: 0, p: [], sc: [], a: \"\", n: 0, L: 0, H: \"\", ok: [] };\n        const mine = Store.mine(Content.key);\n        const seated = view.joined;\n        const inPlay = Match.inPlay(game);\n        const drawer = game.d === Room.me();\n        const playing = game.s === \"d\" || game.s === \"v\";\n        const canDraw = Boolean(playing && game.s === \"d\" && drawer);\n        const word = String(LSPlayer.getLocal(\"word\") || \"\");\n        const pending = String(LSPlayer.getLocal(\"pending\") || \"\");\n        const locked = Boolean(pending || Match.guessed(game, Room.me()));\n        return {\n            type: \"panel\",\n            key: Content.ui,\n            x: 0.06, y: 0.05, w: 0.88, h: 0.88,\n            title: title,\n            children: [\n                { type: \"row\", gap: 10, pack: \"center\", place: \"center\", children: [\n                    { type: \"text\", id: \"status\", text: this.status(view, game) },\n                    { type: \"text\", id: \"hint\", text: this.hintText(game, word, drawer) },\n                ]},\n                { type: \"grid\", tracks: \"minmax(0,1fr) 200px\", gap: 12, grow: 1, children: [\n                    { type: \"col\", gap: 8, children: [\n                        { type: \"canvas\", id: Content.board, background: \"#f4f1ea\", color: Content.colors[Draw.ink()], draw: canDraw },\n                        this.colorRow(canDraw),\n                    ]},\n                    { type: \"col\", gap: 4, clip: \"auto\", children: this.seats(view, game) },\n                ]},\n                { type: \"row\", gap: 6, place: \"center\", hidden: !(game.s === \"d\" && inPlay && !drawer), children: [\n                    { type: \"text\", id: \"guessLabel\", text: \"输入答案：\", grow: 0 },\n                    { type: \"input\", id: \"guess\", value: pending || String(LSPlayer.getLocal(\"guessText\") || \"\"), grow: 1, submit: \"sendGuess\", disabled: locked },\n                    { type: \"button\", id: \"sendGuess\", label: pending ? \"判定中\" : \"确定\", grow: 0, disabled: locked },\n                ]},\n                { type: \"row\", gap: 6, children: [\n                    { type: \"button\", id: \"enter\", label: \"加入\", hidden: seated },\n                    { type: \"button\", id: \"ready\", label: mine && mine.rd ? \"取消准备\" : \"准备\", hidden: game.s !== \"l\" || !seated },\n                    { type: \"button\", id: \"like\", label: \"👍 点赞\", hidden: !(game.s === \"v\" && inPlay && mine && !mine.vt && !drawer) },\n                    { type: \"button\", id: \"dislike\", label: \"👎 点踩\", hidden: !(game.s === \"v\" && inPlay && mine && !mine.vt && !drawer) },\n                ]},\n                { type: \"text\", id: \"rank\", text: this.rankText(view, game), hidden: game.s !== \"r\" },\n            ],\n        };\n    },\n    status(view, game) {\n        if (!view.joined) return \"观战中 · 加入后才能准备和游戏\";\n        if (!game || game.s === \"l\") {\n            if (view.countLeft) return \"开局倒计时 \" + Math.max(0, Math.ceil(view.countLeft / 1000)) + \" 秒\";\n            return \"大厅 · 准备后开始，人数至少 2\";\n        }\n        if (game.s === \"d\") return \"第 \" + game.r + \"/\" + Content.rounds() + \" 轮 · 作画 \" + Math.max(0, Math.ceil(view.left / 1000)) + \" 秒\";\n        if (game.s === \"v\") return \"第 \" + game.r + \"/\" + Content.rounds() + \" 轮 · 公布 \" + Math.max(0, Math.ceil(view.left / 1000)) + \" 秒\";\n        return \"本局结束\";\n    },\n    hintText(game, word, drawer) {\n        if (!game || game.s === \"l\") return \"等人准备后开始\";\n        if (game.s === \"v\" || game.s === \"r\") return \"答案：\" + (game.a || \"\");\n        if (game.s === \"d\" && !game.L) return \"等待画手出题\";\n        if (drawer && word) return \"请画：\" + word;\n        let marks = \"\";\n        const count = game.L || 0;\n        const hint = String(game.H || \"\");\n        const split = hint.indexOf(\":\");\n        const at = split >= 0 ? Number(hint.slice(0, split)) : -1;\n        const shown = split >= 0 ? hint.slice(split + 1) : \"\";\n        for (let i = 0; i < count; i++) marks += (marks ? \" \" : \"\") + (i === at && shown ? shown : \"_\");\n        const name = game.d ? Room.nameOf(game.d) : \"\";\n        return name ? name + \" 正在画 \" + marks : marks;\n    },\n    colorRow(show) {\n        const buttons = [];\n        for (let i = 0; i < Content.colors.length; i++) {\n            buttons.push({\n                type: \"button\",\n                id: \"ink\" + i,\n                label: \"●\",\n                color: Content.colors[i],\n                background: Draw.ink() === i ? \"#2a2114\" : \"\",\n                hidden: !show,\n            });\n        }\n        buttons.push({ type: \"button\", id: \"undo\", label: \"撤销\", hidden: !show, disabled: !Draw.hasInk() });\n        return { type: \"row\", gap: 4, wrap: true, children: buttons };\n    },\n    seats(view, game) {\n        const nodes = [];\n        const lobby = !game || game.s === \"l\";\n        const players = lobby ? view.lobby : (game.p || []);\n        for (let i = 0; i < players.length; i++) {\n            const member = players[i];\n            const data = Store.of(member, Content.key) || {};\n            const at = (game.p || []).indexOf(member);\n            const score = game && game.sc && at >= 0 && typeof game.sc[at] === \"number\" ? game.sc[at] : 0;\n            const hit = Boolean(game && (game.ok || []).indexOf(member) >= 0);\n            const right = lobby ? (data.rd ? \"已准备\" : \"未准备\") : (member === game.d ? \"作画中\" : (hit ? \"已猜对\" : (data.gs || \"\")));\n            nodes.push({\n                type: \"text\",\n                id: \"p\" + member,\n                text: lobby ? (Room.nameOf(member) + \"  \" + right) : (Room.nameOf(member) + \"  \" + score + \"分  \" + right),\n                color: Room.colorOf(member),\n            });\n        }\n        if (!nodes.length) nodes.push({ type: \"text\", id: \"p0\", text: lobby ? \"还没有人进入大厅\" : \"还没有正式玩家\" });\n        return nodes;\n    },\n    rankText(view, game) {\n        const players = (game.p || []).slice();\n        const rows = [];\n        for (let i = 0; i < players.length; i++) {\n            rows.push({ member: players[i], sc: game.sc && typeof game.sc[i] === \"number\" ? game.sc[i] : 0 });\n        }\n        rows.sort(function (a, b) { return b.sc - a.sc; });\n        let text = \"你画我猜 最终排名\";\n        for (let i = 0; i < rows.length; i++) text += \"\\n\" + (i + 1) + \". \" + Room.nameOf(rows[i].member) + \"  \" + rows[i].sc + \"分\";\n        return text;\n    },\n    rankLine(game) {\n        return this.rankText(Party.view(), game).replace(/\\n/g, \"  \");\n    },\n};\n\nParty.define({\n    key: Content.key,\n    hostKey: Content.hostKey,\n    ui: Content.ui,\n    maxPlayers: Content.maxPlay,\n    minPlayers: 2,\n    rounds: function () { return Content.rounds(); },\n    countMs: function () { return Content.countMs(); },\n    rankMs: function () { return Content.rankMs; },\n    empty: function () { return { a: \"\", L: 0, H: \"\", u: \"\", ok: [] }; },\n    turnStart: function () {\n        Draw.resetLocal();\n        LSPlayer.deleteLocal(\"word\");\n        LSPlayer.deleteLocal(\"wordN\");\n        LSPlayer.deleteLocal(\"hintText\");\n        Gate.clear(\"z\");\n        return { ph: \"d\", ms: Content.drawMs(), x: { a: \"\", L: 0, H: \"\", ok: [] } };\n    },\n    tick: function (game) {\n        if (game.s !== \"p\" || game.ph !== \"d\") return null;\n        const viewGame = Match.host();\n        if (viewGame && Match.allGuessed(viewGame)) return null;\n        return null;\n    },\n    phaseEnd: function (game) {\n        if (game.ph === \"d\") {\n            const word = String((game.x && game.x.a) || \"\");\n            if (!word && game.d) {\n                if (Party.view().left > -5000 && !(game.x && game.x.a)) {\n                    // 给画手几秒公布答案。\n                }\n            }\n            Match.announceWord(game.d);\n            if (Party.view().amHost && Match.host() && Match.host().s === \"d\") Match.openShow(\"\");\n            return null;\n        }\n        if (game.ph === \"v\") return \"endTurn\";\n        return \"endTurn\";\n    },\n    rankLine: function (game) {\n        return Ui.rankLine(Match.host() || game);\n    },\n});\n";
 
 /** 范例脚本放在 docs/samples/scripts，文件名是 中文-英文。选中后按新建内嵌处理。 */
 const SCRIPT_SAMPLES = [
@@ -45100,7 +45101,8 @@ function stripComments(source) {
 
 const RESERVED = new Set([
     "onNear", "onClick", "onMenu", "onTick", "onUi", "onMessage", "onBigData", "onPlayerJoin", "onPlayerLeave", "menuItems", "uiTree",
-    "LSScene", "LSCharacter", "LSPlayer", "LSChatRoom", "LSUi", "LSEvent",
+    "LSScene", "LSCharacter", "LSPlayer", "LSChatRoom", "LSUi", "LSEvent", "LSRandom", "LSCrypto",
+    "Table", "Party", "Cards", "Chips", "Room", "Store", "Gate", "Rand", "TableUi",
 ]);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const VAR_LINE = /^\s*(?:let|var|const)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*;?\s*$/;
@@ -45607,9 +45609,9 @@ function renderGuide$1(doc, main, source) {
     flush();
 }
 
-var guideEn = "# Script Guide\r\n\r\nA script is a piece of JavaScript in the asset library, attached to an image, model, primitive or text. It does not run in edit mode; in play mode the host calls its entry functions. Samples live in `docs/samples/scripts`: `计数-count.js` (minimal, single player), `井字棋-tictactoe.js` (two-player turns), `你画我猜-drawguess.js` (multiplayer, canvas, big data).\r\n\r\nThis guide is the only reference you need. Behavior stated here is guaranteed by the plugin; do not assume anything that is not written.\r\n\r\n## 1. What the host does, what the script does\r\n\r\nAlready handled by the host. Do not reimplement:\r\n\r\n- Sandbox, time limit, memory limit, error toasts (the same error from the same node is shown at most once per 5 seconds).\r\n- Context reuse: for the same node and the same script and parameters, top-level variables survive between callbacks.\r\n- Message source tag: every message carries the sender's node id (`LSEvent.node`), so scripts can filter by source.\r\n- Big data chunking, compression, hash checks, resending missing chunks, rate limiting, resending to newcomers.\r\n- Per-callback read cache: `LSCharacter.*` and `LSPlayer.getData` cross the host boundary once per callback. Repeated reads are free. You get copies; mutating them does not change saved data.\r\n- Write validation: `setData`, `setLocal` and friends return `false` when a value cannot be stored. The old value stays and nothing is truncated.\r\n- Room isolation: script data in `MapData` is cleared when you leave and enter a different room. A refresh or reconnect in the same room keeps it.\r\n- Window layout, dragging, close button, confirm dialogs, canvas scaling, pointer sampling, batch line drawing.\r\n\r\nThe script owns: game rules, who is the authority (host), state versions, timeouts, anti-cheat checks, and UI content.\r\n\r\n## 2. Runtime\r\n\r\n- The engine is QuickJS with ES2020 syntax (`let`, `const`, arrow functions, classes, destructuring, template strings).\r\n- Each callback may run for at most 40 ms; the context may use at most 8 MB. On timeout, out of memory or stack overflow the context is destroyed and the script reruns from the top on the next callback, so top-level variables reset.\r\n- A normal exception (`throw`, reading a property of `undefined`) only aborts that one callback. Top-level variables are kept.\r\n- The context is also destroyed when the source changes, a `@param` value changes, the node leaves the scene, play mode ends, or you leave the room.\r\n- There are no timers. Do delays in `onTick` by comparing `LSEvent.time`.\r\n- These words are forbidden outside comments, including inside strings: `import` `export` `eval` `Function` `window` `document` `globalThis` `Player` `Character` `ChatRoomCharacter` `ChatRoomData` `ServerSend` `fetch` `XMLHttpRequest` `WebSocket` `Worker` `require` `process` `setTimeout` `setInterval` `setImmediate`. If any appears, the whole script does not run. Matching is by whole word: `myCharacter` and `players` are fine, but a standalone `\"Player\"` or `\"export\"` in a string triggers it. Use other wording in UI text, for example `\"Players\"` or `\"Gamer\"`.\r\n\r\n## 3. Entry functions\r\n\r\nWrite only the ones you need; missing ones are never called. Entries must be top-level `function name(...)` declarations.\r\n\r\n```js\r\nfunction onNear() {}                    // once when entering the near radius\r\nfunction onClick() {}                   // entity clicked\r\nfunction menuItems() { return []; }     // click menu, returns [{ label, entry }]\r\nfunction onMenu(entry) {}               // menu item picked\r\nfunction onTick() {}                    // every frame (about 60 per second)\r\nfunction onUi(id, value) {}             // UI action\r\nfunction onMessage(member, params) {}   // message for this node received\r\nfunction onBigData(member, key, text) {}// someone's big data item fully received\r\nfunction onPlayerJoin(member) {}        // someone entered the room\r\nfunction onPlayerLeave(member) {}       // someone left the room\r\nfunction uiTree() { return null; }      // current UI tree, used for automatic refresh\r\n```\r\n\r\nDispatch rules:\r\n\r\n- Every player's client runs the same script independently. There is no server; nobody can see another client's local variables.\r\n- `onTick` runs for everyone in the room who has the plugin, whether they take part or not. Check \"am I involved\" first and `return` immediately if not, or every spectator loses frame rate.\r\n- On click: if `menuItems()` returns a non-empty list, the menu opens and `onClick` also runs. Otherwise only `onClick` runs.\r\n- `onNear` fires again after leaving and re-entering. See section 4 for the radius.\r\n- `onPlayerJoin` reports only people who arrive after play starts. People already present are not reported; use `LSCharacter.list()` for the roster.\r\n- `sendMessageAll` also delivers to the sender's own `onMessage`.\r\n- When `uiTree()` exists and this node has a window open, the host calls it after every other callback and refreshes the window, so at least once per frame while open. Keep `uiTree()` cheap: read state and build objects only, never write data or send messages. It is not called while no window is open, and it is skipped while a canvas is being drawn on.\r\n- An exception in one callback affects neither other nodes nor this node's next callback.\r\n\r\n## 4. Editable parameters (@param)\r\n\r\nA top-level `let`/`var`/`const` whose same-line comment starts with `@param` appears in the inspector for the room owner to edit. Only literals are supported: number, string, number array, string array. Variables inside functions, expressions and objects do not count.\r\n\r\n```js\r\nlet nearRange = 1.5;            // @param Near radius [0.2, 8]\r\nlet title = \"Door\";             // @param Title\r\nlet menuLabels = [\"Look\", \"\"];  // @param Menu [2]\r\nlet ranges = [1, 2, 3];         // @param Steps [3] [0, 10]\r\nlet tickCount = 0;              // plain comment, not a parameter\r\n```\r\n\r\n- The text after `@param` is the inspector label, up to 32 characters. A bare `// @param` shows the variable name.\r\n- Numbers and number arrays may add `[min, max]` to get a slider. For arrays the range applies to every item.\r\n- Arrays may add `[length]` to fix the item count, e.g. `[3]`. `[3]` is a length; `[0, 8]` is a range.\r\n- At most 24 parameters per script and 16 items per array.\r\n- The node stores only changed values. The host substitutes them into the source before running. Deleting a variable drops its stored override.\r\n- Changing a parameter rebuilds the context.\r\n\r\nNear radius: the host uses a top-level number named `nearRange` if present, otherwise the first number or number-array parameter. The largest positive value is the radius in meters. With no positive value, `onNear` never fires.\r\n\r\nTypical menu:\r\n\r\n```js\r\nlet menuLabels = [\"Look\", \"Sit\", \"\"]; // @param Menu [3]\r\n\r\nfunction menuItems() {\r\n    return menuLabels.map((label, entry) => ({ label, entry })).filter((item) => item.label);\r\n}\r\n\r\nfunction onMenu(entry) {\r\n    LSUi.toast(menuLabels[entry] || \"\");\r\n}\r\n```\r\n\r\nAt most 16 menu items; items with an empty `label` are not shown.\r\n\r\n## 5. Storage: which one to use\r\n\r\n- `LSPlayer.setData` (public, small): readable by everyone in the room. Up to 32 keys, 4000 characters per string, whole character MapData at most 64000 bytes. Survives a same-room refresh or reconnect; cleared after leaving and entering another room. For game state, ready flags, scores.\r\n- `LSPlayer.setBigData` (public, large text): readable by everyone in the room. One string per key, up to 16000 characters. Memory only; cleared when play ends or you leave the room. For strokes, long text, large boards.\r\n- `LSPlayer.setLocal` (private to this client): only you can read it, one bag per node. Up to 32 keys, 16000 characters per string. Cleared when play ends or you leave the room. For UI toggles, input drafts, secret answers.\r\n\r\nCommon rules:\r\n\r\n- Keys are trimmed and cut to 32 characters. All games share one player's `setData` space, so prefix keys per game, e.g. `\"ttt\"`, `\"dg\"`.\r\n- Values may be numbers, strings, booleans, `null`, and arrays or objects up to four levels deep with at most 32 items per level. Functions, `undefined`, `NaN` and over-long strings make the write fail.\r\n- A write returns `true` when stored (an unchanged value counts) and `false` when not; the old value stays. Check the result of important writes.\r\n- Missing values read as `null` from `getData` and `getLocal`, and as `\"\"` from `getBigData`.\r\n- Reads return copies. Call `setData` again after changing one.\r\n\r\n`setData` sync semantics:\r\n\r\n- A write updates your client at once; the host then merges and broadcasts it. Rapid writes to the same key may reach others as only the last value. So do not write events (\"just placed a piece\") into `setData`; write the full state (the whole board) with an increasing version number so readers can tell old from new.\r\n- Others usually see a new value after a few hundred milliseconds. Never assume they read it immediately.\r\n- When a node leaves the scene, only the keys it wrote are cleared.\r\n\r\n`setBigData` sync semantics:\r\n\r\n- Each key keeps only the latest text. After a change the host sends it to the room; newcomers and reconnecting players get it automatically after a hash check. Just call `setBigData`; never poll or re-request yourself.\r\n- When a peer has received it in full, their `onBigData(your member number, key, text)` runs. Anyone can also read the latest complete text with `LSCharacter.getBigData(member, key)` at any time.\r\n- `LSPlayer.getBigData(key)` reads your own latest text. `deleteBigData(key)` removes yours and clears received copies of that key on your client.\r\n- Texts are isolated per node: another node using the same key does not interfere.\r\n- `LSPlayer.requestBigData(member, key)` asks a peer once. You rarely need it.\r\n\r\n## 6. Messages\r\n\r\n`LSChatRoom.sendMessage(member, params)` sends to one person in the room; `LSChatRoom.sendMessageAll(params)` sends to the whole room, sender included. Messages never appear in chat; on the receiving client they go to **every** node whose script defines `onMessage(sender, params)`, so different nodes and different scripts can talk to each other.\r\n\r\n- In the callback, `LSEvent.node` is the sender's node id and `LSEvent.entity` is your own node id.\r\n- To accept only messages from your own node (most standalone games), start `onMessage` with `if (LSEvent.node !== LSEvent.entity) return;`.\r\n- For cross-node messaging, agree on a channel field in `params` (e.g. `{ ch: \"door\", k: \"open\" }`) and check `ch` first; to accept one specific node, compare `LSEvent.node`. Node ids are listed in `LSScene.entities`.\r\n- On the same client, node A's `sendMessageAll` also triggers node B's `onMessage` locally, which is handy for linking nodes.\r\n\r\n- `params` follows the storage value rules; the whole JSON is at most 2000 characters. Do not use the key `__bd`; the host's big data protocol reserves it.\r\n- Each callback may send at most 6 messages and 2 chat lines. Beyond that, when the target is not in the room, or when params are invalid, the call returns `false`.\r\n- Delivery is best effort and messages can be lost (disconnects, rate limits). Do not keep state in messages. Put state in `setData` and use messages only for requests and notifications that can be recovered from state if lost.\r\n- Never trust an identity claimed inside `params`. The sender is the callback's `member` argument, which comes from the server and cannot be forged.\r\n- A peer without the plugin, or whose script lacks `onMessage`, receives nothing.\r\n\r\n`LSChatRoom.sendAction(text)` and `LSChatRoom.sendActivity(text)` post an Action or Activity to the public chat. Scripts cannot receive chat messages.\r\n\r\n## 7. API reference\r\n\r\n### LSEvent (info about this callback, read only)\r\n\r\n- `entity`: current node id. `hook`: current entry name.\r\n- `time`: local clock in milliseconds. Use it only to measure elapsed time on this client. Clocks differ between players, so never write it into shared state for others to compare against their own clock.\r\n- `entry`, `label`: menu item index and text.\r\n- `uiKey`: key of the window that triggered `onUi`.\r\n- `from`, `target`, `params`, `node`: sender, target (0 for broadcast), params and sender node id (empty for host messages) of a received message.\r\n- `member`: member number for `onPlayerJoin` / `onPlayerLeave`.\r\n\r\n### LSScene\r\n\r\n- `mode`: scene mode. `room`: current room name.\r\n- `entities`: list of scene entities `{ id, name, kind, x, y, z }`, fetched on read.\r\n- `book`: the room's scene book, fetched on read.\r\n- `addLocal(node)`, `updateLocal(id, patch)`, `removeLocal(id)`, `localList()`: personal nodes visible only on this client; removed together with the entity that created them.\r\n- `addLocalAsset(asset)`, `updateLocalAsset(id, patch)`, `removeLocalAsset(id)`, `localAssets()`: personal assets.\r\n\r\n### LSCharacter (people in the room, read only)\r\n\r\n- `list()`: everyone in the room. `self()`: yourself, or `null` if unavailable. `get(member)`: one person, `null` if not in the room.\r\n- Each person has `member`, `name`, `nickname` (empty string if none), `labelColor`, `gender`, `x`, `y`, `z`, `yaw`, `self`, `arousal` (0 to 100), `pos`, `dataReady`. `appearance`, `items` and `lianScene` are fetched only when read.\r\n- `online(member)`: whether this person is in the room.\r\n- `dataReady(member)`: whether this person's scene data has synced to this client. Someone who just joined or reconnected is first `online` true and `dataReady` false; empty data at that point does not mean they left the game. It turns true when their data arrives, or after 8 seconds with no data. For yourself it is true once your local scene is ready.\r\n- `getData(member, key)`: a value this person wrote with `setData`, or `null`.\r\n- `getBigData(member, key)`: the latest fully received text of this person's big data item, or `\"\"`.\r\n\r\nNot readable: account, chat, friends, locks, money, ownership, settings, unworn items, full MapData.\r\n\r\n### LSPlayer (yourself, writable)\r\n\r\n- `walkTo(x, z)`: walk there. `setPose({ x, z, yaw })`: teleport.\r\n- `getData(key)` / `setData(key, value)` / `deleteData(key)`: see section 5; writes return a boolean.\r\n- `getBigData(key)` / `setBigData(key, text)` / `deleteBigData(key)` / `requestBigData(member, key)`: see section 5.\r\n- `getLocal(key)` / `setLocal(key, value)` / `deleteLocal(key)`: see section 5; writes return a boolean.\r\n\r\n### LSUi (local UI)\r\n\r\n- `toast(text)`: floating hint, visible only to you.\r\n- `alert(text)`: dialog with only an OK button.\r\n- `confirm(id, text)`: OK/Cancel dialog, followed by `onUi(id, true or false)`.\r\n- `show(tree)`: open or update a window. Same node plus same `key` means the same window; without `key` the node id is used. At most 4 windows per node.\r\n- `update(tree)`: update an open window only; does nothing when it is closed.\r\n- `patch(id, fields, key)`: change only `label`, `text`, `value`, `hidden`, `disabled`, `min`, `max`, `color`, `background`, `fontSize` of one control.\r\n- `close(key)`: close a window; without `key`, close all windows of this node. `shown(key)`: whether a window is open.\r\n- `line(id, x1, y1, x2, y2, color, width)`: draw a line on a canvas; equal points draw a dot.\r\n- `lines(id, points, color, width)`: draw one polyline; `points` is a flat array `[x1, y1, x2, y2, ...]` of up to 4096 points. Use it when redrawing a whole picture; it is far faster than looping `line`.\r\n- `clearCanvas(id)`: clear a canvas.\r\n- Canvas coordinates are a square 0 to 511 grid; `width` defaults to 3.\r\n\r\n### LSChatRoom\r\n\r\nSee section 6: `sendMessage`, `sendMessageAll`, `sendAction`, `sendActivity`, all returning a boolean.\r\n\r\n## 8. UI tree\r\n\r\nThe root is a `panel` with `key`, `title`, `x`, `y`, `w`, `h` (fractions 0 to 1 of the room view), `css`, `children`.\r\n\r\nNode types:\r\n\r\n- Containers: `panel`, `row` (horizontal), `col` (vertical), `grid` (`cols` 1 to 8, or `tracks` such as `\"minmax(0,1fr) 200px\"`).\r\n- Display: `text` (`text`), `image` (`asset` = scene image asset id, or `url`), `spacer`.\r\n- Controls: `button` (`label`), `input` (`value`; `submit: \"buttonId\"` makes Enter trigger that button), `slider` (`value`, `min`, `max`), `check` (`label`, `value`), `canvas` (`draw: true` to receive pointer input). Controls must have an `id`; controls without one are dropped.\r\n\r\nCommon fields: `id` (up to 32 characters), `hidden`, `disabled`, `color`, `background`, `font`, `fontSize` (12 to 32), `align`, `gap` (0 to 40), `grow` (0 to 8, share of leftover space), `wide`, `high` (pixels 8 to 800), `place` (`start` `center` `end` `stretch`), `pack` (`start` `center` `end` `between`), `wrap`, `fit` (`contain` `cover` `fill`), `clip` (`hidden` `auto`).\r\n\r\nLimits: at most 160 nodes and 6 levels per window; text up to 200 characters; panel `css` up to 4000 characters, limited to colors, fonts and radii, scoped to this window.\r\n\r\nEvents:\r\n\r\n- `button`: `onUi(id, true)`.\r\n- `input`: `onUi(id, text)` on blur or Enter. Typing does not fire events; the host keeps the uncommitted draft so refreshes do not wipe it. With `submit`, Enter first commits the text, then fires `onUi(submit, true)`.\r\n- `slider`: `onUi(id, number)`. `check`: `onUi(id, true or false)`.\r\n- `canvas` with `draw: true`: `onUi(id, \"d:12,40|m:13,41|u:14,42\")`; `d` is down, `m` move, `u` up, coordinates 0 to 511. While dragging, points are delivered in per-frame batches, possibly several per batch. The host does not draw for you; call `LSUi.line` / `LSUi.lines` yourself.\r\n- Title bar × and Escape: `onUi(\"close\", true)`. A script with `onUi` must handle `\"close\"` itself (usually `LSUi.close()`), or the window cannot be closed. Without `onUi` the host closes it directly.\r\n- Controls with `disabled: true` fire no events.\r\n\r\nRefresh:\r\n\r\n- Define `uiTree()` and let the host refresh. Call `LSUi.show(uiTree())` once when opening; never `show` repeatedly in `onTick`.\r\n- If the structure is unchanged (same node types, `id`s and child counts at every level), only text and values change and input focus and canvas content are kept. A structural change rebuilds that window's controls, but canvas content with the same `id` is still kept. For stability toggle `hidden` instead of adding or removing nodes.\r\n- A node's windows close immediately when the node leaves the scene.\r\n\r\n## 9. Writing multiplayer games\r\n\r\nThe plugin provides storage and messages, not a game server. Write multiplayer games with the patterns below; the samples use all of them.\r\n\r\n### 9.1 Single authority (host)\r\n\r\n- Pick one host. Only the host changes match state, stored in the host's own `setData`. Everyone else reads the host's data for display.\r\n- Others request actions with `sendMessage(host, { k: \"move\", ... })`; the host validates them in `onMessage` and updates state.\r\n- The host rule must give the same answer on every client independently, e.g. \"the lowest member number among joined people who are `dataReady`\". Never use rules such as \"whoever clicked first\" that clients see differently.\r\n- When the host leaves (`onPlayerLeave`, or `online` false), the same rule picks a new host who continues from the old state.\r\n\r\n### 9.2 State, not events\r\n\r\n- Write shared state as a full snapshot with an increasing version `v` and a match id. Readers accept only versions newer than the ones they have seen.\r\n- Because `setData` merges, two writes in the same frame show only the last one.\r\n\r\n### 9.3 Validation and anti-cheat\r\n\r\n- For every request the host checks: is the sender (the callback's `member`) in the match, is it their turn, is the action legal, do match id and version match. Ignore anything invalid.\r\n- A request may arrive twice, so handling must be idempotent: placing on the same cell twice or submitting the same answer twice must not score twice.\r\n- Never put secrets (answers, hands of cards) in `setData` or `setBigData`; the whole room can read them. Keep them in the knower's `setLocal` and publish only results (\"correct\") or summaries (length, hints).\r\n\r\n### 9.4 Time\r\n\r\n- Only the host keeps time: it computes deadlines from its own `LSEvent.time` and changes state when they pass.\r\n- To show a countdown to others, publish \"remaining milliseconds\" or a phase and let each client count down from when it received it with its own clock. Never send absolute timestamps for others to compare.\r\n\r\n### 9.5 Joining, leaving, reconnecting\r\n\r\n- Whether someone is in the match is decided by the roster in the host's state, not by whether their window is open.\r\n- `online` false: the person left. `online` true but `dataReady` false: they are here but data has not arrived yet; wait, do not treat them as gone.\r\n- After reconnecting to the same room your `setData` is restored and the script continues from it. The context may have been rebuilt, so top-level variables must be recomputable from stored data; never keep state only in variables.\r\n- `setData` is already cleared on entering a new room, but still store `rm: LSScene.room` in state and treat state from another room as absent.\r\n\r\n### 9.6 Performance\r\n\r\n- `onTick` runs every frame for everyone in the room. Exit with the cheapest check first, e.g. `if (!LSPlayer.getData(KEY) && !LSUi.shown()) return;`.\r\n- Repeated `LSCharacter` and `getData` reads within one callback do not cross the boundary again, so read freely; but never scan large arrays or parse large strings every frame. Cache parsed results in top-level variables keyed by version.\r\n- Call `setData` / `setBigData` only when state actually changed. The host skips equal values, but the comparison still costs time.\r\n- Redraw a canvas with one `LSUi.lines` per stroke, never point by point with `line`.\r\n\r\n## 10. Full example: shared multiplayer counter\r\n\r\nA minimal but complete multiplayer pattern: the host owns the state, others send requests, everyone sees the same number.\r\n\r\n```js\r\nlet title = \"Shared counter\"; // @param Title\r\n\r\nconst KEY = \"cnt\";\r\nconst UI = \"cnt\";\r\n\r\nfunction me() {\r\n    const self = LSCharacter.self();\r\n    return self ? self.member : 0;\r\n}\r\n\r\n// Every joined person writes their own { j, rm, n, v }. The host's n is authoritative; others copy\r\n// the host's newer value into their own record, so whoever takes over already has the latest number.\r\nfunction recOf(member) {\r\n    const value = LSCharacter.getData(member, KEY);\r\n    return value && typeof value === \"object\" && value.j && value.rm === LSScene.room ? value : null;\r\n}\r\n\r\nfunction host() {\r\n    let best = 0;\r\n    for (const person of LSCharacter.list()) {\r\n        if (!person.dataReady || !recOf(person.member)) continue;\r\n        if (!best || person.member < best) best = person.member;\r\n    }\r\n    return best;\r\n}\r\n\r\nfunction view() {\r\n    const lead = host();\r\n    return lead ? recOf(lead) : null;\r\n}\r\n\r\nfunction save(n, v) {\r\n    return LSPlayer.setData(KEY, { j: 1, rm: LSScene.room, n: n, v: v });\r\n}\r\n\r\nfunction onClick() {\r\n    const mine = recOf(me());\r\n    if (!mine) {\r\n        const live = view();\r\n        save(live ? live.n : 0, live ? live.v : 0);\r\n    }\r\n    LSUi.show(uiTree());\r\n}\r\n\r\nfunction onTick() {\r\n    const mine = recOf(me());\r\n    if (!mine) return;                       // not joined: do nothing\r\n    if (host() === me()) return;             // the host is the authority\r\n    const live = view();\r\n    if (live && live.v > mine.v) save(live.n, live.v);\r\n}\r\n\r\nfunction onMessage(member, params) {\r\n    if (LSEvent.node && LSEvent.node !== LSEvent.entity) return;   // only this node's messages\r\n    if (!params || params.k !== \"add\" || host() !== me()) return;\r\n    if (!recOf(member)) return;              // only joined people may ask\r\n    const mine = recOf(me());\r\n    save(mine.n + 1, mine.v + 1);\r\n}\r\n\r\nfunction onUi(id) {\r\n    if (id === \"close\") {\r\n        LSPlayer.deleteData(KEY);            // closing the window leaves the game\r\n        return LSUi.close(UI);\r\n    }\r\n    if (id === \"add\") {\r\n        const lead = host();\r\n        if (lead === me()) onMessage(me(), { k: \"add\" });   // host handles it locally\r\n        else if (lead) LSChatRoom.sendMessage(lead, { k: \"add\" });\r\n    }\r\n}\r\n\r\nfunction uiTree() {\r\n    const live = view();\r\n    return {\r\n        type: \"panel\", key: UI, title: title,\r\n        x: 0.1, y: 0.15, w: 0.3, h: 0.3,\r\n        children: [\r\n            { type: \"text\", id: \"num\", text: \"Now \" + (live ? live.n : 0) },\r\n            { type: \"button\", id: \"add\", label: \"+1\", disabled: !live },\r\n        ],\r\n    };\r\n}\r\n```\r\n\r\nKey points: every client computes the host independently; only the host changes the number; others send requests; versions decide what is newer; non-participants return on the first line of `onTick`; when the host leaves, the next lowest member takes over because they already hold the latest value.\r\n\r\n## 11. Self-check\r\n\r\n- Does any forbidden word from section 2 appear, including as a standalone word inside strings?\r\n- If you wrote `onUi`, does it handle `\"close\"`?\r\n- Does `onMessage` first filter out other nodes' messages by `LSEvent.node` or a channel field?\r\n- Do non-participants return on the first line of `onTick`?\r\n- Does shared state carry a version and `rm`? Does only the host change it?\r\n- Does every received request validate sender, turn and legality? Is it idempotent?\r\n- Are secrets such as answers kept only in `setLocal`?\r\n- Is timing done only on the host?\r\n- Are important write results checked? Does `uiTree()` avoid writing data or sending messages?\r\n- After a context rebuild (top-level variables reset), can the script recover from `setData`?\r\n";
+var guideEn = "# Script Guide\r\n\r\nA script is a piece of JavaScript in the asset library, attached to an image, model, primitive or text. It does not run in edit mode; in play mode the host calls its entry functions. Samples live in `docs/samples/scripts`: `计数-count.js` (minimal, single player), `井字棋-tictactoe.js` (two-player turns), `你画我猜-drawguess.js` (multiplayer, canvas, big data).\r\n\r\nThis guide is the only reference you need. Behavior stated here is guaranteed by the plugin; do not assume anything that is not written.\r\n\r\n## 1. What the host does, what the script does\r\n\r\nAlready handled by the host. Do not reimplement:\r\n\r\n- Sandbox, time limit, memory limit, error toasts (the same error from the same node is shown at most once per 5 seconds).\r\n- Context reuse: for the same node and the same script and parameters, top-level variables survive between callbacks.\r\n- Message source tag: every message carries the sender's node id (`LSEvent.node`), so scripts can filter by source.\r\n- Big data chunking, compression, hash checks, resending missing chunks, rate limiting, resending to newcomers.\r\n- Per-callback read cache: `LSCharacter.*` and `LSPlayer.getData` cross the host boundary once per callback. Repeated reads are free. You get copies; mutating them does not change saved data.\r\n- Write validation: `setData`, `setLocal` and friends return `false` when a value cannot be stored. The old value stays and nothing is truncated.\r\n- Room isolation: script data in `MapData` is cleared when you leave and enter a different room. A refresh or reconnect in the same room keeps it.\r\n- Window layout, dragging, close button, confirm dialogs, canvas scaling, pointer sampling, batch line drawing.\r\n\r\nThe script owns: game rules, who is the authority (host), state versions, timeouts, anti-cheat checks, and UI content.\r\n\r\n## 2. Runtime\r\n\r\n- The engine is QuickJS with ES2020 syntax (`let`, `const`, arrow functions, classes, destructuring, template strings).\r\n- Each callback may run for at most 40 ms; the context may use at most 8 MB. On timeout, out of memory or stack overflow the context is destroyed and the script reruns from the top on the next callback, so top-level variables reset.\r\n- A normal exception (`throw`, reading a property of `undefined`) only aborts that one callback. Top-level variables are kept.\r\n- The context is also destroyed when the source changes, a `@param` value changes, the node leaves the scene, play mode ends, or you leave the room.\r\n- There are no timers. Do delays in `onTick` by comparing `LSEvent.time`.\r\n- These words are forbidden outside comments, including inside strings: `import` `export` `eval` `Function` `window` `document` `globalThis` `Player` `Character` `ChatRoomCharacter` `ChatRoomData` `ServerSend` `fetch` `XMLHttpRequest` `WebSocket` `Worker` `require` `process` `setTimeout` `setInterval` `setImmediate`. If any appears, the whole script does not run. Matching is by whole word: `myCharacter` and `players` are fine, but a standalone `\"Player\"` or `\"export\"` in a string triggers it. Use other wording in UI text, for example `\"Players\"` or `\"Gamer\"`.\r\n\r\n## 3. Entry functions\r\n\r\nWrite only the ones you need; missing ones are never called. Entries must be top-level `function name(...)` declarations.\r\n\r\n```js\r\nfunction onNear() {}                    // once when entering the near radius\r\nfunction onClick() {}                   // entity clicked\r\nfunction menuItems() { return []; }     // click menu, returns [{ label, entry }]\r\nfunction onMenu(entry) {}               // menu item picked\r\nfunction onTick() {}                    // every frame (about 60 per second)\r\nfunction onUi(id, value) {}             // UI action\r\nfunction onMessage(member, params) {}   // message for this node received\r\nfunction onBigData(member, key, text) {}// someone's big data item fully received\r\nfunction onPlayerJoin(member) {}        // someone entered the room\r\nfunction onPlayerLeave(member) {}       // someone left the room\r\nfunction uiTree() { return null; }      // current UI tree, used for automatic refresh\r\n```\r\n\r\nDispatch rules:\r\n\r\n- Every player's client runs the same script independently. There is no server; nobody can see another client's local variables.\r\n- `onTick` runs for everyone in the room who has the plugin, whether they take part or not. Check \"am I involved\" first and `return` immediately if not, or every spectator loses frame rate.\r\n- On click: if `menuItems()` returns a non-empty list, the menu opens and `onClick` also runs. Otherwise only `onClick` runs.\r\n- `onNear` fires again after leaving and re-entering. See section 4 for the radius.\r\n- `onPlayerJoin` reports only people who arrive after play starts. People already present are not reported; use `LSCharacter.list()` for the roster.\r\n- `sendMessageAll` also delivers to the sender's own `onMessage`.\r\n- When `uiTree()` exists and this node has a window open, the host calls it after every other callback and refreshes the window, so at least once per frame while open. Keep `uiTree()` cheap: read state and build objects only, never write data or send messages. It is not called while no window is open, and it is skipped while a canvas is being drawn on.\r\n- An exception in one callback affects neither other nodes nor this node's next callback.\r\n\r\n## 4. Editable parameters (@param)\r\n\r\nA top-level `let`/`var`/`const` whose same-line comment starts with `@param` appears in the inspector for the room owner to edit. Only literals are supported: number, string, number array, string array. Variables inside functions, expressions and objects do not count.\r\n\r\n```js\r\nlet nearRange = 1.5;            // @param Near radius [0.2, 8]\r\nlet title = \"Door\";             // @param Title\r\nlet menuLabels = [\"Look\", \"\"];  // @param Menu [2]\r\nlet ranges = [1, 2, 3];         // @param Steps [3] [0, 10]\r\nlet tickCount = 0;              // plain comment, not a parameter\r\n```\r\n\r\n- The text after `@param` is the inspector label, up to 32 characters. A bare `// @param` shows the variable name.\r\n- Numbers and number arrays may add `[min, max]` to get a slider. For arrays the range applies to every item.\r\n- Arrays may add `[length]` to fix the item count, e.g. `[3]`. `[3]` is a length; `[0, 8]` is a range.\r\n- At most 24 parameters per script and 16 items per array.\r\n- The node stores only changed values. The host substitutes them into the source before running. Deleting a variable drops its stored override.\r\n- Changing a parameter rebuilds the context.\r\n\r\nNear radius: the host uses a top-level number named `nearRange` if present, otherwise the first number or number-array parameter. The largest positive value is the radius in meters. With no positive value, `onNear` never fires.\r\n\r\nTypical menu:\r\n\r\n```js\r\nlet menuLabels = [\"Look\", \"Sit\", \"\"]; // @param Menu [3]\r\n\r\nfunction menuItems() {\r\n    return menuLabels.map((label, entry) => ({ label, entry })).filter((item) => item.label);\r\n}\r\n\r\nfunction onMenu(entry) {\r\n    LSUi.toast(menuLabels[entry] || \"\");\r\n}\r\n```\r\n\r\nAt most 16 menu items; items with an empty `label` are not shown.\r\n\r\n## 5. Storage: which one to use\r\n\r\n- `LSPlayer.setData` (public, small): readable by everyone in the room. Up to 32 keys, 4000 characters per string, whole character MapData at most 64000 bytes. Survives a same-room refresh or reconnect; cleared after leaving and entering another room. For game state, ready flags, scores.\r\n- `LSPlayer.setBigData` (public, large text): readable by everyone in the room. One string per key, up to 16000 characters. Memory only; cleared when play ends or you leave the room. For strokes, long text, large boards.\r\n- `LSPlayer.setLocal` (private to this client): only you can read it, one bag per node. Up to 32 keys, 16000 characters per string. Cleared when play ends or you leave the room. For UI toggles, input drafts, secret answers.\r\n\r\nCommon rules:\r\n\r\n- Keys are trimmed and cut to 32 characters. All games share one player's `setData` space, so prefix keys per game, e.g. `\"ttt\"`, `\"dg\"`.\r\n- Values may be numbers, strings, booleans, `null`, and arrays or objects up to four levels deep with at most 32 items per level. Functions, `undefined`, `NaN` and over-long strings make the write fail.\r\n- A write returns `true` when stored (an unchanged value counts) and `false` when not; the old value stays. Check the result of important writes.\r\n- Missing values read as `null` from `getData` and `getLocal`, and as `\"\"` from `getBigData`.\r\n- Reads return copies. Call `setData` again after changing one.\r\n\r\n`setData` sync semantics:\r\n\r\n- A write updates your client at once; the host then merges and broadcasts it. Rapid writes to the same key may reach others as only the last value. So do not write events (\"just placed a piece\") into `setData`; write the full state (the whole board) with an increasing version number so readers can tell old from new.\r\n- Others usually see a new value after a few hundred milliseconds. Never assume they read it immediately.\r\n- When a node leaves the scene, only the keys it wrote are cleared.\r\n\r\n`setBigData` sync semantics:\r\n\r\n- Each key keeps only the latest text. After a change the host sends it to the room; newcomers and reconnecting players get it automatically after a hash check. Just call `setBigData`; never poll or re-request yourself.\r\n- When a peer has received it in full, their `onBigData(your member number, key, text)` runs. Anyone can also read the latest complete text with `LSCharacter.getBigData(member, key)` at any time.\r\n- `LSPlayer.getBigData(key)` reads your own latest text. `deleteBigData(key)` removes yours and clears received copies of that key on your client.\r\n- Texts are isolated per node: another node using the same key does not interfere.\r\n- `LSPlayer.requestBigData(member, key)` asks a peer once. You rarely need it.\r\n\r\n## 6. Messages\r\n\r\n`LSChatRoom.sendMessage(member, params)` sends to one person in the room; `LSChatRoom.sendMessageAll(params)` sends to the whole room, sender included. Messages never appear in chat; on the receiving client they go to **every** node whose script defines `onMessage(sender, params)`, so different nodes and different scripts can talk to each other.\r\n\r\n- In the callback, `LSEvent.node` is the sender's node id and `LSEvent.entity` is your own node id.\r\n- To accept only messages from your own node (most standalone games), start `onMessage` with `if (LSEvent.node !== LSEvent.entity) return;`.\r\n- For cross-node messaging, agree on a channel field in `params` (e.g. `{ ch: \"door\", k: \"open\" }`) and check `ch` first; to accept one specific node, compare `LSEvent.node`. Node ids are listed in `LSScene.entities`.\r\n- On the same client, node A's `sendMessageAll` also triggers node B's `onMessage` locally, which is handy for linking nodes.\r\n\r\n- `params` follows the storage value rules; the whole JSON is at most 2000 characters. Do not use the key `__bd`; the host's big data protocol reserves it.\r\n- Each callback may send at most 6 messages and 2 chat lines. Beyond that, when the target is not in the room, or when params are invalid, the call returns `false`.\r\n- Delivery is best effort and messages can be lost (disconnects, rate limits). Do not keep state in messages. Put state in `setData` and use messages only for requests and notifications that can be recovered from state if lost.\r\n- Never trust an identity claimed inside `params`. The sender is the callback's `member` argument, which comes from the server and cannot be forged.\r\n- A peer without the plugin, or whose script lacks `onMessage`, receives nothing.\r\n\r\n`LSChatRoom.sendAction(text)` and `LSChatRoom.sendActivity(text)` post an Action or Activity to the public chat. Scripts cannot receive chat messages.\r\n\r\n### LSRandom\r\n\r\n- `int(n)`: a secure random integer in `[0, n)`.\r\n- `shuffle(list)`: returns a new shuffled array.\r\n\r\n### LSCrypto\r\n\r\nSee section 9.5. Slow operations return a job id; read the result later with `poll`.\r\n\r\n## 7. API reference\r\n\r\n### LSEvent (info about this callback, read only)\r\n\r\n- `entity`: current node id. `hook`: current entry name.\r\n- `time`: local clock in milliseconds. Use it only to measure elapsed time on this client. Clocks differ between players, so never write it into shared state for others to compare against their own clock.\r\n- `entry`, `label`: menu item index and text.\r\n- `uiKey`: key of the window that triggered `onUi`.\r\n- `from`, `target`, `params`, `node`: sender, target (0 for broadcast), params and sender node id (empty for host messages) of a received message.\r\n- `member`: member number for `onPlayerJoin` / `onPlayerLeave`.\r\n\r\n### LSScene\r\n\r\n- `mode`: scene mode. `room`: current room name.\r\n- `entities`: list of scene entities `{ id, name, kind, x, y, z }`, fetched on read.\r\n- `book`: the room's scene book, fetched on read.\r\n- `addLocal(node)`, `updateLocal(id, patch)`, `removeLocal(id)`, `localList()`: personal nodes visible only on this client; removed together with the entity that created them.\r\n- `addLocalAsset(asset)`, `updateLocalAsset(id, patch)`, `removeLocalAsset(id)`, `localAssets()`: personal assets.\r\n\r\n### LSCharacter (people in the room, read only)\r\n\r\n- `list()`: everyone in the room. `self()`: yourself, or `null` if unavailable. `get(member)`: one person, `null` if not in the room.\r\n- Each person has `member`, `name`, `nickname` (empty string if none), `labelColor`, `gender`, `x`, `y`, `z`, `yaw`, `self`, `arousal` (0 to 100), `pos`, `dataReady`. `appearance`, `items` and `lianScene` are fetched only when read.\r\n- `online(member)`: whether this person is in the room.\r\n- `dataReady(member)`: whether this person's scene data has synced to this client. Someone who just joined or reconnected is first `online` true and `dataReady` false; empty data at that point does not mean they left the game. It turns true when their data arrives, or after 8 seconds with no data. For yourself it is true once your local scene is ready.\r\n- `getData(member, key)`: a value this person wrote with `setData`, or `null`.\r\n- `getBigData(member, key)`: the latest fully received text of this person's big data item, or `\"\"`.\r\n\r\nNot readable: account, chat, friends, locks, money, ownership, settings, unworn items, full MapData.\r\n\r\n### LSPlayer (yourself, writable)\r\n\r\n- `walkTo(x, z)`: walk there. `setPose({ x, z, yaw })`: teleport.\r\n- `getData(key)` / `setData(key, value)` / `deleteData(key)`: see section 5; writes return a boolean.\r\n- `getBigData(key)` / `setBigData(key, text)` / `deleteBigData(key)` / `requestBigData(member, key)`: see section 5.\r\n- `getLocal(key)` / `setLocal(key, value)` / `deleteLocal(key)`: see section 5; writes return a boolean.\r\n\r\n### LSUi (local UI)\r\n\r\n- `toast(text)`: floating hint, visible only to you.\r\n- `alert(text)`: dialog with only an OK button.\r\n- `confirm(id, text)`: OK/Cancel dialog, followed by `onUi(id, true or false)`.\r\n- `show(tree)`: open or update a window. Same node plus same `key` means the same window; without `key` the node id is used. At most 4 windows per node.\r\n- `update(tree)`: update an open window only; does nothing when it is closed.\r\n- `patch(id, fields, key)`: change only `label`, `text`, `value`, `hidden`, `disabled`, `min`, `max`, `color`, `background`, `fontSize` of one control.\r\n- `close(key)`: close a window; without `key`, close all windows of this node. `shown(key)`: whether a window is open.\r\n- `line(id, x1, y1, x2, y2, color, width)`: draw a line on a canvas; equal points draw a dot.\r\n- `lines(id, points, color, width)`: draw one polyline; `points` is a flat array `[x1, y1, x2, y2, ...]` of up to 4096 points. Use it when redrawing a whole picture; it is far faster than looping `line`.\r\n- `clearCanvas(id)`: clear a canvas.\r\n- Canvas coordinates are a square 0 to 511 grid; `width` defaults to 3.\r\n\r\n### LSChatRoom\r\n\r\nSee section 6: `sendMessage`, `sendMessageAll`, `sendAction`, `sendActivity`, all returning a boolean.\r\n\r\n## 8. UI tree\r\n\r\nThe root is a `panel` with `key`, `title`, `x`, `y`, `w`, `h` (fractions 0 to 1 of the room view), `css`, `children`.\r\n\r\nNode types:\r\n\r\n- Containers: `panel`, `row` (horizontal), `col` (vertical), `grid` (`cols` 1 to 8, or `tracks` such as `\"minmax(0,1fr) 200px\"`).\r\n- Display: `text` (`text`), `image` (`asset` = scene image asset id, or `url`), `spacer`.\r\n- Controls: `button` (`label`), `input` (`value`; `submit: \"buttonId\"` makes Enter trigger that button), `slider` (`value`, `min`, `max`), `check` (`label`, `value`), `canvas` (`draw: true` to receive pointer input). Controls must have an `id`; controls without one are dropped.\r\n\r\nCommon fields: `id` (up to 32 characters), `hidden`, `disabled`, `color`, `background`, `font`, `fontSize` (12 to 32), `align`, `gap` (0 to 40), `grow` (0 to 8, share of leftover space), `wide`, `high` (pixels 8 to 800), `place` (`start` `center` `end` `stretch`), `pack` (`start` `center` `end` `between`), `wrap`, `fit` (`contain` `cover` `fill`), `clip` (`hidden` `auto`).\r\n\r\nLimits: at most 160 nodes and 6 levels per window; text up to 200 characters; panel `css` up to 4000 characters, limited to colors, fonts and radii, scoped to this window.\r\n\r\nEvents:\r\n\r\n- `button`: `onUi(id, true)`.\r\n- `input`: `onUi(id, text)` on blur or Enter. Typing does not fire events; the host keeps the uncommitted draft so refreshes do not wipe it. With `submit`, Enter first commits the text, then fires `onUi(submit, true)`.\r\n- `slider`: `onUi(id, number)`. `check`: `onUi(id, true or false)`.\r\n- `canvas` with `draw: true`: `onUi(id, \"d:12,40|m:13,41|u:14,42\")`; `d` is down, `m` move, `u` up, coordinates 0 to 511. While dragging, points are delivered in per-frame batches, possibly several per batch. The host does not draw for you; call `LSUi.line` / `LSUi.lines` yourself.\r\n- Title bar × and Escape: `onUi(\"close\", true)`. A script with `onUi` must handle `\"close\"` itself (usually `LSUi.close()`), or the window cannot be closed. Without `onUi` the host closes it directly.\r\n- Controls with `disabled: true` fire no events.\r\n\r\nRefresh:\r\n\r\n- Define `uiTree()` and let the host refresh. Call `LSUi.show(uiTree())` once when opening; never `show` repeatedly in `onTick`.\r\n- If the structure is unchanged (same node types, `id`s and child counts at every level), only text and values change and input focus and canvas content are kept. A structural change rebuilds that window's controls, but canvas content with the same `id` is still kept. For stability toggle `hidden` instead of adding or removing nodes.\r\n- A node's windows close immediately when the node leaves the scene.\r\n\r\n## 9. Built-in libraries\r\n\r\nThe plugin ships versioned script libraries. Put `// @use name@major` in the leading comments. The host loads those libraries into the same sandbox before the game source. Library objects are frozen; redeclaring the same name in the game fails to load.\r\n\r\n```js\r\n// @use table@1\r\n// @use table-ui@1\r\n```\r\n\r\n- Only `@use` lines in the leading comments and blank lines count. An unknown name or version stops the whole script and asks the player to update the plugin.\r\n- A given `@1` only gets protocol-compatible fixes. A save or message change ships as `@2`, and the old version stays in the plugin.\r\n- Libraries may provide `onTick`, `onMessage` and `onPlayerLeave`. If the game writes the same entry, that version wins; call `Table.onTick()` from it when needed.\r\n- `onClick`, `onUi` and `uiTree` always belong to the game.\r\n\r\n### 9.1 core@1\r\n\r\n`Room`, `Store`, `Gate`, `Rand`. `Rand.int` / `Rand.shuffle` use the host's secure random source.\r\n\r\n### 9.2 table@1\r\n\r\nHost-owned tables that can coexist in one room. Call `Table.define({ key, seats: { min, max }, empty, play })`, read `Table.view()`, and act with `Table.create` / `join` / `ready` / `act` / `restart` / `finish`. Failed actions return `busy`, `full`, `notTurn`, `offline` or `watching`.\r\n\r\nOptional: custom phases, `turnMs`, `timeout`, `Table.collect`, knock-outs, `dealer`. `table-ui@1` only builds list, seat and button fragments.\r\n\r\n### 9.3 party@1\r\n\r\nOne lobby, a host that can hand over, ready countdown, rounds and timed phases. Call `Party.define(...)` and draw from `Party.view()`.\r\n\r\n### 9.4 deck@1 and chips@1\r\n\r\n`Cards.define({ secret: \"host\" })` or `\"sealed\"`. Once the match starts, the table host calls `Cards.deal({ deck, hands, rest })`; repeated calls in the same match do nothing, and a deck holds at most 64 cards. Give the leftover cards with `Cards.giveRest(member)` and read them with `Cards.restShown()`. After the deal use `Cards.mine()`, `Cards.play()`, `Cards.shown()`. In `host` mode the dealer of that match can see every card; in `sealed` mode nobody sees another player's cards.\r\n\r\n`Chips.define({ start: 1000 })`, `Chips.of(member)`, and host-only `Chips.pay({...})`. Chips stay on this table in this room.\r\n\r\n### 9.5 Host primitives\r\n\r\n- `LSRandom.int(n)`, `LSRandom.shuffle(list)`\r\n- `LSCrypto`: `newKey`, `share`, `encode`, `lock`, `unlock`, `shuffle`, `poll`. Private keys stay in the plugin; the script only gets a key id.\r\n\r\n## 10. Writing multiplayer games\r\n\r\nPrefer the libraries in section 9. The rules below still apply when you write sync yourself. The plugin provides storage and messages, not a game server.\r\n\r\n### 10.1 Single authority (host)\r\n\r\n- Pick one host. Only the host changes match state, stored in the host's own `setData`. Everyone else reads the host's data for display.\r\n- Others request actions with `sendMessage(host, { k: \"move\", ... })`; the host validates them in `onMessage` and updates state.\r\n- The host rule must give the same answer on every client independently, e.g. \"the lowest member number among joined people who are `dataReady`\". Never use rules such as \"whoever clicked first\" that clients see differently.\r\n- When the host leaves (`onPlayerLeave`, or `online` false), the same rule picks a new host who continues from the old state.\r\n\r\n### 10.2 State, not events\r\n\r\n- Write shared state as a full snapshot with an increasing version `v` and a match id. Readers accept only versions newer than the ones they have seen.\r\n- Because `setData` merges, two writes in the same frame show only the last one.\r\n\r\n### 10.3 Validation and anti-cheat\r\n\r\n- For every request the host checks: is the sender (the callback's `member`) in the match, is it their turn, is the action legal, do match id and version match. Ignore anything invalid.\r\n- A request may arrive twice, so handling must be idempotent: placing on the same cell twice or submitting the same answer twice must not score twice.\r\n- Never put secrets (answers, hands of cards) in `setData` or `setBigData`; the whole room can read them. Keep them in the knower's `setLocal` and publish only results (\"correct\") or summaries (length, hints).\r\n\r\n### 10.4 Time\r\n\r\n- Only the host keeps time: it computes deadlines from its own `LSEvent.time` and changes state when they pass.\r\n- To show a countdown to others, publish \"remaining milliseconds\" or a phase and let each client count down from when it received it with its own clock. Never send absolute timestamps for others to compare.\r\n\r\n### 10.5 Joining, leaving, reconnecting\r\n\r\n- Whether someone is in the match is decided by the roster in the host's state, not by whether their window is open.\r\n- `online` false: the person left. `online` true but `dataReady` false: they are here but data has not arrived yet; wait, do not treat them as gone.\r\n- After reconnecting to the same room your `setData` is restored and the script continues from it. The context may have been rebuilt, so top-level variables must be recomputable from stored data; never keep state only in variables.\r\n- `setData` is already cleared on entering a new room, but still store `rm: LSScene.room` in state and treat state from another room as absent.\r\n\r\n### 10.6 Performance\r\n\r\n- `onTick` runs every frame for everyone in the room. Exit with the cheapest check first, e.g. `if (!LSPlayer.getData(KEY) && !LSUi.shown()) return;`.\r\n- Repeated `LSCharacter` and `getData` reads within one callback do not cross the boundary again, so read freely; but never scan large arrays or parse large strings every frame. Cache parsed results in top-level variables keyed by version.\r\n- Call `setData` / `setBigData` only when state actually changed. The host skips equal values, but the comparison still costs time.\r\n- Redraw a canvas with one `LSUi.lines` per stroke, never point by point with `line`.\r\n\r\n## 11. Full example: shared multiplayer counter\r\n\r\nA minimal but complete multiplayer pattern: the host owns the state, others send requests, everyone sees the same number.\r\n\r\n```js\r\nlet title = \"Shared counter\"; // @param Title\r\n\r\nconst KEY = \"cnt\";\r\nconst UI = \"cnt\";\r\n\r\nfunction me() {\r\n    const self = LSCharacter.self();\r\n    return self ? self.member : 0;\r\n}\r\n\r\n// Every joined person writes their own { j, rm, n, v }. The host's n is authoritative; others copy\r\n// the host's newer value into their own record, so whoever takes over already has the latest number.\r\nfunction recOf(member) {\r\n    const value = LSCharacter.getData(member, KEY);\r\n    return value && typeof value === \"object\" && value.j && value.rm === LSScene.room ? value : null;\r\n}\r\n\r\nfunction host() {\r\n    let best = 0;\r\n    for (const person of LSCharacter.list()) {\r\n        if (!person.dataReady || !recOf(person.member)) continue;\r\n        if (!best || person.member < best) best = person.member;\r\n    }\r\n    return best;\r\n}\r\n\r\nfunction view() {\r\n    const lead = host();\r\n    return lead ? recOf(lead) : null;\r\n}\r\n\r\nfunction save(n, v) {\r\n    return LSPlayer.setData(KEY, { j: 1, rm: LSScene.room, n: n, v: v });\r\n}\r\n\r\nfunction onClick() {\r\n    const mine = recOf(me());\r\n    if (!mine) {\r\n        const live = view();\r\n        save(live ? live.n : 0, live ? live.v : 0);\r\n    }\r\n    LSUi.show(uiTree());\r\n}\r\n\r\nfunction onTick() {\r\n    const mine = recOf(me());\r\n    if (!mine) return;                       // not joined: do nothing\r\n    if (host() === me()) return;             // the host is the authority\r\n    const live = view();\r\n    if (live && live.v > mine.v) save(live.n, live.v);\r\n}\r\n\r\nfunction onMessage(member, params) {\r\n    if (LSEvent.node && LSEvent.node !== LSEvent.entity) return;   // only this node's messages\r\n    if (!params || params.k !== \"add\" || host() !== me()) return;\r\n    if (!recOf(member)) return;              // only joined people may ask\r\n    const mine = recOf(me());\r\n    save(mine.n + 1, mine.v + 1);\r\n}\r\n\r\nfunction onUi(id) {\r\n    if (id === \"close\") {\r\n        LSPlayer.deleteData(KEY);            // closing the window leaves the game\r\n        return LSUi.close(UI);\r\n    }\r\n    if (id === \"add\") {\r\n        const lead = host();\r\n        if (lead === me()) onMessage(me(), { k: \"add\" });   // host handles it locally\r\n        else if (lead) LSChatRoom.sendMessage(lead, { k: \"add\" });\r\n    }\r\n}\r\n\r\nfunction uiTree() {\r\n    const live = view();\r\n    return {\r\n        type: \"panel\", key: UI, title: title,\r\n        x: 0.1, y: 0.15, w: 0.3, h: 0.3,\r\n        children: [\r\n            { type: \"text\", id: \"num\", text: \"Now \" + (live ? live.n : 0) },\r\n            { type: \"button\", id: \"add\", label: \"+1\", disabled: !live },\r\n        ],\r\n    };\r\n}\r\n```\r\n\r\nKey points: every client computes the host independently; only the host changes the number; others send requests; versions decide what is newer; non-participants return on the first line of `onTick`; when the host leaves, the next lowest member takes over because they already hold the latest value.\r\n\r\n## 12. Self-check\r\n\r\n- Does any forbidden word from section 2 appear, including as a standalone word inside strings?\r\n- If you wrote `onUi`, does it handle `\"close\"`?\r\n- Does `onMessage` first filter out other nodes' messages by `LSEvent.node` or a channel field?\r\n- Do non-participants return on the first line of `onTick`?\r\n- Does shared state carry a version and `rm`? Does only the host change it?\r\n- Does every received request validate sender, turn and legality? Is it idempotent?\r\n- Are secrets such as answers kept only in `setLocal`?\r\n- Is timing done only on the host?\r\n- Are important write results checked? Does `uiTree()` avoid writing data or sending messages?\r\n- After a context rebuild (top-level variables reset), can the script recover from `setData`?\r\n";
 
-var guideZh = "# 脚本编写指南\r\n\r\n脚本是资产库里的一段 JavaScript，挂到图片、模型、基本体或文字上。编辑模式不执行，游玩时宿主按入口函数调用。范例在 `docs/samples/scripts`：`计数-count.js`（最小单机）、`井字棋-tictactoe.js`（双人回合制）、`你画我猜-drawguess.js`（多人、画布、大数据）。\r\n\r\n本文是写脚本的唯一依据。文中写明的行为都由插件保证，没写的不要假设。\r\n\r\n## 1. 宿主负责什么，脚本负责什么\r\n\r\n宿主已经做好、脚本不要重做的事：\r\n\r\n- 沙箱、超时、内存上限、报错提示（同一节点同一条错误 5 秒内只提示一次）。\r\n- 上下文复用：同一节点、同一份脚本和参数，顶层变量在多次回调之间保留。\r\n- 消息来源标记：每条消息都带发送方节点 id（`LSEvent.node`），脚本可以按来源筛选。\r\n- 大数据分段、压缩、hash 核对、缺段补发、限流、进房补发。\r\n- 同一次回调内的读缓存：`LSCharacter.*` 和 `LSPlayer.getData` 在一次回调里只跨边界取一次，读多次不额外耗时。读到的是副本，改它不影响存档。\r\n- 写入校验：`setData`、`setLocal` 等写不进时返回 `false`，原值不变，不会截断。\r\n- 房间隔离：`MapData` 里的脚本数据离房后进别的房间会清空；同房刷新或掉线重连保留。\r\n- 界面排版、窗口拖动、关闭按钮、确认框、画布缩放、指针采样、批量画线。\r\n\r\n脚本自己负责：游戏规则、谁是权威（房主）、状态版本号、超时判定、反作弊校验、界面内容。\r\n\r\n## 2. 运行环境\r\n\r\n- 引擎是 QuickJS，支持 ES2020 语法（`let`、`const`、箭头函数、类、解构、模板字符串）。\r\n- 每次回调最多 40 毫秒，整个上下文最多 8 MB 内存。超时、爆内存、栈溢出时上下文被销毁，下次回调从头执行脚本，顶层变量回到初始值。\r\n- 普通异常（`throw`、读 `undefined` 的属性）只中断这一次回调，顶层变量保留。\r\n- 脚本源码改动、`@param` 值改动、节点从场景消失、离开游玩、离开房间，上下文都会销毁。\r\n- 没有定时器。延时一律在 `onTick` 里对照 `LSEvent.time`。\r\n- 禁止出现这些词（注释里可以，字符串里也算）：`import` `export` `eval` `Function` `window` `document` `globalThis` `Player` `Character` `ChatRoomCharacter` `ChatRoomData` `ServerSend` `fetch` `XMLHttpRequest` `WebSocket` `Worker` `require` `process` `setTimeout` `setInterval` `setImmediate`。出现任何一个，脚本整份不运行。按整词匹配：`myCharacter`、`players` 不受影响；字符串里的独立单词 `\"Player\"`、`\"export\"` 会触发，界面文字请换别的写法，例如 `\"玩家\"`。\r\n\r\n## 3. 入口函数\r\n\r\n只写需要的入口，没写的不会被调用。入口必须是顶层的 `function 名字(...)` 声明。\r\n\r\n```js\r\nfunction onNear() {}                    // 走进靠近范围时一次\r\nfunction onClick() {}                   // 点中实体\r\nfunction menuItems() { return []; }     // 点中时的菜单，返回 [{ label, entry }]\r\nfunction onMenu(entry) {}               // 选中菜单项\r\nfunction onTick() {}                    // 每帧（约 60 次/秒）\r\nfunction onUi(id, value) {}             // 界面操作\r\nfunction onMessage(member, params) {}   // 收到本节点的专用消息\r\nfunction onBigData(member, key, text) {}// 别人的一项大数据同步完成\r\nfunction onPlayerJoin(member) {}        // 有人进房\r\nfunction onPlayerLeave(member) {}       // 有人离房\r\nfunction uiTree() { return null; }      // 返回当前界面树，供宿主自动刷新\r\n```\r\n\r\n调用规则：\r\n\r\n- 每个玩家的客户端各自运行同一份脚本。没有服务器端，任何一方都看不到别人的局部变量。\r\n- `onTick` 对房间里每个开着插件的人都跑，不管他有没有参与游戏。开头先判断\"我是否相关\"，不相关就立刻 `return`，否则所有旁观者都会掉帧。\r\n- 点中实体时：`menuItems()` 返回非空就弹菜单并同时执行 `onClick`；返回空就只执行 `onClick`。\r\n- `onNear` 离开范围后再进入会再次触发。靠近半径见第 4 节。\r\n- `onPlayerJoin` 只报游玩开始之后进来的人。开始游玩时已在房间里的人不会补报，需要名单就用 `LSCharacter.list()`。\r\n- `onMessage` 群发时发送者自己也会收到。\r\n- `uiTree()` 存在且本节点有窗口开着时，宿主在每次其他回调之后调用它并刷新界面，也就是窗口开着时每帧至少调用一次。所以 `uiTree()` 要便宜：只读状态、拼对象，不要写数据、不要发消息。窗口没开时不调用。画布正在被拖动绘制时跳过刷新。\r\n- 一次回调里抛出的异常不影响其他节点，也不影响本节点下一次回调。\r\n\r\n## 4. 可改参数（@param）\r\n\r\n顶层 `let`/`var`/`const` 变量，同一行注释以 `@param` 开头，就会出现在检查器里供房主修改。只支持字面量：数字、字符串、数字数组、字符串数组。函数里的变量、表达式、对象都不算。\r\n\r\n```js\r\nlet nearRange = 1.5;            // @param 靠近半径 [0.2, 8]\r\nlet title = \"门口\";             // @param 标题\r\nlet menuLabels = [\"查看\", \"\"];   // @param 菜单 [2]\r\nlet ranges = [1, 2, 3];         // @param 多段 [3] [0, 10]\r\nlet tickCount = 0;              // 普通注释，不是参数\r\n```\r\n\r\n- `@param` 后面的文字是检查器里的显示名，最长 32 字。只写 `// @param` 时显示变量名。\r\n- 数字和数字数组可写 `[最小, 最大]`，检查器显示滑条。数组的范围作用到每一项。\r\n- 数组可写 `[长度]` 固定项数，例如 `[3]`。`[3]` 是长度，`[0, 8]` 才是范围。\r\n- 一份脚本最多 24 个参数，数组最多 16 项。\r\n- 节点只存改过的值。执行前宿主把覆盖值替换进脚本。删掉变量后，节点上的覆盖值一起丢掉。\r\n- 参数改动会让上下文重建。\r\n\r\n靠近半径：优先读名为 `nearRange` 的顶层数字变量；没有时用第一个数字或数字数组参数。取所有正数里最大的一个作为半径，单位米。没有正数就不触发 `onNear`。\r\n\r\n菜单的习惯写法：\r\n\r\n```js\r\nlet menuLabels = [\"查看\", \"坐下\", \"\"]; // @param 菜单 [3]\r\n\r\nfunction menuItems() {\r\n    return menuLabels.map((label, entry) => ({ label, entry })).filter((item) => item.label);\r\n}\r\n\r\nfunction onMenu(entry) {\r\n    LSUi.toast(menuLabels[entry] || \"\");\r\n}\r\n```\r\n\r\n菜单最多 16 项，`label` 为空的项不显示。\r\n\r\n## 5. 数据存放：三种存储怎么选\r\n\r\n- `LSPlayer.setData`（公开小数据）：房间里所有人可读。最多 32 项，单个字符串 4000 字，整份角色 MapData 不超过 64000 字节。同房刷新、掉线重连保留；离房后进别的房间清空。适合对局状态、准备、分数。\r\n- `LSPlayer.setBigData`（公开大文本）：房间里所有人可读。每项一个字符串，最长 16000 字。只在内存，离开游玩或离房清空。适合笔迹、长文本、大棋盘。\r\n- `LSPlayer.setLocal`（本机私有）：只有自己可读，每个节点各一份。最多 32 项，单个字符串 16000 字。离开游玩或离房清空。适合界面开关、输入草稿、不能公开的答案。\r\n\r\n通用规则：\r\n\r\n- 键名去掉首尾空格后最多 32 字，超长部分被截掉。不同玩法共用一个玩家的 `setData` 空间，键名请带玩法前缀，例如 `\"ttt\"`、`\"dg\"`。\r\n- 值只能是数字、字符串、布尔、`null`，以及最多四层、每层最多 32 项的数组或对象。函数、`undefined`、`NaN`、超长字符串都会让写入失败。\r\n- 写入返回 `true` 表示已保存（值相同也算），返回 `false` 表示没写进，原值不变。重要的写入要检查返回值。\r\n- 读不到时 `getData`、`getLocal` 返回 `null`，`getBigData` 返回 `\"\"`。\r\n- 读到的是副本。改了要重新 `setData` 才生效。\r\n\r\n`setData` 的同步语义：\r\n\r\n- 写入立刻改本机，再由宿主合并后广播给别人。短时间内连续写同一键，别人可能只看到最后一次，中间值会被跳过。所以不要把\"事件\"写进 `setData`（例如\"刚落了一子\"），要写\"完整状态\"（整盘棋），并带一个递增的版本号让读方判断新旧。\r\n- 别人看到你的新值通常要几百毫秒。不能假设写完后对方马上读到。\r\n- 节点从场景消失时，只有它写过的键被清掉。\r\n\r\n`setBigData` 的同步语义：\r\n\r\n- 每个键只保留最新一份。正文变化后宿主自动发给全房；新进房、刚连上的人由宿主按 hash 核对后自动补发。脚本只管 `setBigData`，不用自己补要。\r\n- 对方收全后触发他的 `onBigData(你的会员编号, key, text)`；也可以随时用 `LSCharacter.getBigData(member, key)` 读最近一次收全的正文。\r\n- `LSPlayer.getBigData(key)` 读自己最近一次写入的正文。`deleteBigData(key)` 删掉自己这项并清掉本机收到的同键缓存。\r\n- 正文按节点隔离：别的节点用同一个键也互不干扰。\r\n- `LSPlayer.requestBigData(member, key)` 主动向对方要一次，一般用不到。\r\n\r\n## 6. 消息\r\n\r\n`LSChatRoom.sendMessage(member, params)` 发给房间里一个人，`LSChatRoom.sendMessageAll(params)` 发给全房（包括自己）。消息不进聊天栏，交给接收方场景里**所有**写了 `onMessage(发送者, params)` 的节点，因此不同节点、不同脚本之间可以互相通信。\r\n\r\n- 回调里 `LSEvent.node` 是发送方脚本所在的节点 id，`LSEvent.entity` 是自己的节点 id。\r\n- 只想收本节点自己发的消息（大多数独立玩法），在 `onMessage` 第一行写 `if (LSEvent.node !== LSEvent.entity) return;`。\r\n- 跨节点通信时，在 `params` 里约定一个频道字段（例如 `{ ch: \"door\", k: \"open\" }`），接收方先判断 `ch` 再处理；想只接受某个节点，比较 `LSEvent.node`。节点 id 可从 `LSScene.entities` 查到。\r\n- 同一台客户端上，A 节点 `sendMessageAll` 也会触发本机 B 节点的 `onMessage`，可用于本机节点联动。\r\n\r\n- `params` 规则同存储值；整段 JSON 最长 2000 字。不要使用键 `__bd`，那是宿主大数据协议保留的。\r\n- 每次回调最多发 6 条消息、2 条公屏。超出、对方不在房间、参数不合法时返回 `false`。\r\n- 消息尽力送达，可能丢失（对方掉线、限流）。不要靠消息保存状态；状态放 `setData`，消息只做\"请求\"和\"通知\"，丢了能从状态里恢复。\r\n- 不能信任 `params` 里自称的身份。发送者以回调参数 `member` 为准，它由服务器给出，不能伪造。\r\n- 对方没开插件、或脚本没写 `onMessage` 时收不到。\r\n\r\n`LSChatRoom.sendAction(text)`、`LSChatRoom.sendActivity(text)` 在公屏发 Action 或 Activity，所有人可见。脚本收不到公屏消息。\r\n\r\n## 7. API 参考\r\n\r\n### LSEvent（本次回调的信息，只读）\r\n\r\n- `entity`：当前节点 id。`hook`：当前入口名。\r\n- `time`：本机时钟，毫秒。只适合算本机经过的时间；不同玩家的时钟不一致，不要把它写进共享状态后让别人拿自己的时钟去比。\r\n- `entry`、`label`：菜单项编号和文字。\r\n- `uiKey`：触发 `onUi` 的窗口 key。\r\n- `from`、`target`、`params`、`node`：收到消息时的发送者、目标（群发为 0）、参数、发送方节点 id（宿主消息为空字符串）。\r\n- `member`：`onPlayerJoin` / `onPlayerLeave` 的会员编号。\r\n\r\n### LSScene\r\n\r\n- `mode`：场景模式。`room`：当前房间名。\r\n- `entities`：场景里的实体 `{ id, name, kind, x, y, z }` 列表，读到时才取。\r\n- `book`：房间场景册，读到时才取。\r\n- `addLocal(node)`、`updateLocal(id, patch)`、`removeLocal(id)`、`localList()`：本机个人节点，只自己看得到；生成它的实体消失后一起去掉。\r\n- `addLocalAsset(asset)`、`updateLocalAsset(id, patch)`、`removeLocalAsset(id)`、`localAssets()`：本机个人资产。\r\n\r\n### LSCharacter（房间里的人，只读）\r\n\r\n- `list()`：当前房间所有人。`self()`：自己，取不到时为 `null`。`get(member)`：某人，不在房间为 `null`。\r\n- 每个人：`member`、`name`、`nickname`（没有时为空字符串）、`labelColor`、`gender`、`x`、`y`、`z`、`yaw`、`self`、`arousal`（0 到 100）、`pos`、`dataReady`。读到 `appearance`、`items`、`lianScene` 时才取外观、可见物品、场景数据。\r\n- `online(member)`：此人是否在房间。\r\n- `dataReady(member)`：此人的场景数据是否已同步到本机。刚进房或重连的人会先 `online` 为真、`dataReady` 为假，这时读到的数据是空的，不代表他退出了游戏。对方数据到达，或等满 8 秒仍没有数据，就变为真。自己在本机场景就绪后为真。\r\n- `getData(member, key)`：读此人 `setData` 写的值，没有为 `null`。\r\n- `getBigData(member, key)`：读此人这项大数据最近一次收全的正文，没有为 `\"\"`。\r\n\r\n读不到账号、聊天、好友、锁、金钱、所有权、各种设置、未穿戴物品、全量 MapData。\r\n\r\n### LSPlayer（自己，可写）\r\n\r\n- `walkTo(x, z)`：走过去。`setPose({ x, z, yaw })`：瞬移。\r\n- `getData(key)` / `setData(key, value)` / `deleteData(key)`：见第 5 节，写入返回布尔值。\r\n- `getBigData(key)` / `setBigData(key, text)` / `deleteBigData(key)` / `requestBigData(member, key)`：见第 5 节。\r\n- `getLocal(key)` / `setLocal(key, value)` / `deleteLocal(key)`：见第 5 节，写入返回布尔值。\r\n\r\n### LSUi（本机界面）\r\n\r\n- `toast(text)`：浮层提示，只自己看见。\r\n- `alert(text)`：只有\"确定\"的弹窗。\r\n- `confirm(id, text)`：确定/取消弹窗。之后执行 `onUi(id, true或false)`。\r\n- `show(tree)`：打开或更新窗口。同节点同 `key` 是同一个窗口；没写 `key` 时用节点 id。每个节点最多 4 个窗口。\r\n- `update(tree)`：只更新已开的窗口，窗口关着时什么也不做。\r\n- `patch(id, fields, key)`：只改一个控件的 `label`、`text`、`value`、`hidden`、`disabled`、`min`、`max`、`color`、`background`、`fontSize`。\r\n- `close(key)`：关窗口，不写 `key` 时关本节点所有窗口。`shown(key)`：窗口是否开着。\r\n- `line(id, x1, y1, x2, y2, color, width)`：在画布上画一条线，两点相同画一个点。\r\n- `lines(id, points, color, width)`：一次画一条折线，`points` 是扁平数组 `[x1, y1, x2, y2, ...]`，最多 4096 个点。重绘整幅画时用它，比循环调 `line` 快得多。\r\n- `clearCanvas(id)`：清空画布。\r\n- 画布坐标是 0 到 511 的正方形网格，`width` 默认 3。\r\n\r\n### LSChatRoom\r\n\r\n见第 6 节：`sendMessage`、`sendMessageAll`、`sendAction`、`sendActivity`，都返回布尔值。\r\n\r\n## 8. 界面树\r\n\r\n根节点是 `panel`，字段：`key`、`title`、`x`、`y`、`w`、`h`（相对房间画面的比例 0 到 1）、`css`、`children`。\r\n\r\n节点类型：\r\n\r\n- 容器：`panel`、`row`（横排）、`col`（竖排）、`grid`（`cols` 列数 1 到 8，或 `tracks` 如 `\"minmax(0,1fr) 200px\"`）。\r\n- 显示：`text`（`text`）、`image`（`asset` 场景图片资产 id 或 `url`）、`spacer`。\r\n- 操作：`button`（`label`）、`input`（`value`，可写 `submit: \"按钮id\"` 让回车触发该按钮）、`slider`（`value`、`min`、`max`）、`check`（`label`、`value`）、`canvas`（`draw: true` 接收指针）。操作类节点必须有 `id`，没有 `id` 的会被丢掉。\r\n\r\n通用字段：`id`（最长 32 字）、`hidden`、`disabled`、`color`、`background`、`font`、`fontSize`（12 到 32）、`align`、`gap`（0 到 40）、`grow`（0 到 8，分配剩余空间）、`wide`、`high`（像素 8 到 800）、`place`（`start` `center` `end` `stretch`）、`pack`（`start` `center` `end` `between`）、`wrap`、`fit`（`contain` `cover` `fill`）、`clip`（`hidden` `auto`）。\r\n\r\n限制：每个窗口最多 160 个节点、6 层；文字最长 200 字；面板 `css` 最长 4000 字，只能改颜色、字体、圆角，作用域限定在本窗口。\r\n\r\n事件：\r\n\r\n- `button`：`onUi(id, true)`。\r\n- `input`：失焦或回车时 `onUi(id, 文字)`。打字过程中不触发，宿主会保留未提交的草稿，界面刷新不会冲掉。写了 `submit` 时，回车先提交文字，再触发 `onUi(submit, true)`。\r\n- `slider`：`onUi(id, 数字)`。`check`：`onUi(id, true或false)`。\r\n- `canvas` 且 `draw: true`：`onUi(id, \"d:12,40|m:13,41|u:14,42\")`，`d` 按下、`m` 移动、`u` 抬起，坐标 0 到 511。拖动中按帧分批交出，一批可能含多个点。宿主不替脚本画线，脚本收到点后自己调用 `LSUi.line` / `LSUi.lines`。\r\n- 标题栏 × 和 Escape：`onUi(\"close\", true)`。写了 `onUi` 的脚本必须自己处理 `\"close\"`（通常调 `LSUi.close()`），否则窗口关不掉。没写 `onUi` 时宿主直接关。\r\n- `disabled: true` 的控件不触发事件。\r\n\r\n刷新：\r\n\r\n- 写了 `uiTree()` 就让宿主刷新，打开时 `LSUi.show(uiTree())` 一次即可，不要在 `onTick` 里反复 `show`。\r\n- 刷新时结构不变（每层节点类型、`id`、子节点数量相同）只改文字和数值，输入焦点和画布内容保留。结构变了会重建这个窗口的控件，但同 `id` 的画布内容仍保留。为了稳定，用 `hidden` 切换显隐，不要增删节点。\r\n- 节点从场景消失时它的窗口立即关闭。\r\n\r\n## 9. 多人玩法的写法\r\n\r\n插件只提供存储和消息，不提供\"游戏服务器\"。多人玩法按下面的模式写，范例里都用到了。\r\n\r\n### 9.1 单一权威（房主）\r\n\r\n- 选一个人做房主，只有房主改对局状态，写进他自己的 `setData`。其他人只读房主的数据来显示。\r\n- 其他人想操作时 `sendMessage(房主, { k: \"move\", ... })`，房主在 `onMessage` 里校验后更新状态。\r\n- 房主选法要让每个客户端独立算出同一个结果，例如\"已加入且 `dataReady` 的人里会员编号最小的\"。不要用\"谁先点\"这种各端看法不同的规则。\r\n- 房主离开（`onPlayerLeave` 或 `online` 为假）时，按同一规则选出新房主，新房主从旧状态接手。\r\n\r\n### 9.2 状态而不是事件\r\n\r\n- 共享状态写成完整快照，带递增版本号 `v` 和对局 id。读方只接受比自己见过的更新的版本。\r\n- 因为 `setData` 会合并，同一帧连写两次只有最后一次可见。\r\n\r\n### 9.3 校验与反作弊\r\n\r\n- 房主处理每条请求时都要检查：发送者（回调里的 `member`）是否是对局成员、是不是轮到他、操作是否合法、对局 id 和版本是否匹配。不合法就忽略。\r\n- 同一请求可能重复到达，处理要幂等：重复落同一格、重复提交同一答案不应重复计分。\r\n- 不能公开的内容（谜底、手牌）不要写进 `setData` 或 `setBigData`，那是全房可读的。放在知道它的人的 `setLocal` 里，需要时只把结果（\"答对了\"）或摘要（字数、提示）公开。\r\n\r\n### 9.4 时间\r\n\r\n- 计时只由房主做：房主用自己的 `LSEvent.time` 算截止，到点后改状态。\r\n- 要给别人显示倒计时，写\"剩余毫秒数\"或\"阶段\"，让各端用自己的时钟从收到时开始倒数，不要传绝对时间戳让别人比较。\r\n\r\n### 9.5 加入、离开、重连\r\n\r\n- 玩家是否在局里以房主状态里的名单为准，不以\"窗口是否打开\"为准。\r\n- `online` 为假：人已离房。`online` 为真但 `dataReady` 为假：人在、数据还没回来，稍等，不要判他离开。\r\n- 掉线重连回同一房间后，自己的 `setData` 会恢复，脚本按存档继续。上下文可能已重建，顶层变量要能从存档重算，不要只存在变量里。\r\n- 进新房间时 `setData` 已被清空，但仍建议在状态里存 `rm: LSScene.room`，读到不是本房间的状态就当作没有。\r\n\r\n### 9.6 性能\r\n\r\n- `onTick` 每帧运行，房间里每个人都跑。先用最便宜的判断退出，例如 `if (!LSPlayer.getData(KEY) && !LSUi.shown()) return;`。\r\n- 同一回调里重复读 `LSCharacter` 和 `getData` 不额外跨边界，可以放心读；但不要每帧扫描大数组、解析大字符串。解析结果按版本号缓存到顶层变量。\r\n- 只有状态真的变了才 `setData`、`setBigData`。宿主会跳过相同值，但比较也有成本。\r\n- 画布重绘用 `LSUi.lines` 一笔一次，不要逐点调用 `line`。\r\n\r\n## 10. 完整示例：多人共享计数器\r\n\r\n一个最小但完整的多人模式：房主持有状态，别人发请求，所有人看同一个数。\r\n\r\n```js\r\nlet title = \"共享计数\"; // @param 标题\r\n\r\nconst KEY = \"cnt\";\r\nconst UI = \"cnt\";\r\n\r\nfunction me() {\r\n    const self = LSCharacter.self();\r\n    return self ? self.member : 0;\r\n}\r\n\r\n// 每个加入的人各写一份 { j, rm, n, v }。房主的 n 是权威值，其他人把房主的新值抄进自己那份，\r\n// 房主离开后，接任者手里已经有最新的数。\r\nfunction recOf(member) {\r\n    const value = LSCharacter.getData(member, KEY);\r\n    return value && typeof value === \"object\" && value.j && value.rm === LSScene.room ? value : null;\r\n}\r\n\r\nfunction host() {\r\n    let best = 0;\r\n    for (const person of LSCharacter.list()) {\r\n        if (!person.dataReady || !recOf(person.member)) continue;\r\n        if (!best || person.member < best) best = person.member;\r\n    }\r\n    return best;\r\n}\r\n\r\nfunction view() {\r\n    const lead = host();\r\n    return lead ? recOf(lead) : null;\r\n}\r\n\r\nfunction save(n, v) {\r\n    return LSPlayer.setData(KEY, { j: 1, rm: LSScene.room, n: n, v: v });\r\n}\r\n\r\nfunction onClick() {\r\n    const mine = recOf(me());\r\n    if (!mine) {\r\n        const live = view();\r\n        save(live ? live.n : 0, live ? live.v : 0);\r\n    }\r\n    LSUi.show(uiTree());\r\n}\r\n\r\nfunction onTick() {\r\n    const mine = recOf(me());\r\n    if (!mine) return;                       // 没加入的人什么也不做\r\n    if (host() === me()) return;             // 房主自己就是权威\r\n    const live = view();\r\n    if (live && live.v > mine.v) save(live.n, live.v);\r\n}\r\n\r\nfunction onMessage(member, params) {\r\n    if (LSEvent.node && LSEvent.node !== LSEvent.entity) return;   // 只收本节点的消息\r\n    if (!params || params.k !== \"add\" || host() !== me()) return;\r\n    if (!recOf(member)) return;              // 只接受已加入的人\r\n    const mine = recOf(me());\r\n    save(mine.n + 1, mine.v + 1);\r\n}\r\n\r\nfunction onUi(id) {\r\n    if (id === \"close\") {\r\n        LSPlayer.deleteData(KEY);            // 关窗即退出\r\n        return LSUi.close(UI);\r\n    }\r\n    if (id === \"add\") {\r\n        const lead = host();\r\n        if (lead === me()) onMessage(me(), { k: \"add\" });   // 房主直接本地处理\r\n        else if (lead) LSChatRoom.sendMessage(lead, { k: \"add\" });\r\n    }\r\n}\r\n\r\nfunction uiTree() {\r\n    const live = view();\r\n    return {\r\n        type: \"panel\", key: UI, title: title,\r\n        x: 0.1, y: 0.15, w: 0.3, h: 0.3,\r\n        children: [\r\n            { type: \"text\", id: \"num\", text: \"当前 \" + (live ? live.n : 0) },\r\n            { type: \"button\", id: \"add\", label: \"加一\", disabled: !live },\r\n        ],\r\n    };\r\n}\r\n```\r\n\r\n要点：房主由各端独立算出；只有房主改数；别人发请求；版本号决定新旧；没加入的人 `onTick` 第一行就返回；房主离开后最小编号的下一人自动接任，因为他已经抄着最新值。\r\n\r\n## 11. 写完自查\r\n\r\n- 有没有出现第 2 节的禁用词，包括字符串里的独立单词？\r\n- 写了 `onUi` 时有没有处理 `\"close\"`？\r\n- `onMessage` 是否先按 `LSEvent.node` 或频道字段筛掉别的节点的消息？\r\n- 没参与游戏的人 `onTick` 是否第一行就返回？\r\n- 共享状态有没有版本号和 `rm`？是否只有房主改？\r\n- 所有收到的请求是否校验了发送者、轮次、合法性？是否幂等？\r\n- 谜底等秘密是否只在 `setLocal`？\r\n- 计时是否只在房主端？\r\n- 重要写入是否检查了返回值？`uiTree()` 里有没有写数据或发消息？\r\n- 上下文重建（顶层变量清零）后，能否从 `setData` 恢复？\r\n";
+var guideZh = "# 脚本编写指南\r\n\r\n脚本是资产库里的一段 JavaScript，挂到图片、模型、基本体或文字上。编辑模式不执行，游玩时宿主按入口函数调用。范例在 `docs/samples/scripts`：`计数-count.js`（最小单机）、`井字棋-tictactoe.js`（双人回合制）、`你画我猜-drawguess.js`（多人、画布、大数据）。\r\n\r\n本文是写脚本的唯一依据。文中写明的行为都由插件保证，没写的不要假设。\r\n\r\n## 1. 宿主负责什么，脚本负责什么\r\n\r\n宿主已经做好、脚本不要重做的事：\r\n\r\n- 沙箱、超时、内存上限、报错提示（同一节点同一条错误 5 秒内只提示一次）。\r\n- 上下文复用：同一节点、同一份脚本和参数，顶层变量在多次回调之间保留。\r\n- 消息来源标记：每条消息都带发送方节点 id（`LSEvent.node`），脚本可以按来源筛选。\r\n- 大数据分段、压缩、hash 核对、缺段补发、限流、进房补发。\r\n- 同一次回调内的读缓存：`LSCharacter.*` 和 `LSPlayer.getData` 在一次回调里只跨边界取一次，读多次不额外耗时。读到的是副本，改它不影响存档。\r\n- 写入校验：`setData`、`setLocal` 等写不进时返回 `false`，原值不变，不会截断。\r\n- 房间隔离：`MapData` 里的脚本数据离房后进别的房间会清空；同房刷新或掉线重连保留。\r\n- 界面排版、窗口拖动、关闭按钮、确认框、画布缩放、指针采样、批量画线。\r\n\r\n脚本自己负责：游戏规则、谁是权威（房主）、状态版本号、超时判定、反作弊校验、界面内容。\r\n\r\n## 2. 运行环境\r\n\r\n- 引擎是 QuickJS，支持 ES2020 语法（`let`、`const`、箭头函数、类、解构、模板字符串）。\r\n- 每次回调最多 40 毫秒，整个上下文最多 8 MB 内存。超时、爆内存、栈溢出时上下文被销毁，下次回调从头执行脚本，顶层变量回到初始值。\r\n- 普通异常（`throw`、读 `undefined` 的属性）只中断这一次回调，顶层变量保留。\r\n- 脚本源码改动、`@param` 值改动、节点从场景消失、离开游玩、离开房间，上下文都会销毁。\r\n- 没有定时器。延时一律在 `onTick` 里对照 `LSEvent.time`。\r\n- 禁止出现这些词（注释里可以，字符串里也算）：`import` `export` `eval` `Function` `window` `document` `globalThis` `Player` `Character` `ChatRoomCharacter` `ChatRoomData` `ServerSend` `fetch` `XMLHttpRequest` `WebSocket` `Worker` `require` `process` `setTimeout` `setInterval` `setImmediate`。出现任何一个，脚本整份不运行。按整词匹配：`myCharacter`、`players` 不受影响；字符串里的独立单词 `\"Player\"`、`\"export\"` 会触发，界面文字请换别的写法，例如 `\"玩家\"`。\r\n\r\n## 3. 入口函数\r\n\r\n只写需要的入口，没写的不会被调用。入口必须是顶层的 `function 名字(...)` 声明。\r\n\r\n```js\r\nfunction onNear() {}                    // 走进靠近范围时一次\r\nfunction onClick() {}                   // 点中实体\r\nfunction menuItems() { return []; }     // 点中时的菜单，返回 [{ label, entry }]\r\nfunction onMenu(entry) {}               // 选中菜单项\r\nfunction onTick() {}                    // 每帧（约 60 次/秒）\r\nfunction onUi(id, value) {}             // 界面操作\r\nfunction onMessage(member, params) {}   // 收到本节点的专用消息\r\nfunction onBigData(member, key, text) {}// 别人的一项大数据同步完成\r\nfunction onPlayerJoin(member) {}        // 有人进房\r\nfunction onPlayerLeave(member) {}       // 有人离房\r\nfunction uiTree() { return null; }      // 返回当前界面树，供宿主自动刷新\r\n```\r\n\r\n调用规则：\r\n\r\n- 每个玩家的客户端各自运行同一份脚本。没有服务器端，任何一方都看不到别人的局部变量。\r\n- `onTick` 对房间里每个开着插件的人都跑，不管他有没有参与游戏。开头先判断\"我是否相关\"，不相关就立刻 `return`，否则所有旁观者都会掉帧。\r\n- 点中实体时：`menuItems()` 返回非空就弹菜单并同时执行 `onClick`；返回空就只执行 `onClick`。\r\n- `onNear` 离开范围后再进入会再次触发。靠近半径见第 4 节。\r\n- `onPlayerJoin` 只报游玩开始之后进来的人。开始游玩时已在房间里的人不会补报，需要名单就用 `LSCharacter.list()`。\r\n- `onMessage` 群发时发送者自己也会收到。\r\n- `uiTree()` 存在且本节点有窗口开着时，宿主在每次其他回调之后调用它并刷新界面，也就是窗口开着时每帧至少调用一次。所以 `uiTree()` 要便宜：只读状态、拼对象，不要写数据、不要发消息。窗口没开时不调用。画布正在被拖动绘制时跳过刷新。\r\n- 一次回调里抛出的异常不影响其他节点，也不影响本节点下一次回调。\r\n\r\n## 4. 可改参数（@param）\r\n\r\n顶层 `let`/`var`/`const` 变量，同一行注释以 `@param` 开头，就会出现在检查器里供房主修改。只支持字面量：数字、字符串、数字数组、字符串数组。函数里的变量、表达式、对象都不算。\r\n\r\n```js\r\nlet nearRange = 1.5;            // @param 靠近半径 [0.2, 8]\r\nlet title = \"门口\";             // @param 标题\r\nlet menuLabels = [\"查看\", \"\"];   // @param 菜单 [2]\r\nlet ranges = [1, 2, 3];         // @param 多段 [3] [0, 10]\r\nlet tickCount = 0;              // 普通注释，不是参数\r\n```\r\n\r\n- `@param` 后面的文字是检查器里的显示名，最长 32 字。只写 `// @param` 时显示变量名。\r\n- 数字和数字数组可写 `[最小, 最大]`，检查器显示滑条。数组的范围作用到每一项。\r\n- 数组可写 `[长度]` 固定项数，例如 `[3]`。`[3]` 是长度，`[0, 8]` 才是范围。\r\n- 一份脚本最多 24 个参数，数组最多 16 项。\r\n- 节点只存改过的值。执行前宿主把覆盖值替换进脚本。删掉变量后，节点上的覆盖值一起丢掉。\r\n- 参数改动会让上下文重建。\r\n\r\n靠近半径：优先读名为 `nearRange` 的顶层数字变量；没有时用第一个数字或数字数组参数。取所有正数里最大的一个作为半径，单位米。没有正数就不触发 `onNear`。\r\n\r\n菜单的习惯写法：\r\n\r\n```js\r\nlet menuLabels = [\"查看\", \"坐下\", \"\"]; // @param 菜单 [3]\r\n\r\nfunction menuItems() {\r\n    return menuLabels.map((label, entry) => ({ label, entry })).filter((item) => item.label);\r\n}\r\n\r\nfunction onMenu(entry) {\r\n    LSUi.toast(menuLabels[entry] || \"\");\r\n}\r\n```\r\n\r\n菜单最多 16 项，`label` 为空的项不显示。\r\n\r\n## 5. 数据存放：三种存储怎么选\r\n\r\n- `LSPlayer.setData`（公开小数据）：房间里所有人可读。最多 32 项，单个字符串 4000 字，整份角色 MapData 不超过 64000 字节。同房刷新、掉线重连保留；离房后进别的房间清空。适合对局状态、准备、分数。\r\n- `LSPlayer.setBigData`（公开大文本）：房间里所有人可读。每项一个字符串，最长 16000 字。只在内存，离开游玩或离房清空。适合笔迹、长文本、大棋盘。\r\n- `LSPlayer.setLocal`（本机私有）：只有自己可读，每个节点各一份。最多 32 项，单个字符串 16000 字。离开游玩或离房清空。适合界面开关、输入草稿、不能公开的答案。\r\n\r\n通用规则：\r\n\r\n- 键名去掉首尾空格后最多 32 字，超长部分被截掉。不同玩法共用一个玩家的 `setData` 空间，键名请带玩法前缀，例如 `\"ttt\"`、`\"dg\"`。\r\n- 值只能是数字、字符串、布尔、`null`，以及最多四层、每层最多 32 项的数组或对象。函数、`undefined`、`NaN`、超长字符串都会让写入失败。\r\n- 写入返回 `true` 表示已保存（值相同也算），返回 `false` 表示没写进，原值不变。重要的写入要检查返回值。\r\n- 读不到时 `getData`、`getLocal` 返回 `null`，`getBigData` 返回 `\"\"`。\r\n- 读到的是副本。改了要重新 `setData` 才生效。\r\n\r\n`setData` 的同步语义：\r\n\r\n- 写入立刻改本机，再由宿主合并后广播给别人。短时间内连续写同一键，别人可能只看到最后一次，中间值会被跳过。所以不要把\"事件\"写进 `setData`（例如\"刚落了一子\"），要写\"完整状态\"（整盘棋），并带一个递增的版本号让读方判断新旧。\r\n- 别人看到你的新值通常要几百毫秒。不能假设写完后对方马上读到。\r\n- 节点从场景消失时，只有它写过的键被清掉。\r\n\r\n`setBigData` 的同步语义：\r\n\r\n- 每个键只保留最新一份。正文变化后宿主自动发给全房；新进房、刚连上的人由宿主按 hash 核对后自动补发。脚本只管 `setBigData`，不用自己补要。\r\n- 对方收全后触发他的 `onBigData(你的会员编号, key, text)`；也可以随时用 `LSCharacter.getBigData(member, key)` 读最近一次收全的正文。\r\n- `LSPlayer.getBigData(key)` 读自己最近一次写入的正文。`deleteBigData(key)` 删掉自己这项并清掉本机收到的同键缓存。\r\n- 正文按节点隔离：别的节点用同一个键也互不干扰。\r\n- `LSPlayer.requestBigData(member, key)` 主动向对方要一次，一般用不到。\r\n\r\n## 6. 消息\r\n\r\n`LSChatRoom.sendMessage(member, params)` 发给房间里一个人，`LSChatRoom.sendMessageAll(params)` 发给全房（包括自己）。消息不进聊天栏，交给接收方场景里**所有**写了 `onMessage(发送者, params)` 的节点，因此不同节点、不同脚本之间可以互相通信。\r\n\r\n- 回调里 `LSEvent.node` 是发送方脚本所在的节点 id，`LSEvent.entity` 是自己的节点 id。\r\n- 只想收本节点自己发的消息（大多数独立玩法），在 `onMessage` 第一行写 `if (LSEvent.node !== LSEvent.entity) return;`。\r\n- 跨节点通信时，在 `params` 里约定一个频道字段（例如 `{ ch: \"door\", k: \"open\" }`），接收方先判断 `ch` 再处理；想只接受某个节点，比较 `LSEvent.node`。节点 id 可从 `LSScene.entities` 查到。\r\n- 同一台客户端上，A 节点 `sendMessageAll` 也会触发本机 B 节点的 `onMessage`，可用于本机节点联动。\r\n\r\n- `params` 规则同存储值；整段 JSON 最长 2000 字。不要使用键 `__bd`，那是宿主大数据协议保留的。\r\n- 每次回调最多发 6 条消息、2 条公屏。超出、对方不在房间、参数不合法时返回 `false`。\r\n- 消息尽力送达，可能丢失（对方掉线、限流）。不要靠消息保存状态；状态放 `setData`，消息只做\"请求\"和\"通知\"，丢了能从状态里恢复。\r\n- 不能信任 `params` 里自称的身份。发送者以回调参数 `member` 为准，它由服务器给出，不能伪造。\r\n- 对方没开插件、或脚本没写 `onMessage` 时收不到。\r\n\r\n`LSChatRoom.sendAction(text)`、`LSChatRoom.sendActivity(text)` 在公屏发 Action 或 Activity，所有人可见。脚本收不到公屏消息。\r\n\r\n### LSRandom\r\n\r\n- `int(n)`：`[0, n)` 内的安全随机整数。\r\n- `shuffle(list)`：返回打乱后的新数组。\r\n\r\n### LSCrypto\r\n\r\n见第 9.5 节。耗时运算返回任务号，之后用 `poll` 取结果。\r\n\r\n## 7. API 参考\r\n\r\n### LSEvent（本次回调的信息，只读）\r\n\r\n- `entity`：当前节点 id。`hook`：当前入口名。\r\n- `time`：本机时钟，毫秒。只适合算本机经过的时间；不同玩家的时钟不一致，不要把它写进共享状态后让别人拿自己的时钟去比。\r\n- `entry`、`label`：菜单项编号和文字。\r\n- `uiKey`：触发 `onUi` 的窗口 key。\r\n- `from`、`target`、`params`、`node`：收到消息时的发送者、目标（群发为 0）、参数、发送方节点 id（宿主消息为空字符串）。\r\n- `member`：`onPlayerJoin` / `onPlayerLeave` 的会员编号。\r\n\r\n### LSScene\r\n\r\n- `mode`：场景模式。`room`：当前房间名。\r\n- `entities`：场景里的实体 `{ id, name, kind, x, y, z }` 列表，读到时才取。\r\n- `book`：房间场景册，读到时才取。\r\n- `addLocal(node)`、`updateLocal(id, patch)`、`removeLocal(id)`、`localList()`：本机个人节点，只自己看得到；生成它的实体消失后一起去掉。\r\n- `addLocalAsset(asset)`、`updateLocalAsset(id, patch)`、`removeLocalAsset(id)`、`localAssets()`：本机个人资产。\r\n\r\n### LSCharacter（房间里的人，只读）\r\n\r\n- `list()`：当前房间所有人。`self()`：自己，取不到时为 `null`。`get(member)`：某人，不在房间为 `null`。\r\n- 每个人：`member`、`name`、`nickname`（没有时为空字符串）、`labelColor`、`gender`、`x`、`y`、`z`、`yaw`、`self`、`arousal`（0 到 100）、`pos`、`dataReady`。读到 `appearance`、`items`、`lianScene` 时才取外观、可见物品、场景数据。\r\n- `online(member)`：此人是否在房间。\r\n- `dataReady(member)`：此人的场景数据是否已同步到本机。刚进房或重连的人会先 `online` 为真、`dataReady` 为假，这时读到的数据是空的，不代表他退出了游戏。对方数据到达，或等满 8 秒仍没有数据，就变为真。自己在本机场景就绪后为真。\r\n- `getData(member, key)`：读此人 `setData` 写的值，没有为 `null`。\r\n- `getBigData(member, key)`：读此人这项大数据最近一次收全的正文，没有为 `\"\"`。\r\n\r\n读不到账号、聊天、好友、锁、金钱、所有权、各种设置、未穿戴物品、全量 MapData。\r\n\r\n### LSPlayer（自己，可写）\r\n\r\n- `walkTo(x, z)`：走过去。`setPose({ x, z, yaw })`：瞬移。\r\n- `getData(key)` / `setData(key, value)` / `deleteData(key)`：见第 5 节，写入返回布尔值。\r\n- `getBigData(key)` / `setBigData(key, text)` / `deleteBigData(key)` / `requestBigData(member, key)`：见第 5 节。\r\n- `getLocal(key)` / `setLocal(key, value)` / `deleteLocal(key)`：见第 5 节，写入返回布尔值。\r\n\r\n### LSUi（本机界面）\r\n\r\n- `toast(text)`：浮层提示，只自己看见。\r\n- `alert(text)`：只有\"确定\"的弹窗。\r\n- `confirm(id, text)`：确定/取消弹窗。之后执行 `onUi(id, true或false)`。\r\n- `show(tree)`：打开或更新窗口。同节点同 `key` 是同一个窗口；没写 `key` 时用节点 id。每个节点最多 4 个窗口。\r\n- `update(tree)`：只更新已开的窗口，窗口关着时什么也不做。\r\n- `patch(id, fields, key)`：只改一个控件的 `label`、`text`、`value`、`hidden`、`disabled`、`min`、`max`、`color`、`background`、`fontSize`。\r\n- `close(key)`：关窗口，不写 `key` 时关本节点所有窗口。`shown(key)`：窗口是否开着。\r\n- `line(id, x1, y1, x2, y2, color, width)`：在画布上画一条线，两点相同画一个点。\r\n- `lines(id, points, color, width)`：一次画一条折线，`points` 是扁平数组 `[x1, y1, x2, y2, ...]`，最多 4096 个点。重绘整幅画时用它，比循环调 `line` 快得多。\r\n- `clearCanvas(id)`：清空画布。\r\n- 画布坐标是 0 到 511 的正方形网格，`width` 默认 3。\r\n\r\n### LSChatRoom\r\n\r\n见第 6 节：`sendMessage`、`sendMessageAll`、`sendAction`、`sendActivity`，都返回布尔值。\r\n\r\n## 8. 界面树\r\n\r\n根节点是 `panel`，字段：`key`、`title`、`x`、`y`、`w`、`h`（相对房间画面的比例 0 到 1）、`css`、`children`。\r\n\r\n节点类型：\r\n\r\n- 容器：`panel`、`row`（横排）、`col`（竖排）、`grid`（`cols` 列数 1 到 8，或 `tracks` 如 `\"minmax(0,1fr) 200px\"`）。\r\n- 显示：`text`（`text`）、`image`（`asset` 场景图片资产 id 或 `url`）、`spacer`。\r\n- 操作：`button`（`label`）、`input`（`value`，可写 `submit: \"按钮id\"` 让回车触发该按钮）、`slider`（`value`、`min`、`max`）、`check`（`label`、`value`）、`canvas`（`draw: true` 接收指针）。操作类节点必须有 `id`，没有 `id` 的会被丢掉。\r\n\r\n通用字段：`id`（最长 32 字）、`hidden`、`disabled`、`color`、`background`、`font`、`fontSize`（12 到 32）、`align`、`gap`（0 到 40）、`grow`（0 到 8，分配剩余空间）、`wide`、`high`（像素 8 到 800）、`place`（`start` `center` `end` `stretch`）、`pack`（`start` `center` `end` `between`）、`wrap`、`fit`（`contain` `cover` `fill`）、`clip`（`hidden` `auto`）。\r\n\r\n限制：每个窗口最多 160 个节点、6 层；文字最长 200 字；面板 `css` 最长 4000 字，只能改颜色、字体、圆角，作用域限定在本窗口。\r\n\r\n事件：\r\n\r\n- `button`：`onUi(id, true)`。\r\n- `input`：失焦或回车时 `onUi(id, 文字)`。打字过程中不触发，宿主会保留未提交的草稿，界面刷新不会冲掉。写了 `submit` 时，回车先提交文字，再触发 `onUi(submit, true)`。\r\n- `slider`：`onUi(id, 数字)`。`check`：`onUi(id, true或false)`。\r\n- `canvas` 且 `draw: true`：`onUi(id, \"d:12,40|m:13,41|u:14,42\")`，`d` 按下、`m` 移动、`u` 抬起，坐标 0 到 511。拖动中按帧分批交出，一批可能含多个点。宿主不替脚本画线，脚本收到点后自己调用 `LSUi.line` / `LSUi.lines`。\r\n- 标题栏 × 和 Escape：`onUi(\"close\", true)`。写了 `onUi` 的脚本必须自己处理 `\"close\"`（通常调 `LSUi.close()`），否则窗口关不掉。没写 `onUi` 时宿主直接关。\r\n- `disabled: true` 的控件不触发事件。\r\n\r\n刷新：\r\n\r\n- 写了 `uiTree()` 就让宿主刷新，打开时 `LSUi.show(uiTree())` 一次即可，不要在 `onTick` 里反复 `show`。\r\n- 刷新时结构不变（每层节点类型、`id`、子节点数量相同）只改文字和数值，输入焦点和画布内容保留。结构变了会重建这个窗口的控件，但同 `id` 的画布内容仍保留。为了稳定，用 `hidden` 切换显隐，不要增删节点。\r\n- 节点从场景消失时它的窗口立即关闭。\r\n\r\n## 9. 基础库\r\n\r\n插件自带几份版本化脚本库。在文件开头的注释里写 `// @use 名字@主版本`，宿主会在游戏正文之前把库装进同一个沙箱。库对象会被冻结，游戏里再声明同名变量会加载失败。\r\n\r\n```js\r\n// @use table@1\r\n// @use table-ui@1\r\n```\r\n\r\n- 只认文件开头连续注释和空行里的 `@use`。名字或版本不认识时，整份脚本不运行，提示更新插件。\r\n- 同一个 `@1` 只修不改协议的问题。改存档或消息格式会新增 `@2`，旧版本继续随插件发布。\r\n- 库可以提供 `onTick`、`onMessage`、`onPlayerLeave`。游戏自己写了同名入口时，用自己的版本，并在里面调用 `Table.onTick()` 这类函数。\r\n- `onClick`、`onUi`、`uiTree` 一律由游戏自己写。\r\n\r\n### 9.1 core@1\r\n\r\n`Room`、`Store`、`Gate`、`Rand`。`Rand.int` / `Rand.shuffle` 走宿主的安全随机数。\r\n\r\n### 9.2 table@1\r\n\r\n多桌并存的房主对局。游戏调用 `Table.define({ key, seats: { min, max }, empty, play })`，再用 `Table.view()` 读状态，用 `Table.create` / `join` / `ready` / `act` / `restart` / `finish` 操作。动作失败时返回 `busy`、`full`、`notTurn`、`offline`、`watching`。\r\n\r\n可选：自定义阶段、`turnMs`、`timeout`、`Table.collect`、出局、`dealer`。`table-ui@1` 只提供列表、座位、按钮等界面片段。\r\n\r\n### 9.3 party@1\r\n\r\n一个大厅、可交接的房主、准备倒计时、轮次和限时阶段。游戏调用 `Party.define(...)`，用 `Party.view()` 画界面。\r\n\r\n### 9.4 deck@1 与 chips@1\r\n\r\n`Cards.define({ secret: \"host\" })` 或 `\"sealed\"`。开局后由桌主调用 `Cards.deal({ deck, hands, rest })`，同一局重复调用无效；整副牌最多 64 张。底牌用 `Cards.giveRest(member)` 给人，`Cards.restShown()` 看底牌。发牌后用 `Cards.mine()`、`Cards.play()`、`Cards.shown()`。`host` 模式可由本局发牌人看见全部牌；`sealed` 模式谁都看不到别人的牌。\r\n\r\n`Chips.define({ start: 1000 })`，`Chips.of(member)`，房主 `Chips.pay({...})`。筹码只在本房间、本桌有效。\r\n\r\n### 9.5 宿主原语\r\n\r\n- `LSRandom.int(n)`、`LSRandom.shuffle(list)`\r\n- `LSCrypto`：`newKey`、`share`、`encode`、`lock`、`unlock`、`shuffle`、`poll`。私钥留在插件里，脚本只拿到钥匙编号。\r\n\r\n## 10. 多人玩法的写法\r\n\r\n优先用第 9 节的基础库。下面这些约定在不用库、自己写同步时仍然适用。插件只提供存储和消息，不提供\"游戏服务器\"。\r\n\r\n### 10.1 单一权威（房主）\r\n\r\n- 选一个人做房主，只有房主改对局状态，写进他自己的 `setData`。其他人只读房主的数据来显示。\r\n- 其他人想操作时 `sendMessage(房主, { k: \"move\", ... })`，房主在 `onMessage` 里校验后更新状态。\r\n- 房主选法要让每个客户端独立算出同一个结果，例如\"已加入且 `dataReady` 的人里会员编号最小的\"。不要用\"谁先点\"这种各端看法不同的规则。\r\n- 房主离开（`onPlayerLeave` 或 `online` 为假）时，按同一规则选出新房主，新房主从旧状态接手。\r\n\r\n### 10.2 状态而不是事件\r\n\r\n- 共享状态写成完整快照，带递增版本号 `v` 和对局 id。读方只接受比自己见过的更新的版本。\r\n- 因为 `setData` 会合并，同一帧连写两次只有最后一次可见。\r\n\r\n### 10.3 校验与反作弊\r\n\r\n- 房主处理每条请求时都要检查：发送者（回调里的 `member`）是否是对局成员、是不是轮到他、操作是否合法、对局 id 和版本是否匹配。不合法就忽略。\r\n- 同一请求可能重复到达，处理要幂等：重复落同一格、重复提交同一答案不应重复计分。\r\n- 不能公开的内容（谜底、手牌）不要写进 `setData` 或 `setBigData`，那是全房可读的。放在知道它的人的 `setLocal` 里，需要时只把结果（\"答对了\"）或摘要（字数、提示）公开。\r\n\r\n### 10.4 时间\r\n\r\n- 计时只由房主做：房主用自己的 `LSEvent.time` 算截止，到点后改状态。\r\n- 要给别人显示倒计时，写\"剩余毫秒数\"或\"阶段\"，让各端用自己的时钟从收到时开始倒数，不要传绝对时间戳让别人比较。\r\n\r\n### 10.5 加入、离开、重连\r\n\r\n- 玩家是否在局里以房主状态里的名单为准，不以\"窗口是否打开\"为准。\r\n- `online` 为假：人已离房。`online` 为真但 `dataReady` 为假：人在、数据还没回来，稍等，不要判他离开。\r\n- 掉线重连回同一房间后，自己的 `setData` 会恢复，脚本按存档继续。上下文可能已重建，顶层变量要能从存档重算，不要只存在变量里。\r\n- 进新房间时 `setData` 已被清空，但仍建议在状态里存 `rm: LSScene.room`，读到不是本房间的状态就当作没有。\r\n\r\n### 10.6 性能\r\n\r\n- `onTick` 每帧运行，房间里每个人都跑。先用最便宜的判断退出，例如 `if (!LSPlayer.getData(KEY) && !LSUi.shown()) return;`。\r\n- 同一回调里重复读 `LSCharacter` 和 `getData` 不额外跨边界，可以放心读；但不要每帧扫描大数组、解析大字符串。解析结果按版本号缓存到顶层变量。\r\n- 只有状态真的变了才 `setData`、`setBigData`。宿主会跳过相同值，但比较也有成本。\r\n- 画布重绘用 `LSUi.lines` 一笔一次，不要逐点调用 `line`。\r\n\r\n## 11. 完整示例：多人共享计数器\r\n\r\n一个最小但完整的多人模式：房主持有状态，别人发请求，所有人看同一个数。\r\n\r\n```js\r\nlet title = \"共享计数\"; // @param 标题\r\n\r\nconst KEY = \"cnt\";\r\nconst UI = \"cnt\";\r\n\r\nfunction me() {\r\n    const self = LSCharacter.self();\r\n    return self ? self.member : 0;\r\n}\r\n\r\n// 每个加入的人各写一份 { j, rm, n, v }。房主的 n 是权威值，其他人把房主的新值抄进自己那份，\r\n// 房主离开后，接任者手里已经有最新的数。\r\nfunction recOf(member) {\r\n    const value = LSCharacter.getData(member, KEY);\r\n    return value && typeof value === \"object\" && value.j && value.rm === LSScene.room ? value : null;\r\n}\r\n\r\nfunction host() {\r\n    let best = 0;\r\n    for (const person of LSCharacter.list()) {\r\n        if (!person.dataReady || !recOf(person.member)) continue;\r\n        if (!best || person.member < best) best = person.member;\r\n    }\r\n    return best;\r\n}\r\n\r\nfunction view() {\r\n    const lead = host();\r\n    return lead ? recOf(lead) : null;\r\n}\r\n\r\nfunction save(n, v) {\r\n    return LSPlayer.setData(KEY, { j: 1, rm: LSScene.room, n: n, v: v });\r\n}\r\n\r\nfunction onClick() {\r\n    const mine = recOf(me());\r\n    if (!mine) {\r\n        const live = view();\r\n        save(live ? live.n : 0, live ? live.v : 0);\r\n    }\r\n    LSUi.show(uiTree());\r\n}\r\n\r\nfunction onTick() {\r\n    const mine = recOf(me());\r\n    if (!mine) return;                       // 没加入的人什么也不做\r\n    if (host() === me()) return;             // 房主自己就是权威\r\n    const live = view();\r\n    if (live && live.v > mine.v) save(live.n, live.v);\r\n}\r\n\r\nfunction onMessage(member, params) {\r\n    if (LSEvent.node && LSEvent.node !== LSEvent.entity) return;   // 只收本节点的消息\r\n    if (!params || params.k !== \"add\" || host() !== me()) return;\r\n    if (!recOf(member)) return;              // 只接受已加入的人\r\n    const mine = recOf(me());\r\n    save(mine.n + 1, mine.v + 1);\r\n}\r\n\r\nfunction onUi(id) {\r\n    if (id === \"close\") {\r\n        LSPlayer.deleteData(KEY);            // 关窗即退出\r\n        return LSUi.close(UI);\r\n    }\r\n    if (id === \"add\") {\r\n        const lead = host();\r\n        if (lead === me()) onMessage(me(), { k: \"add\" });   // 房主直接本地处理\r\n        else if (lead) LSChatRoom.sendMessage(lead, { k: \"add\" });\r\n    }\r\n}\r\n\r\nfunction uiTree() {\r\n    const live = view();\r\n    return {\r\n        type: \"panel\", key: UI, title: title,\r\n        x: 0.1, y: 0.15, w: 0.3, h: 0.3,\r\n        children: [\r\n            { type: \"text\", id: \"num\", text: \"当前 \" + (live ? live.n : 0) },\r\n            { type: \"button\", id: \"add\", label: \"加一\", disabled: !live },\r\n        ],\r\n    };\r\n}\r\n```\r\n\r\n要点：房主由各端独立算出；只有房主改数；别人发请求；版本号决定新旧；没加入的人 `onTick` 第一行就返回；房主离开后最小编号的下一人自动接任，因为他已经抄着最新值。\r\n\r\n## 12. 写完自查\r\n\r\n- 有没有出现第 2 节的禁用词，包括字符串里的独立单词？\r\n- 写了 `onUi` 时有没有处理 `\"close\"`？\r\n- `onMessage` 是否先按 `LSEvent.node` 或频道字段筛掉别的节点的消息？\r\n- 没参与游戏的人 `onTick` 是否第一行就返回？\r\n- 共享状态有没有版本号和 `rm`？是否只有房主改？\r\n- 所有收到的请求是否校验了发送者、轮次、合法性？是否幂等？\r\n- 谜底等秘密是否只在 `setLocal`？\r\n- 计时是否只在房主端？\r\n- 重要写入是否检查了返回值？`uiTree()` 里有没有写数据或发消息？\r\n- 上下文重建（顶层变量清零）后，能否从 `setData` 恢复？\r\n";
 
 const WINDOW_NAME = "LianSceneScriptGuide";
 /** 弹出脚本编写指南。文档在 docs/script-guide.md，这里只负责打开和复制。 */
@@ -45862,6 +45864,2897 @@ function emptySnapshot() {
     };
 }
 
+const crypto$1 = typeof globalThis === 'object' && 'crypto' in globalThis ? globalThis.crypto : undefined;
+
+/**
+ * Utilities for hex, bytes, CSPRNG.
+ * @module
+ */
+/*! noble-hashes - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+// We use WebCrypto aka globalThis.crypto, which exists in browsers and node.js 16+.
+// node.js versions earlier than v19 don't declare it in global scope.
+// For node.js, package.json#exports field mapping rewrites import
+// from `crypto` to `cryptoNode`, which imports native module.
+// Makes the utils un-importable in browsers without a bundler.
+// Once node.js 18 is deprecated (2025-04-30), we can just drop the import.
+/** Checks if something is Uint8Array. Be careful: nodejs Buffer will return true. */
+function isBytes(a) {
+    return a instanceof Uint8Array || (ArrayBuffer.isView(a) && a.constructor.name === 'Uint8Array');
+}
+/** Asserts something is positive integer. */
+function anumber(n) {
+    if (!Number.isSafeInteger(n) || n < 0)
+        throw new Error('positive integer expected, got ' + n);
+}
+/** Asserts something is Uint8Array. */
+function abytes(b, ...lengths) {
+    if (!isBytes(b))
+        throw new Error('Uint8Array expected');
+    if (lengths.length > 0 && !lengths.includes(b.length))
+        throw new Error('Uint8Array expected of length ' + lengths + ', got length=' + b.length);
+}
+/** Asserts a hash instance has not been destroyed / finished */
+function aexists(instance, checkFinished = true) {
+    if (instance.destroyed)
+        throw new Error('Hash instance has been destroyed');
+    if (checkFinished && instance.finished)
+        throw new Error('Hash#digest() has already been called');
+}
+/** Asserts output is properly-sized byte array */
+function aoutput(out, instance) {
+    abytes(out);
+    const min = instance.outputLen;
+    if (out.length < min) {
+        throw new Error('digestInto() expects output buffer of length at least ' + min);
+    }
+}
+/** Zeroize a byte array. Warning: JS provides no guarantees. */
+function clean(...arrays) {
+    for (let i = 0; i < arrays.length; i++) {
+        arrays[i].fill(0);
+    }
+}
+/** Create DataView of an array for easy byte-level manipulation. */
+function createView(arr) {
+    return new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
+}
+// Built-in hex conversion https://caniuse.com/mdn-javascript_builtins_uint8array_fromhex
+const hasHexBuiltin = /* @__PURE__ */ (() => 
+// @ts-ignore
+typeof Uint8Array.from([]).toHex === 'function' && typeof Uint8Array.fromHex === 'function')();
+// Array where index 0xf0 (240) is mapped to string 'f0'
+const hexes = /* @__PURE__ */ Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
+/**
+ * Convert byte array to hex string. Uses built-in function, when available.
+ * @example bytesToHex(Uint8Array.from([0xca, 0xfe, 0x01, 0x23])) // 'cafe0123'
+ */
+function bytesToHex(bytes) {
+    abytes(bytes);
+    // @ts-ignore
+    if (hasHexBuiltin)
+        return bytes.toHex();
+    // pre-caching improves the speed 6x
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) {
+        hex += hexes[bytes[i]];
+    }
+    return hex;
+}
+// We use optimized technique to convert hex string to byte array
+const asciis = { _0: 48, _9: 57, A: 65, F: 70, a: 97, f: 102 };
+function asciiToBase16(ch) {
+    if (ch >= asciis._0 && ch <= asciis._9)
+        return ch - asciis._0; // '2' => 50-48
+    if (ch >= asciis.A && ch <= asciis.F)
+        return ch - (asciis.A - 10); // 'B' => 66-(65-10)
+    if (ch >= asciis.a && ch <= asciis.f)
+        return ch - (asciis.a - 10); // 'b' => 98-(97-10)
+    return;
+}
+/**
+ * Convert hex string to byte array. Uses built-in function, when available.
+ * @example hexToBytes('cafe0123') // Uint8Array.from([0xca, 0xfe, 0x01, 0x23])
+ */
+function hexToBytes(hex) {
+    if (typeof hex !== 'string')
+        throw new Error('hex string expected, got ' + typeof hex);
+    // @ts-ignore
+    if (hasHexBuiltin)
+        return Uint8Array.fromHex(hex);
+    const hl = hex.length;
+    const al = hl / 2;
+    if (hl % 2)
+        throw new Error('hex string expected, got unpadded hex of length ' + hl);
+    const array = new Uint8Array(al);
+    for (let ai = 0, hi = 0; ai < al; ai++, hi += 2) {
+        const n1 = asciiToBase16(hex.charCodeAt(hi));
+        const n2 = asciiToBase16(hex.charCodeAt(hi + 1));
+        if (n1 === undefined || n2 === undefined) {
+            const char = hex[hi] + hex[hi + 1];
+            throw new Error('hex string expected, got non-hex character "' + char + '" at index ' + hi);
+        }
+        array[ai] = n1 * 16 + n2; // multiply first octet, e.g. 'a3' => 10*16+3 => 160 + 3 => 163
+    }
+    return array;
+}
+/**
+ * Converts string to bytes using UTF8 encoding.
+ * @example utf8ToBytes('abc') // Uint8Array.from([97, 98, 99])
+ */
+function utf8ToBytes(str) {
+    if (typeof str !== 'string')
+        throw new Error('string expected');
+    return new Uint8Array(new TextEncoder().encode(str)); // https://bugzil.la/1681809
+}
+/**
+ * Normalizes (non-hex) string or Uint8Array to Uint8Array.
+ * Warning: when Uint8Array is passed, it would NOT get copied.
+ * Keep in mind for future mutable operations.
+ */
+function toBytes(data) {
+    if (typeof data === 'string')
+        data = utf8ToBytes(data);
+    abytes(data);
+    return data;
+}
+/** Copies several Uint8Arrays into one. */
+function concatBytes(...arrays) {
+    let sum = 0;
+    for (let i = 0; i < arrays.length; i++) {
+        const a = arrays[i];
+        abytes(a);
+        sum += a.length;
+    }
+    const res = new Uint8Array(sum);
+    for (let i = 0, pad = 0; i < arrays.length; i++) {
+        const a = arrays[i];
+        res.set(a, pad);
+        pad += a.length;
+    }
+    return res;
+}
+/** For runtime check if class implements interface */
+class Hash {
+}
+/** Wraps hash function, creating an interface on top of it */
+function createHasher(hashCons) {
+    const hashC = (msg) => hashCons().update(toBytes(msg)).digest();
+    const tmp = hashCons();
+    hashC.outputLen = tmp.outputLen;
+    hashC.blockLen = tmp.blockLen;
+    hashC.create = () => hashCons();
+    return hashC;
+}
+/** Cryptographically secure PRNG. Uses internal OS-level `crypto.getRandomValues`. */
+function randomBytes(bytesLength = 32) {
+    if (crypto$1 && typeof crypto$1.getRandomValues === 'function') {
+        return crypto$1.getRandomValues(new Uint8Array(bytesLength));
+    }
+    // Legacy Node.js compatibility
+    if (crypto$1 && typeof crypto$1.randomBytes === 'function') {
+        return Uint8Array.from(crypto$1.randomBytes(bytesLength));
+    }
+    throw new Error('crypto.getRandomValues must be defined');
+}
+
+/**
+ * Internal Merkle-Damgard hash utils.
+ * @module
+ */
+/** Polyfill for Safari 14. https://caniuse.com/mdn-javascript_builtins_dataview_setbiguint64 */
+function setBigUint64(view, byteOffset, value, isLE) {
+    if (typeof view.setBigUint64 === 'function')
+        return view.setBigUint64(byteOffset, value, isLE);
+    const _32n = BigInt(32);
+    const _u32_max = BigInt(0xffffffff);
+    const wh = Number((value >> _32n) & _u32_max);
+    const wl = Number(value & _u32_max);
+    const h = isLE ? 4 : 0;
+    const l = isLE ? 0 : 4;
+    view.setUint32(byteOffset + h, wh, isLE);
+    view.setUint32(byteOffset + l, wl, isLE);
+}
+/**
+ * Merkle-Damgard hash construction base class.
+ * Could be used to create MD5, RIPEMD, SHA1, SHA2.
+ */
+class HashMD extends Hash {
+    constructor(blockLen, outputLen, padOffset, isLE) {
+        super();
+        this.finished = false;
+        this.length = 0;
+        this.pos = 0;
+        this.destroyed = false;
+        this.blockLen = blockLen;
+        this.outputLen = outputLen;
+        this.padOffset = padOffset;
+        this.isLE = isLE;
+        this.buffer = new Uint8Array(blockLen);
+        this.view = createView(this.buffer);
+    }
+    update(data) {
+        aexists(this);
+        data = toBytes(data);
+        abytes(data);
+        const { view, buffer, blockLen } = this;
+        const len = data.length;
+        for (let pos = 0; pos < len;) {
+            const take = Math.min(blockLen - this.pos, len - pos);
+            // Fast path: we have at least one block in input, cast it to view and process
+            if (take === blockLen) {
+                const dataView = createView(data);
+                for (; blockLen <= len - pos; pos += blockLen)
+                    this.process(dataView, pos);
+                continue;
+            }
+            buffer.set(data.subarray(pos, pos + take), this.pos);
+            this.pos += take;
+            pos += take;
+            if (this.pos === blockLen) {
+                this.process(view, 0);
+                this.pos = 0;
+            }
+        }
+        this.length += data.length;
+        this.roundClean();
+        return this;
+    }
+    digestInto(out) {
+        aexists(this);
+        aoutput(out, this);
+        this.finished = true;
+        // Padding
+        // We can avoid allocation of buffer for padding completely if it
+        // was previously not allocated here. But it won't change performance.
+        const { buffer, view, blockLen, isLE } = this;
+        let { pos } = this;
+        // append the bit '1' to the message
+        buffer[pos++] = 0b10000000;
+        clean(this.buffer.subarray(pos));
+        // we have less than padOffset left in buffer, so we cannot put length in
+        // current block, need process it and pad again
+        if (this.padOffset > blockLen - pos) {
+            this.process(view, 0);
+            pos = 0;
+        }
+        // Pad until full block byte with zeros
+        for (let i = pos; i < blockLen; i++)
+            buffer[i] = 0;
+        // Note: sha512 requires length to be 128bit integer, but length in JS will overflow before that
+        // You need to write around 2 exabytes (u64_max / 8 / (1024**6)) for this to happen.
+        // So we just write lowest 64 bits of that value.
+        setBigUint64(view, blockLen - 8, BigInt(this.length * 8), isLE);
+        this.process(view, 0);
+        const oview = createView(out);
+        const len = this.outputLen;
+        // NOTE: we do division by 4 later, which should be fused in single op with modulo by JIT
+        if (len % 4)
+            throw new Error('_sha2: outputLen should be aligned to 32bit');
+        const outLen = len / 4;
+        const state = this.get();
+        if (outLen > state.length)
+            throw new Error('_sha2: outputLen bigger than state');
+        for (let i = 0; i < outLen; i++)
+            oview.setUint32(4 * i, state[i], isLE);
+    }
+    digest() {
+        const { buffer, outputLen } = this;
+        this.digestInto(buffer);
+        const res = buffer.slice(0, outputLen);
+        this.destroy();
+        return res;
+    }
+    _cloneInto(to) {
+        to || (to = new this.constructor());
+        to.set(...this.get());
+        const { blockLen, buffer, length, finished, destroyed, pos } = this;
+        to.destroyed = destroyed;
+        to.finished = finished;
+        to.length = length;
+        to.pos = pos;
+        if (length % blockLen)
+            to.buffer.set(buffer);
+        return to;
+    }
+    clone() {
+        return this._cloneInto();
+    }
+}
+/** Initial SHA512 state. Bits 0..64 of frac part of sqrt of primes 2..19 */
+const SHA512_IV = /* @__PURE__ */ Uint32Array.from([
+    0x6a09e667, 0xf3bcc908, 0xbb67ae85, 0x84caa73b, 0x3c6ef372, 0xfe94f82b, 0xa54ff53a, 0x5f1d36f1,
+    0x510e527f, 0xade682d1, 0x9b05688c, 0x2b3e6c1f, 0x1f83d9ab, 0xfb41bd6b, 0x5be0cd19, 0x137e2179,
+]);
+
+/**
+ * Internal helpers for u64. BigUint64Array is too slow as per 2025, so we implement it using Uint32Array.
+ * @todo re-check https://issues.chromium.org/issues/42212588
+ * @module
+ */
+const U32_MASK64 = /* @__PURE__ */ BigInt(2 ** 32 - 1);
+const _32n = /* @__PURE__ */ BigInt(32);
+function fromBig(n, le = false) {
+    if (le)
+        return { h: Number(n & U32_MASK64), l: Number((n >> _32n) & U32_MASK64) };
+    return { h: Number((n >> _32n) & U32_MASK64) | 0, l: Number(n & U32_MASK64) | 0 };
+}
+function split(lst, le = false) {
+    const len = lst.length;
+    let Ah = new Uint32Array(len);
+    let Al = new Uint32Array(len);
+    for (let i = 0; i < len; i++) {
+        const { h, l } = fromBig(lst[i], le);
+        [Ah[i], Al[i]] = [h, l];
+    }
+    return [Ah, Al];
+}
+// for Shift in [0, 32)
+const shrSH = (h, _l, s) => h >>> s;
+const shrSL = (h, l, s) => (h << (32 - s)) | (l >>> s);
+// Right rotate for Shift in [1, 32)
+const rotrSH = (h, l, s) => (h >>> s) | (l << (32 - s));
+const rotrSL = (h, l, s) => (h << (32 - s)) | (l >>> s);
+// Right rotate for Shift in (32, 64), NOTE: 32 is special case.
+const rotrBH = (h, l, s) => (h << (64 - s)) | (l >>> (s - 32));
+const rotrBL = (h, l, s) => (h >>> (s - 32)) | (l << (64 - s));
+// JS uses 32-bit signed integers for bitwise operations which means we cannot
+// simple take carry out of low bit sum by shift, we need to use division.
+function add(Ah, Al, Bh, Bl) {
+    const l = (Al >>> 0) + (Bl >>> 0);
+    return { h: (Ah + Bh + ((l / 2 ** 32) | 0)) | 0, l: l | 0 };
+}
+// Addition with more than 2 elements
+const add3L = (Al, Bl, Cl) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0);
+const add3H = (low, Ah, Bh, Ch) => (Ah + Bh + Ch + ((low / 2 ** 32) | 0)) | 0;
+const add4L = (Al, Bl, Cl, Dl) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0) + (Dl >>> 0);
+const add4H = (low, Ah, Bh, Ch, Dh) => (Ah + Bh + Ch + Dh + ((low / 2 ** 32) | 0)) | 0;
+const add5L = (Al, Bl, Cl, Dl, El) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0) + (Dl >>> 0) + (El >>> 0);
+const add5H = (low, Ah, Bh, Ch, Dh, Eh) => (Ah + Bh + Ch + Dh + Eh + ((low / 2 ** 32) | 0)) | 0;
+
+/**
+ * SHA2 hash function. A.k.a. sha256, sha384, sha512, sha512_224, sha512_256.
+ * SHA256 is the fastest hash implementable in JS, even faster than Blake3.
+ * Check out [RFC 4634](https://datatracker.ietf.org/doc/html/rfc4634) and
+ * [FIPS 180-4](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf).
+ * @module
+ */
+// SHA2-512 is slower than sha256 in js because u64 operations are slow.
+// Round contants
+// First 32 bits of the fractional parts of the cube roots of the first 80 primes 2..409
+// prettier-ignore
+const K512 = /* @__PURE__ */ (() => split([
+    '0x428a2f98d728ae22', '0x7137449123ef65cd', '0xb5c0fbcfec4d3b2f', '0xe9b5dba58189dbbc',
+    '0x3956c25bf348b538', '0x59f111f1b605d019', '0x923f82a4af194f9b', '0xab1c5ed5da6d8118',
+    '0xd807aa98a3030242', '0x12835b0145706fbe', '0x243185be4ee4b28c', '0x550c7dc3d5ffb4e2',
+    '0x72be5d74f27b896f', '0x80deb1fe3b1696b1', '0x9bdc06a725c71235', '0xc19bf174cf692694',
+    '0xe49b69c19ef14ad2', '0xefbe4786384f25e3', '0x0fc19dc68b8cd5b5', '0x240ca1cc77ac9c65',
+    '0x2de92c6f592b0275', '0x4a7484aa6ea6e483', '0x5cb0a9dcbd41fbd4', '0x76f988da831153b5',
+    '0x983e5152ee66dfab', '0xa831c66d2db43210', '0xb00327c898fb213f', '0xbf597fc7beef0ee4',
+    '0xc6e00bf33da88fc2', '0xd5a79147930aa725', '0x06ca6351e003826f', '0x142929670a0e6e70',
+    '0x27b70a8546d22ffc', '0x2e1b21385c26c926', '0x4d2c6dfc5ac42aed', '0x53380d139d95b3df',
+    '0x650a73548baf63de', '0x766a0abb3c77b2a8', '0x81c2c92e47edaee6', '0x92722c851482353b',
+    '0xa2bfe8a14cf10364', '0xa81a664bbc423001', '0xc24b8b70d0f89791', '0xc76c51a30654be30',
+    '0xd192e819d6ef5218', '0xd69906245565a910', '0xf40e35855771202a', '0x106aa07032bbd1b8',
+    '0x19a4c116b8d2d0c8', '0x1e376c085141ab53', '0x2748774cdf8eeb99', '0x34b0bcb5e19b48a8',
+    '0x391c0cb3c5c95a63', '0x4ed8aa4ae3418acb', '0x5b9cca4f7763e373', '0x682e6ff3d6b2b8a3',
+    '0x748f82ee5defb2fc', '0x78a5636f43172f60', '0x84c87814a1f0ab72', '0x8cc702081a6439ec',
+    '0x90befffa23631e28', '0xa4506cebde82bde9', '0xbef9a3f7b2c67915', '0xc67178f2e372532b',
+    '0xca273eceea26619c', '0xd186b8c721c0c207', '0xeada7dd6cde0eb1e', '0xf57d4f7fee6ed178',
+    '0x06f067aa72176fba', '0x0a637dc5a2c898a6', '0x113f9804bef90dae', '0x1b710b35131c471b',
+    '0x28db77f523047d84', '0x32caab7b40c72493', '0x3c9ebe0a15c9bebc', '0x431d67c49c100d4c',
+    '0x4cc5d4becb3e42b6', '0x597f299cfc657e2a', '0x5fcb6fab3ad6faec', '0x6c44198c4a475817'
+].map(n => BigInt(n))))();
+const SHA512_Kh = /* @__PURE__ */ (() => K512[0])();
+const SHA512_Kl = /* @__PURE__ */ (() => K512[1])();
+// Reusable temporary buffers
+const SHA512_W_H = /* @__PURE__ */ new Uint32Array(80);
+const SHA512_W_L = /* @__PURE__ */ new Uint32Array(80);
+class SHA512 extends HashMD {
+    constructor(outputLen = 64) {
+        super(128, outputLen, 16, false);
+        // We cannot use array here since array allows indexing by variable
+        // which means optimizer/compiler cannot use registers.
+        // h -- high 32 bits, l -- low 32 bits
+        this.Ah = SHA512_IV[0] | 0;
+        this.Al = SHA512_IV[1] | 0;
+        this.Bh = SHA512_IV[2] | 0;
+        this.Bl = SHA512_IV[3] | 0;
+        this.Ch = SHA512_IV[4] | 0;
+        this.Cl = SHA512_IV[5] | 0;
+        this.Dh = SHA512_IV[6] | 0;
+        this.Dl = SHA512_IV[7] | 0;
+        this.Eh = SHA512_IV[8] | 0;
+        this.El = SHA512_IV[9] | 0;
+        this.Fh = SHA512_IV[10] | 0;
+        this.Fl = SHA512_IV[11] | 0;
+        this.Gh = SHA512_IV[12] | 0;
+        this.Gl = SHA512_IV[13] | 0;
+        this.Hh = SHA512_IV[14] | 0;
+        this.Hl = SHA512_IV[15] | 0;
+    }
+    // prettier-ignore
+    get() {
+        const { Ah, Al, Bh, Bl, Ch, Cl, Dh, Dl, Eh, El, Fh, Fl, Gh, Gl, Hh, Hl } = this;
+        return [Ah, Al, Bh, Bl, Ch, Cl, Dh, Dl, Eh, El, Fh, Fl, Gh, Gl, Hh, Hl];
+    }
+    // prettier-ignore
+    set(Ah, Al, Bh, Bl, Ch, Cl, Dh, Dl, Eh, El, Fh, Fl, Gh, Gl, Hh, Hl) {
+        this.Ah = Ah | 0;
+        this.Al = Al | 0;
+        this.Bh = Bh | 0;
+        this.Bl = Bl | 0;
+        this.Ch = Ch | 0;
+        this.Cl = Cl | 0;
+        this.Dh = Dh | 0;
+        this.Dl = Dl | 0;
+        this.Eh = Eh | 0;
+        this.El = El | 0;
+        this.Fh = Fh | 0;
+        this.Fl = Fl | 0;
+        this.Gh = Gh | 0;
+        this.Gl = Gl | 0;
+        this.Hh = Hh | 0;
+        this.Hl = Hl | 0;
+    }
+    process(view, offset) {
+        // Extend the first 16 words into the remaining 64 words w[16..79] of the message schedule array
+        for (let i = 0; i < 16; i++, offset += 4) {
+            SHA512_W_H[i] = view.getUint32(offset);
+            SHA512_W_L[i] = view.getUint32((offset += 4));
+        }
+        for (let i = 16; i < 80; i++) {
+            // s0 := (w[i-15] rightrotate 1) xor (w[i-15] rightrotate 8) xor (w[i-15] rightshift 7)
+            const W15h = SHA512_W_H[i - 15] | 0;
+            const W15l = SHA512_W_L[i - 15] | 0;
+            const s0h = rotrSH(W15h, W15l, 1) ^ rotrSH(W15h, W15l, 8) ^ shrSH(W15h, W15l, 7);
+            const s0l = rotrSL(W15h, W15l, 1) ^ rotrSL(W15h, W15l, 8) ^ shrSL(W15h, W15l, 7);
+            // s1 := (w[i-2] rightrotate 19) xor (w[i-2] rightrotate 61) xor (w[i-2] rightshift 6)
+            const W2h = SHA512_W_H[i - 2] | 0;
+            const W2l = SHA512_W_L[i - 2] | 0;
+            const s1h = rotrSH(W2h, W2l, 19) ^ rotrBH(W2h, W2l, 61) ^ shrSH(W2h, W2l, 6);
+            const s1l = rotrSL(W2h, W2l, 19) ^ rotrBL(W2h, W2l, 61) ^ shrSL(W2h, W2l, 6);
+            // SHA256_W[i] = s0 + s1 + SHA256_W[i - 7] + SHA256_W[i - 16];
+            const SUMl = add4L(s0l, s1l, SHA512_W_L[i - 7], SHA512_W_L[i - 16]);
+            const SUMh = add4H(SUMl, s0h, s1h, SHA512_W_H[i - 7], SHA512_W_H[i - 16]);
+            SHA512_W_H[i] = SUMh | 0;
+            SHA512_W_L[i] = SUMl | 0;
+        }
+        let { Ah, Al, Bh, Bl, Ch, Cl, Dh, Dl, Eh, El, Fh, Fl, Gh, Gl, Hh, Hl } = this;
+        // Compression function main loop, 80 rounds
+        for (let i = 0; i < 80; i++) {
+            // S1 := (e rightrotate 14) xor (e rightrotate 18) xor (e rightrotate 41)
+            const sigma1h = rotrSH(Eh, El, 14) ^ rotrSH(Eh, El, 18) ^ rotrBH(Eh, El, 41);
+            const sigma1l = rotrSL(Eh, El, 14) ^ rotrSL(Eh, El, 18) ^ rotrBL(Eh, El, 41);
+            //const T1 = (H + sigma1 + Chi(E, F, G) + SHA256_K[i] + SHA256_W[i]) | 0;
+            const CHIh = (Eh & Fh) ^ (~Eh & Gh);
+            const CHIl = (El & Fl) ^ (~El & Gl);
+            // T1 = H + sigma1 + Chi(E, F, G) + SHA512_K[i] + SHA512_W[i]
+            // prettier-ignore
+            const T1ll = add5L(Hl, sigma1l, CHIl, SHA512_Kl[i], SHA512_W_L[i]);
+            const T1h = add5H(T1ll, Hh, sigma1h, CHIh, SHA512_Kh[i], SHA512_W_H[i]);
+            const T1l = T1ll | 0;
+            // S0 := (a rightrotate 28) xor (a rightrotate 34) xor (a rightrotate 39)
+            const sigma0h = rotrSH(Ah, Al, 28) ^ rotrBH(Ah, Al, 34) ^ rotrBH(Ah, Al, 39);
+            const sigma0l = rotrSL(Ah, Al, 28) ^ rotrBL(Ah, Al, 34) ^ rotrBL(Ah, Al, 39);
+            const MAJh = (Ah & Bh) ^ (Ah & Ch) ^ (Bh & Ch);
+            const MAJl = (Al & Bl) ^ (Al & Cl) ^ (Bl & Cl);
+            Hh = Gh | 0;
+            Hl = Gl | 0;
+            Gh = Fh | 0;
+            Gl = Fl | 0;
+            Fh = Eh | 0;
+            Fl = El | 0;
+            ({ h: Eh, l: El } = add(Dh | 0, Dl | 0, T1h | 0, T1l | 0));
+            Dh = Ch | 0;
+            Dl = Cl | 0;
+            Ch = Bh | 0;
+            Cl = Bl | 0;
+            Bh = Ah | 0;
+            Bl = Al | 0;
+            const All = add3L(T1l, sigma0l, MAJl);
+            Ah = add3H(All, T1h, sigma0h, MAJh);
+            Al = All | 0;
+        }
+        // Add the compressed chunk to the current hash value
+        ({ h: Ah, l: Al } = add(this.Ah | 0, this.Al | 0, Ah | 0, Al | 0));
+        ({ h: Bh, l: Bl } = add(this.Bh | 0, this.Bl | 0, Bh | 0, Bl | 0));
+        ({ h: Ch, l: Cl } = add(this.Ch | 0, this.Cl | 0, Ch | 0, Cl | 0));
+        ({ h: Dh, l: Dl } = add(this.Dh | 0, this.Dl | 0, Dh | 0, Dl | 0));
+        ({ h: Eh, l: El } = add(this.Eh | 0, this.El | 0, Eh | 0, El | 0));
+        ({ h: Fh, l: Fl } = add(this.Fh | 0, this.Fl | 0, Fh | 0, Fl | 0));
+        ({ h: Gh, l: Gl } = add(this.Gh | 0, this.Gl | 0, Gh | 0, Gl | 0));
+        ({ h: Hh, l: Hl } = add(this.Hh | 0, this.Hl | 0, Hh | 0, Hl | 0));
+        this.set(Ah, Al, Bh, Bl, Ch, Cl, Dh, Dl, Eh, El, Fh, Fl, Gh, Gl, Hh, Hl);
+    }
+    roundClean() {
+        clean(SHA512_W_H, SHA512_W_L);
+    }
+    destroy() {
+        clean(this.buffer);
+        this.set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+}
+/** SHA2-512 hash function from RFC 4634. */
+const sha512 = /* @__PURE__ */ createHasher(() => new SHA512());
+
+/**
+ * Hex, bytes and number utilities.
+ * @module
+ */
+/*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+const _0n$4 = /* @__PURE__ */ BigInt(0);
+const _1n$4 = /* @__PURE__ */ BigInt(1);
+// tmp name until v2
+function _abool2(value, title = '') {
+    if (typeof value !== 'boolean') {
+        const prefix = title && `"${title}"`;
+        throw new Error(prefix + 'expected boolean, got type=' + typeof value);
+    }
+    return value;
+}
+// tmp name until v2
+/** Asserts something is Uint8Array. */
+function _abytes2(value, length, title = '') {
+    const bytes = isBytes(value);
+    const len = value?.length;
+    const needsLen = length !== undefined;
+    if (!bytes || (needsLen && len !== length)) {
+        const prefix = title && `"${title}" `;
+        const ofLen = needsLen ? ` of length ${length}` : '';
+        const got = bytes ? `length=${len}` : `type=${typeof value}`;
+        throw new Error(prefix + 'expected Uint8Array' + ofLen + ', got ' + got);
+    }
+    return value;
+}
+function hexToNumber(hex) {
+    if (typeof hex !== 'string')
+        throw new Error('hex string expected, got ' + typeof hex);
+    return hex === '' ? _0n$4 : BigInt('0x' + hex); // Big Endian
+}
+// BE: Big Endian, LE: Little Endian
+function bytesToNumberBE(bytes) {
+    return hexToNumber(bytesToHex(bytes));
+}
+function bytesToNumberLE(bytes) {
+    abytes(bytes);
+    return hexToNumber(bytesToHex(Uint8Array.from(bytes).reverse()));
+}
+function numberToBytesBE(n, len) {
+    return hexToBytes(n.toString(16).padStart(len * 2, '0'));
+}
+function numberToBytesLE(n, len) {
+    return numberToBytesBE(n, len).reverse();
+}
+/**
+ * Takes hex string or Uint8Array, converts to Uint8Array.
+ * Validates output length.
+ * Will throw error for other types.
+ * @param title descriptive title for an error e.g. 'secret key'
+ * @param hex hex string or Uint8Array
+ * @param expectedLength optional, will compare to result array's length
+ * @returns
+ */
+function ensureBytes(title, hex, expectedLength) {
+    let res;
+    if (typeof hex === 'string') {
+        try {
+            res = hexToBytes(hex);
+        }
+        catch (e) {
+            throw new Error(title + ' must be hex string or Uint8Array, cause: ' + e);
+        }
+    }
+    else if (isBytes(hex)) {
+        // Uint8Array.from() instead of hash.slice() because node.js Buffer
+        // is instance of Uint8Array, and its slice() creates **mutable** copy
+        res = Uint8Array.from(hex);
+    }
+    else {
+        throw new Error(title + ' must be hex string or Uint8Array');
+    }
+    const len = res.length;
+    if (typeof expectedLength === 'number' && len !== expectedLength)
+        throw new Error(title + ' of length ' + expectedLength + ' expected, got ' + len);
+    return res;
+}
+// Compares 2 u8a-s in kinda constant time
+function equalBytes(a, b) {
+    if (a.length !== b.length)
+        return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++)
+        diff |= a[i] ^ b[i];
+    return diff === 0;
+}
+/**
+ * Copies Uint8Array. We can't use u8a.slice(), because u8a can be Buffer,
+ * and Buffer#slice creates mutable copy. Never use Buffers!
+ */
+function copyBytes(bytes) {
+    return Uint8Array.from(bytes);
+}
+/**
+ * @example utf8ToBytes('abc') // new Uint8Array([97, 98, 99])
+ */
+// export const utf8ToBytes: typeof utf8ToBytes_ = utf8ToBytes_;
+/**
+ * Converts bytes to string using UTF8 encoding.
+ * @example bytesToUtf8(Uint8Array.from([97, 98, 99])) // 'abc'
+ */
+// export const bytesToUtf8: typeof bytesToUtf8_ = bytesToUtf8_;
+// Is positive bigint
+const isPosBig = (n) => typeof n === 'bigint' && _0n$4 <= n;
+function inRange(n, min, max) {
+    return isPosBig(n) && isPosBig(min) && isPosBig(max) && min <= n && n < max;
+}
+/**
+ * Asserts min <= n < max. NOTE: It's < max and not <= max.
+ * @example
+ * aInRange('x', x, 1n, 256n); // would assume x is in (1n..255n)
+ */
+function aInRange(title, n, min, max) {
+    // Why min <= n < max and not a (min < n < max) OR b (min <= n <= max)?
+    // consider P=256n, min=0n, max=P
+    // - a for min=0 would require -1:          `inRange('x', x, -1n, P)`
+    // - b would commonly require subtraction:  `inRange('x', x, 0n, P - 1n)`
+    // - our way is the cleanest:               `inRange('x', x, 0n, P)
+    if (!inRange(n, min, max))
+        throw new Error('expected valid ' + title + ': ' + min + ' <= n < ' + max + ', got ' + n);
+}
+// Bit operations
+/**
+ * Calculates amount of bits in a bigint.
+ * Same as `n.toString(2).length`
+ * TODO: merge with nLength in modular
+ */
+function bitLen(n) {
+    let len;
+    for (len = 0; n > _0n$4; n >>= _1n$4, len += 1)
+        ;
+    return len;
+}
+/**
+ * Calculate mask for N bits. Not using ** operator with bigints because of old engines.
+ * Same as BigInt(`0b${Array(i).fill('1').join('')}`)
+ */
+const bitMask = (n) => (_1n$4 << BigInt(n)) - _1n$4;
+function _validateObject(object, fields, optFields = {}) {
+    if (!object || typeof object !== 'object')
+        throw new Error('expected valid options object');
+    function checkField(fieldName, expectedType, isOpt) {
+        const val = object[fieldName];
+        if (isOpt && val === undefined)
+            return;
+        const current = typeof val;
+        if (current !== expectedType || val === null)
+            throw new Error(`param "${fieldName}" is invalid: expected ${expectedType}, got ${current}`);
+    }
+    Object.entries(fields).forEach(([k, v]) => checkField(k, v, false));
+    Object.entries(optFields).forEach(([k, v]) => checkField(k, v, true));
+}
+/**
+ * throws not implemented error
+ */
+const notImplemented = () => {
+    throw new Error('not implemented');
+};
+/**
+ * Memoizes (caches) computation result.
+ * Uses WeakMap: the value is going auto-cleaned by GC after last reference is removed.
+ */
+function memoized(fn) {
+    const map = new WeakMap();
+    return (arg, ...args) => {
+        const val = map.get(arg);
+        if (val !== undefined)
+            return val;
+        const computed = fn(arg, ...args);
+        map.set(arg, computed);
+        return computed;
+    };
+}
+
+/**
+ * Utils for modular division and fields.
+ * Field over 11 is a finite (Galois) field is integer number operations `mod 11`.
+ * There is no division: it is replaced by modular multiplicative inverse.
+ * @module
+ */
+/*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+// prettier-ignore
+const _0n$3 = BigInt(0), _1n$3 = BigInt(1), _2n$2 = /* @__PURE__ */ BigInt(2), _3n = /* @__PURE__ */ BigInt(3);
+// prettier-ignore
+const _4n = /* @__PURE__ */ BigInt(4), _5n$1 = /* @__PURE__ */ BigInt(5), _7n = /* @__PURE__ */ BigInt(7);
+// prettier-ignore
+const _8n$2 = /* @__PURE__ */ BigInt(8), _9n = /* @__PURE__ */ BigInt(9), _16n = /* @__PURE__ */ BigInt(16);
+// Calculates a modulo b
+function mod(a, b) {
+    const result = a % b;
+    return result >= _0n$3 ? result : b + result;
+}
+/** Does `x^(2^power)` mod p. `pow2(30, 4)` == `30^(2^4)` */
+function pow2(x, power, modulo) {
+    let res = x;
+    while (power-- > _0n$3) {
+        res *= res;
+        res %= modulo;
+    }
+    return res;
+}
+/**
+ * Inverses number over modulo.
+ * Implemented using [Euclidean GCD](https://brilliant.org/wiki/extended-euclidean-algorithm/).
+ */
+function invert(number, modulo) {
+    if (number === _0n$3)
+        throw new Error('invert: expected non-zero number');
+    if (modulo <= _0n$3)
+        throw new Error('invert: expected positive modulus, got ' + modulo);
+    // Fermat's little theorem "CT-like" version inv(n) = n^(m-2) mod m is 30x slower.
+    let a = mod(number, modulo);
+    let b = modulo;
+    // prettier-ignore
+    let x = _0n$3, u = _1n$3;
+    while (a !== _0n$3) {
+        // JIT applies optimization if those two lines follow each other
+        const q = b / a;
+        const r = b % a;
+        const m = x - u * q;
+        // prettier-ignore
+        b = a, a = r, x = u, u = m;
+    }
+    const gcd = b;
+    if (gcd !== _1n$3)
+        throw new Error('invert: does not exist');
+    return mod(x, modulo);
+}
+function assertIsSquare(Fp, root, n) {
+    if (!Fp.eql(Fp.sqr(root), n))
+        throw new Error('Cannot find square root');
+}
+// Not all roots are possible! Example which will throw:
+// const NUM =
+// n = 72057594037927816n;
+// Fp = Field(BigInt('0x1a0111ea397fe69a4b1ba7b6434bacd764774b84f38512bf6730d2a0f6b0f6241eabfffeb153ffffb9feffffffffaaab'));
+function sqrt3mod4(Fp, n) {
+    const p1div4 = (Fp.ORDER + _1n$3) / _4n;
+    const root = Fp.pow(n, p1div4);
+    assertIsSquare(Fp, root, n);
+    return root;
+}
+function sqrt5mod8(Fp, n) {
+    const p5div8 = (Fp.ORDER - _5n$1) / _8n$2;
+    const n2 = Fp.mul(n, _2n$2);
+    const v = Fp.pow(n2, p5div8);
+    const nv = Fp.mul(n, v);
+    const i = Fp.mul(Fp.mul(nv, _2n$2), v);
+    const root = Fp.mul(nv, Fp.sub(i, Fp.ONE));
+    assertIsSquare(Fp, root, n);
+    return root;
+}
+// Based on RFC9380, Kong algorithm
+// prettier-ignore
+function sqrt9mod16(P) {
+    const Fp_ = Field(P);
+    const tn = tonelliShanks(P);
+    const c1 = tn(Fp_, Fp_.neg(Fp_.ONE)); //  1. c1 = sqrt(-1) in F, i.e., (c1^2) == -1 in F
+    const c2 = tn(Fp_, c1); //  2. c2 = sqrt(c1) in F, i.e., (c2^2) == c1 in F
+    const c3 = tn(Fp_, Fp_.neg(c1)); //  3. c3 = sqrt(-c1) in F, i.e., (c3^2) == -c1 in F
+    const c4 = (P + _7n) / _16n; //  4. c4 = (q + 7) / 16        # Integer arithmetic
+    return (Fp, n) => {
+        let tv1 = Fp.pow(n, c4); //  1. tv1 = x^c4
+        let tv2 = Fp.mul(tv1, c1); //  2. tv2 = c1 * tv1
+        const tv3 = Fp.mul(tv1, c2); //  3. tv3 = c2 * tv1
+        const tv4 = Fp.mul(tv1, c3); //  4. tv4 = c3 * tv1
+        const e1 = Fp.eql(Fp.sqr(tv2), n); //  5.  e1 = (tv2^2) == x
+        const e2 = Fp.eql(Fp.sqr(tv3), n); //  6.  e2 = (tv3^2) == x
+        tv1 = Fp.cmov(tv1, tv2, e1); //  7. tv1 = CMOV(tv1, tv2, e1)  # Select tv2 if (tv2^2) == x
+        tv2 = Fp.cmov(tv4, tv3, e2); //  8. tv2 = CMOV(tv4, tv3, e2)  # Select tv3 if (tv3^2) == x
+        const e3 = Fp.eql(Fp.sqr(tv2), n); //  9.  e3 = (tv2^2) == x
+        const root = Fp.cmov(tv1, tv2, e3); // 10.  z = CMOV(tv1, tv2, e3)   # Select sqrt from tv1 & tv2
+        assertIsSquare(Fp, root, n);
+        return root;
+    };
+}
+/**
+ * Tonelli-Shanks square root search algorithm.
+ * 1. https://eprint.iacr.org/2012/685.pdf (page 12)
+ * 2. Square Roots from 1; 24, 51, 10 to Dan Shanks
+ * @param P field order
+ * @returns function that takes field Fp (created from P) and number n
+ */
+function tonelliShanks(P) {
+    // Initialization (precomputation).
+    // Caching initialization could boost perf by 7%.
+    if (P < _3n)
+        throw new Error('sqrt is not defined for small field');
+    // Factor P - 1 = Q * 2^S, where Q is odd
+    let Q = P - _1n$3;
+    let S = 0;
+    while (Q % _2n$2 === _0n$3) {
+        Q /= _2n$2;
+        S++;
+    }
+    // Find the first quadratic non-residue Z >= 2
+    let Z = _2n$2;
+    const _Fp = Field(P);
+    while (FpLegendre(_Fp, Z) === 1) {
+        // Basic primality test for P. After x iterations, chance of
+        // not finding quadratic non-residue is 2^x, so 2^1000.
+        if (Z++ > 1000)
+            throw new Error('Cannot find square root: probably non-prime P');
+    }
+    // Fast-path; usually done before Z, but we do "primality test".
+    if (S === 1)
+        return sqrt3mod4;
+    // Slow-path
+    // TODO: test on Fp2 and others
+    let cc = _Fp.pow(Z, Q); // c = z^Q
+    const Q1div2 = (Q + _1n$3) / _2n$2;
+    return function tonelliSlow(Fp, n) {
+        if (Fp.is0(n))
+            return n;
+        // Check if n is a quadratic residue using Legendre symbol
+        if (FpLegendre(Fp, n) !== 1)
+            throw new Error('Cannot find square root');
+        // Initialize variables for the main loop
+        let M = S;
+        let c = Fp.mul(Fp.ONE, cc); // c = z^Q, move cc from field _Fp into field Fp
+        let t = Fp.pow(n, Q); // t = n^Q, first guess at the fudge factor
+        let R = Fp.pow(n, Q1div2); // R = n^((Q+1)/2), first guess at the square root
+        // Main loop
+        // while t != 1
+        while (!Fp.eql(t, Fp.ONE)) {
+            if (Fp.is0(t))
+                return Fp.ZERO; // if t=0 return R=0
+            let i = 1;
+            // Find the smallest i >= 1 such that t^(2^i) ≡ 1 (mod P)
+            let t_tmp = Fp.sqr(t); // t^(2^1)
+            while (!Fp.eql(t_tmp, Fp.ONE)) {
+                i++;
+                t_tmp = Fp.sqr(t_tmp); // t^(2^2)...
+                if (i === M)
+                    throw new Error('Cannot find square root');
+            }
+            // Calculate the exponent for b: 2^(M - i - 1)
+            const exponent = _1n$3 << BigInt(M - i - 1); // bigint is important
+            const b = Fp.pow(c, exponent); // b = 2^(M - i - 1)
+            // Update variables
+            M = i;
+            c = Fp.sqr(b); // c = b^2
+            t = Fp.mul(t, c); // t = (t * b^2)
+            R = Fp.mul(R, b); // R = R*b
+        }
+        return R;
+    };
+}
+/**
+ * Square root for a finite field. Will try optimized versions first:
+ *
+ * 1. P ≡ 3 (mod 4)
+ * 2. P ≡ 5 (mod 8)
+ * 3. P ≡ 9 (mod 16)
+ * 4. Tonelli-Shanks algorithm
+ *
+ * Different algorithms can give different roots, it is up to user to decide which one they want.
+ * For example there is FpSqrtOdd/FpSqrtEven to choice root based on oddness (used for hash-to-curve).
+ */
+function FpSqrt(P) {
+    // P ≡ 3 (mod 4) => √n = n^((P+1)/4)
+    if (P % _4n === _3n)
+        return sqrt3mod4;
+    // P ≡ 5 (mod 8) => Atkin algorithm, page 10 of https://eprint.iacr.org/2012/685.pdf
+    if (P % _8n$2 === _5n$1)
+        return sqrt5mod8;
+    // P ≡ 9 (mod 16) => Kong algorithm, page 11 of https://eprint.iacr.org/2012/685.pdf (algorithm 4)
+    if (P % _16n === _9n)
+        return sqrt9mod16(P);
+    // Tonelli-Shanks algorithm
+    return tonelliShanks(P);
+}
+// Little-endian check for first LE bit (last BE bit);
+const isNegativeLE = (num, modulo) => (mod(num, modulo) & _1n$3) === _1n$3;
+// prettier-ignore
+const FIELD_FIELDS = [
+    'create', 'isValid', 'is0', 'neg', 'inv', 'sqrt', 'sqr',
+    'eql', 'add', 'sub', 'mul', 'pow', 'div',
+    'addN', 'subN', 'mulN', 'sqrN'
+];
+function validateField(field) {
+    const initial = {
+        ORDER: 'bigint',
+        MASK: 'bigint',
+        BYTES: 'number',
+        BITS: 'number',
+    };
+    const opts = FIELD_FIELDS.reduce((map, val) => {
+        map[val] = 'function';
+        return map;
+    }, initial);
+    _validateObject(field, opts);
+    // const max = 16384;
+    // if (field.BYTES < 1 || field.BYTES > max) throw new Error('invalid field');
+    // if (field.BITS < 1 || field.BITS > 8 * max) throw new Error('invalid field');
+    return field;
+}
+// Generic field functions
+/**
+ * Same as `pow` but for Fp: non-constant-time.
+ * Unsafe in some contexts: uses ladder, so can expose bigint bits.
+ */
+function FpPow(Fp, num, power) {
+    if (power < _0n$3)
+        throw new Error('invalid exponent, negatives unsupported');
+    if (power === _0n$3)
+        return Fp.ONE;
+    if (power === _1n$3)
+        return num;
+    let p = Fp.ONE;
+    let d = num;
+    while (power > _0n$3) {
+        if (power & _1n$3)
+            p = Fp.mul(p, d);
+        d = Fp.sqr(d);
+        power >>= _1n$3;
+    }
+    return p;
+}
+/**
+ * Efficiently invert an array of Field elements.
+ * Exception-free. Will return `undefined` for 0 elements.
+ * @param passZero map 0 to 0 (instead of undefined)
+ */
+function FpInvertBatch(Fp, nums, passZero = false) {
+    const inverted = new Array(nums.length).fill(passZero ? Fp.ZERO : undefined);
+    // Walk from first to last, multiply them by each other MOD p
+    const multipliedAcc = nums.reduce((acc, num, i) => {
+        if (Fp.is0(num))
+            return acc;
+        inverted[i] = acc;
+        return Fp.mul(acc, num);
+    }, Fp.ONE);
+    // Invert last element
+    const invertedAcc = Fp.inv(multipliedAcc);
+    // Walk from last to first, multiply them by inverted each other MOD p
+    nums.reduceRight((acc, num, i) => {
+        if (Fp.is0(num))
+            return acc;
+        inverted[i] = Fp.mul(acc, inverted[i]);
+        return Fp.mul(acc, num);
+    }, invertedAcc);
+    return inverted;
+}
+/**
+ * Legendre symbol.
+ * Legendre constant is used to calculate Legendre symbol (a | p)
+ * which denotes the value of a^((p-1)/2) (mod p).
+ *
+ * * (a | p) ≡ 1    if a is a square (mod p), quadratic residue
+ * * (a | p) ≡ -1   if a is not a square (mod p), quadratic non residue
+ * * (a | p) ≡ 0    if a ≡ 0 (mod p)
+ */
+function FpLegendre(Fp, n) {
+    // We can use 3rd argument as optional cache of this value
+    // but seems unneeded for now. The operation is very fast.
+    const p1mod2 = (Fp.ORDER - _1n$3) / _2n$2;
+    const powered = Fp.pow(n, p1mod2);
+    const yes = Fp.eql(powered, Fp.ONE);
+    const zero = Fp.eql(powered, Fp.ZERO);
+    const no = Fp.eql(powered, Fp.neg(Fp.ONE));
+    if (!yes && !zero && !no)
+        throw new Error('invalid Legendre symbol result');
+    return yes ? 1 : zero ? 0 : -1;
+}
+// CURVE.n lengths
+function nLength(n, nBitLength) {
+    // Bit size, byte size of CURVE.n
+    if (nBitLength !== undefined)
+        anumber(nBitLength);
+    const _nBitLength = nBitLength !== undefined ? nBitLength : n.toString(2).length;
+    const nByteLength = Math.ceil(_nBitLength / 8);
+    return { nBitLength: _nBitLength, nByteLength };
+}
+/**
+ * Creates a finite field. Major performance optimizations:
+ * * 1. Denormalized operations like mulN instead of mul.
+ * * 2. Identical object shape: never add or remove keys.
+ * * 3. `Object.freeze`.
+ * Fragile: always run a benchmark on a change.
+ * Security note: operations don't check 'isValid' for all elements for performance reasons,
+ * it is caller responsibility to check this.
+ * This is low-level code, please make sure you know what you're doing.
+ *
+ * Note about field properties:
+ * * CHARACTERISTIC p = prime number, number of elements in main subgroup.
+ * * ORDER q = similar to cofactor in curves, may be composite `q = p^m`.
+ *
+ * @param ORDER field order, probably prime, or could be composite
+ * @param bitLen how many bits the field consumes
+ * @param isLE (default: false) if encoding / decoding should be in little-endian
+ * @param redef optional faster redefinitions of sqrt and other methods
+ */
+function Field(ORDER, bitLenOrOpts, // TODO: use opts only in v2?
+isLE = false, opts = {}) {
+    if (ORDER <= _0n$3)
+        throw new Error('invalid field: expected ORDER > 0, got ' + ORDER);
+    let _nbitLength = undefined;
+    let _sqrt = undefined;
+    let modFromBytes = false;
+    let allowedLengths = undefined;
+    if (typeof bitLenOrOpts === 'object' && bitLenOrOpts != null) {
+        if (opts.sqrt || isLE)
+            throw new Error('cannot specify opts in two arguments');
+        const _opts = bitLenOrOpts;
+        if (_opts.BITS)
+            _nbitLength = _opts.BITS;
+        if (_opts.sqrt)
+            _sqrt = _opts.sqrt;
+        if (typeof _opts.isLE === 'boolean')
+            isLE = _opts.isLE;
+        if (typeof _opts.modFromBytes === 'boolean')
+            modFromBytes = _opts.modFromBytes;
+        allowedLengths = _opts.allowedLengths;
+    }
+    else {
+        if (typeof bitLenOrOpts === 'number')
+            _nbitLength = bitLenOrOpts;
+        if (opts.sqrt)
+            _sqrt = opts.sqrt;
+    }
+    const { nBitLength: BITS, nByteLength: BYTES } = nLength(ORDER, _nbitLength);
+    if (BYTES > 2048)
+        throw new Error('invalid field: expected ORDER of <= 2048 bytes');
+    let sqrtP; // cached sqrtP
+    const f = Object.freeze({
+        ORDER,
+        isLE,
+        BITS,
+        BYTES,
+        MASK: bitMask(BITS),
+        ZERO: _0n$3,
+        ONE: _1n$3,
+        allowedLengths: allowedLengths,
+        create: (num) => mod(num, ORDER),
+        isValid: (num) => {
+            if (typeof num !== 'bigint')
+                throw new Error('invalid field element: expected bigint, got ' + typeof num);
+            return _0n$3 <= num && num < ORDER; // 0 is valid element, but it's not invertible
+        },
+        is0: (num) => num === _0n$3,
+        // is valid and invertible
+        isValidNot0: (num) => !f.is0(num) && f.isValid(num),
+        isOdd: (num) => (num & _1n$3) === _1n$3,
+        neg: (num) => mod(-num, ORDER),
+        eql: (lhs, rhs) => lhs === rhs,
+        sqr: (num) => mod(num * num, ORDER),
+        add: (lhs, rhs) => mod(lhs + rhs, ORDER),
+        sub: (lhs, rhs) => mod(lhs - rhs, ORDER),
+        mul: (lhs, rhs) => mod(lhs * rhs, ORDER),
+        pow: (num, power) => FpPow(f, num, power),
+        div: (lhs, rhs) => mod(lhs * invert(rhs, ORDER), ORDER),
+        // Same as above, but doesn't normalize
+        sqrN: (num) => num * num,
+        addN: (lhs, rhs) => lhs + rhs,
+        subN: (lhs, rhs) => lhs - rhs,
+        mulN: (lhs, rhs) => lhs * rhs,
+        inv: (num) => invert(num, ORDER),
+        sqrt: _sqrt ||
+            ((n) => {
+                if (!sqrtP)
+                    sqrtP = FpSqrt(ORDER);
+                return sqrtP(f, n);
+            }),
+        toBytes: (num) => (isLE ? numberToBytesLE(num, BYTES) : numberToBytesBE(num, BYTES)),
+        fromBytes: (bytes, skipValidation = true) => {
+            if (allowedLengths) {
+                if (!allowedLengths.includes(bytes.length) || bytes.length > BYTES) {
+                    throw new Error('Field.fromBytes: expected ' + allowedLengths + ' bytes, got ' + bytes.length);
+                }
+                const padded = new Uint8Array(BYTES);
+                // isLE add 0 to right, !isLE to the left.
+                padded.set(bytes, isLE ? 0 : padded.length - bytes.length);
+                bytes = padded;
+            }
+            if (bytes.length !== BYTES)
+                throw new Error('Field.fromBytes: expected ' + BYTES + ' bytes, got ' + bytes.length);
+            let scalar = isLE ? bytesToNumberLE(bytes) : bytesToNumberBE(bytes);
+            if (modFromBytes)
+                scalar = mod(scalar, ORDER);
+            if (!skipValidation)
+                if (!f.isValid(scalar))
+                    throw new Error('invalid field element: outside of range 0..ORDER');
+            // NOTE: we don't validate scalar here, please use isValid. This done such way because some
+            // protocol may allow non-reduced scalar that reduced later or changed some other way.
+            return scalar;
+        },
+        // TODO: we don't need it here, move out to separate fn
+        invertBatch: (lst) => FpInvertBatch(f, lst),
+        // We can't move this out because Fp6, Fp12 implement it
+        // and it's unclear what to return in there.
+        cmov: (a, b, c) => (c ? b : a),
+    });
+    return Object.freeze(f);
+}
+
+/**
+ * Methods for elliptic curve multiplication by scalars.
+ * Contains wNAF, pippenger.
+ * @module
+ */
+/*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+const _0n$2 = BigInt(0);
+const _1n$2 = BigInt(1);
+function negateCt(condition, item) {
+    const neg = item.negate();
+    return condition ? neg : item;
+}
+/**
+ * Takes a bunch of Projective Points but executes only one
+ * inversion on all of them. Inversion is very slow operation,
+ * so this improves performance massively.
+ * Optimization: converts a list of projective points to a list of identical points with Z=1.
+ */
+function normalizeZ(c, points) {
+    const invertedZs = FpInvertBatch(c.Fp, points.map((p) => p.Z));
+    return points.map((p, i) => c.fromAffine(p.toAffine(invertedZs[i])));
+}
+function validateW(W, bits) {
+    if (!Number.isSafeInteger(W) || W <= 0 || W > bits)
+        throw new Error('invalid window size, expected [1..' + bits + '], got W=' + W);
+}
+function calcWOpts(W, scalarBits) {
+    validateW(W, scalarBits);
+    const windows = Math.ceil(scalarBits / W) + 1; // W=8 33. Not 32, because we skip zero
+    const windowSize = 2 ** (W - 1); // W=8 128. Not 256, because we skip zero
+    const maxNumber = 2 ** W; // W=8 256
+    const mask = bitMask(W); // W=8 255 == mask 0b11111111
+    const shiftBy = BigInt(W); // W=8 8
+    return { windows, windowSize, mask, maxNumber, shiftBy };
+}
+function calcOffsets(n, window, wOpts) {
+    const { windowSize, mask, maxNumber, shiftBy } = wOpts;
+    let wbits = Number(n & mask); // extract W bits.
+    let nextN = n >> shiftBy; // shift number by W bits.
+    // What actually happens here:
+    // const highestBit = Number(mask ^ (mask >> 1n));
+    // let wbits2 = wbits - 1; // skip zero
+    // if (wbits2 & highestBit) { wbits2 ^= Number(mask); // (~);
+    // split if bits > max: +224 => 256-32
+    if (wbits > windowSize) {
+        // we skip zero, which means instead of `>= size-1`, we do `> size`
+        wbits -= maxNumber; // -32, can be maxNumber - wbits, but then we need to set isNeg here.
+        nextN += _1n$2; // +256 (carry)
+    }
+    const offsetStart = window * windowSize;
+    const offset = offsetStart + Math.abs(wbits) - 1; // -1 because we skip zero
+    const isZero = wbits === 0; // is current window slice a 0?
+    const isNeg = wbits < 0; // is current window slice negative?
+    const isNegF = window % 2 !== 0; // fake random statement for noise
+    const offsetF = offsetStart; // fake offset for noise
+    return { nextN, offset, isZero, isNeg, isNegF, offsetF };
+}
+function validateMSMPoints(points, c) {
+    if (!Array.isArray(points))
+        throw new Error('array expected');
+    points.forEach((p, i) => {
+        if (!(p instanceof c))
+            throw new Error('invalid point at index ' + i);
+    });
+}
+function validateMSMScalars(scalars, field) {
+    if (!Array.isArray(scalars))
+        throw new Error('array of scalars expected');
+    scalars.forEach((s, i) => {
+        if (!field.isValid(s))
+            throw new Error('invalid scalar at index ' + i);
+    });
+}
+// Since points in different groups cannot be equal (different object constructor),
+// we can have single place to store precomputes.
+// Allows to make points frozen / immutable.
+const pointPrecomputes = new WeakMap();
+const pointWindowSizes = new WeakMap();
+function getW(P) {
+    // To disable precomputes:
+    // return 1;
+    return pointWindowSizes.get(P) || 1;
+}
+function assert0(n) {
+    if (n !== _0n$2)
+        throw new Error('invalid wNAF');
+}
+/**
+ * Elliptic curve multiplication of Point by scalar. Fragile.
+ * Table generation takes **30MB of ram and 10ms on high-end CPU**,
+ * but may take much longer on slow devices. Actual generation will happen on
+ * first call of `multiply()`. By default, `BASE` point is precomputed.
+ *
+ * Scalars should always be less than curve order: this should be checked inside of a curve itself.
+ * Creates precomputation tables for fast multiplication:
+ * - private scalar is split by fixed size windows of W bits
+ * - every window point is collected from window's table & added to accumulator
+ * - since windows are different, same point inside tables won't be accessed more than once per calc
+ * - each multiplication is 'Math.ceil(CURVE_ORDER / 𝑊) + 1' point additions (fixed for any scalar)
+ * - +1 window is neccessary for wNAF
+ * - wNAF reduces table size: 2x less memory + 2x faster generation, but 10% slower multiplication
+ *
+ * @todo Research returning 2d JS array of windows, instead of a single window.
+ * This would allow windows to be in different memory locations
+ */
+class wNAF {
+    // Parametrized with a given Point class (not individual point)
+    constructor(Point, bits) {
+        this.BASE = Point.BASE;
+        this.ZERO = Point.ZERO;
+        this.Fn = Point.Fn;
+        this.bits = bits;
+    }
+    // non-const time multiplication ladder
+    _unsafeLadder(elm, n, p = this.ZERO) {
+        let d = elm;
+        while (n > _0n$2) {
+            if (n & _1n$2)
+                p = p.add(d);
+            d = d.double();
+            n >>= _1n$2;
+        }
+        return p;
+    }
+    /**
+     * Creates a wNAF precomputation window. Used for caching.
+     * Default window size is set by `utils.precompute()` and is equal to 8.
+     * Number of precomputed points depends on the curve size:
+     * 2^(𝑊−1) * (Math.ceil(𝑛 / 𝑊) + 1), where:
+     * - 𝑊 is the window size
+     * - 𝑛 is the bitlength of the curve order.
+     * For a 256-bit curve and window size 8, the number of precomputed points is 128 * 33 = 4224.
+     * @param point Point instance
+     * @param W window size
+     * @returns precomputed point tables flattened to a single array
+     */
+    precomputeWindow(point, W) {
+        const { windows, windowSize } = calcWOpts(W, this.bits);
+        const points = [];
+        let p = point;
+        let base = p;
+        for (let window = 0; window < windows; window++) {
+            base = p;
+            points.push(base);
+            // i=1, bc we skip 0
+            for (let i = 1; i < windowSize; i++) {
+                base = base.add(p);
+                points.push(base);
+            }
+            p = base.double();
+        }
+        return points;
+    }
+    /**
+     * Implements ec multiplication using precomputed tables and w-ary non-adjacent form.
+     * More compact implementation:
+     * https://github.com/paulmillr/noble-secp256k1/blob/47cb1669b6e506ad66b35fe7d76132ae97465da2/index.ts#L502-L541
+     * @returns real and fake (for const-time) points
+     */
+    wNAF(W, precomputes, n) {
+        // Scalar should be smaller than field order
+        if (!this.Fn.isValid(n))
+            throw new Error('invalid scalar');
+        // Accumulators
+        let p = this.ZERO;
+        let f = this.BASE;
+        // This code was first written with assumption that 'f' and 'p' will never be infinity point:
+        // since each addition is multiplied by 2 ** W, it cannot cancel each other. However,
+        // there is negate now: it is possible that negated element from low value
+        // would be the same as high element, which will create carry into next window.
+        // It's not obvious how this can fail, but still worth investigating later.
+        const wo = calcWOpts(W, this.bits);
+        for (let window = 0; window < wo.windows; window++) {
+            // (n === _0n) is handled and not early-exited. isEven and offsetF are used for noise
+            const { nextN, offset, isZero, isNeg, isNegF, offsetF } = calcOffsets(n, window, wo);
+            n = nextN;
+            if (isZero) {
+                // bits are 0: add garbage to fake point
+                // Important part for const-time getPublicKey: add random "noise" point to f.
+                f = f.add(negateCt(isNegF, precomputes[offsetF]));
+            }
+            else {
+                // bits are 1: add to result point
+                p = p.add(negateCt(isNeg, precomputes[offset]));
+            }
+        }
+        assert0(n);
+        // Return both real and fake points: JIT won't eliminate f.
+        // At this point there is a way to F be infinity-point even if p is not,
+        // which makes it less const-time: around 1 bigint multiply.
+        return { p, f };
+    }
+    /**
+     * Implements ec unsafe (non const-time) multiplication using precomputed tables and w-ary non-adjacent form.
+     * @param acc accumulator point to add result of multiplication
+     * @returns point
+     */
+    wNAFUnsafe(W, precomputes, n, acc = this.ZERO) {
+        const wo = calcWOpts(W, this.bits);
+        for (let window = 0; window < wo.windows; window++) {
+            if (n === _0n$2)
+                break; // Early-exit, skip 0 value
+            const { nextN, offset, isZero, isNeg } = calcOffsets(n, window, wo);
+            n = nextN;
+            if (isZero) {
+                // Window bits are 0: skip processing.
+                // Move to next window.
+                continue;
+            }
+            else {
+                const item = precomputes[offset];
+                acc = acc.add(isNeg ? item.negate() : item); // Re-using acc allows to save adds in MSM
+            }
+        }
+        assert0(n);
+        return acc;
+    }
+    getPrecomputes(W, point, transform) {
+        // Calculate precomputes on a first run, reuse them after
+        let comp = pointPrecomputes.get(point);
+        if (!comp) {
+            comp = this.precomputeWindow(point, W);
+            if (W !== 1) {
+                // Doing transform outside of if brings 15% perf hit
+                if (typeof transform === 'function')
+                    comp = transform(comp);
+                pointPrecomputes.set(point, comp);
+            }
+        }
+        return comp;
+    }
+    cached(point, scalar, transform) {
+        const W = getW(point);
+        return this.wNAF(W, this.getPrecomputes(W, point, transform), scalar);
+    }
+    unsafe(point, scalar, transform, prev) {
+        const W = getW(point);
+        if (W === 1)
+            return this._unsafeLadder(point, scalar, prev); // For W=1 ladder is ~x2 faster
+        return this.wNAFUnsafe(W, this.getPrecomputes(W, point, transform), scalar, prev);
+    }
+    // We calculate precomputes for elliptic curve point multiplication
+    // using windowed method. This specifies window size and
+    // stores precomputed values. Usually only base point would be precomputed.
+    createCache(P, W) {
+        validateW(W, this.bits);
+        pointWindowSizes.set(P, W);
+        pointPrecomputes.delete(P);
+    }
+    hasCache(elm) {
+        return getW(elm) !== 1;
+    }
+}
+/**
+ * Pippenger algorithm for multi-scalar multiplication (MSM, Pa + Qb + Rc + ...).
+ * 30x faster vs naive addition on L=4096, 10x faster than precomputes.
+ * For N=254bit, L=1, it does: 1024 ADD + 254 DBL. For L=5: 1536 ADD + 254 DBL.
+ * Algorithmically constant-time (for same L), even when 1 point + scalar, or when scalar = 0.
+ * @param c Curve Point constructor
+ * @param fieldN field over CURVE.N - important that it's not over CURVE.P
+ * @param points array of L curve points
+ * @param scalars array of L scalars (aka secret keys / bigints)
+ */
+function pippenger(c, fieldN, points, scalars) {
+    // If we split scalars by some window (let's say 8 bits), every chunk will only
+    // take 256 buckets even if there are 4096 scalars, also re-uses double.
+    // TODO:
+    // - https://eprint.iacr.org/2024/750.pdf
+    // - https://tches.iacr.org/index.php/TCHES/article/view/10287
+    // 0 is accepted in scalars
+    validateMSMPoints(points, c);
+    validateMSMScalars(scalars, fieldN);
+    const plength = points.length;
+    const slength = scalars.length;
+    if (plength !== slength)
+        throw new Error('arrays of points and scalars must have equal length');
+    // if (plength === 0) throw new Error('array must be of length >= 2');
+    const zero = c.ZERO;
+    const wbits = bitLen(BigInt(plength));
+    let windowSize = 1; // bits
+    if (wbits > 12)
+        windowSize = wbits - 3;
+    else if (wbits > 4)
+        windowSize = wbits - 2;
+    else if (wbits > 0)
+        windowSize = 2;
+    const MASK = bitMask(windowSize);
+    const buckets = new Array(Number(MASK) + 1).fill(zero); // +1 for zero array
+    const lastBits = Math.floor((fieldN.BITS - 1) / windowSize) * windowSize;
+    let sum = zero;
+    for (let i = lastBits; i >= 0; i -= windowSize) {
+        buckets.fill(zero);
+        for (let j = 0; j < slength; j++) {
+            const scalar = scalars[j];
+            const wbits = Number((scalar >> BigInt(i)) & MASK);
+            buckets[wbits] = buckets[wbits].add(points[j]);
+        }
+        let resI = zero; // not using this will do small speed-up, but will lose ct
+        // Skip first bucket, because it is zero
+        for (let j = buckets.length - 1, sumI = zero; j > 0; j--) {
+            sumI = sumI.add(buckets[j]);
+            resI = resI.add(sumI);
+        }
+        sum = sum.add(resI);
+        if (i !== 0)
+            for (let j = 0; j < windowSize; j++)
+                sum = sum.double();
+    }
+    return sum;
+}
+function createField(order, field, isLE) {
+    if (field) {
+        if (field.ORDER !== order)
+            throw new Error('Field.ORDER must match order: Fp == p, Fn == n');
+        validateField(field);
+        return field;
+    }
+    else {
+        return Field(order, { isLE });
+    }
+}
+/** Validates CURVE opts and creates fields */
+function _createCurveFields(type, CURVE, curveOpts = {}, FpFnLE) {
+    if (FpFnLE === undefined)
+        FpFnLE = type === 'edwards';
+    if (!CURVE || typeof CURVE !== 'object')
+        throw new Error(`expected valid ${type} CURVE object`);
+    for (const p of ['p', 'n', 'h']) {
+        const val = CURVE[p];
+        if (!(typeof val === 'bigint' && val > _0n$2))
+            throw new Error(`CURVE.${p} must be positive bigint`);
+    }
+    const Fp = createField(CURVE.p, curveOpts.Fp, FpFnLE);
+    const Fn = createField(CURVE.n, curveOpts.Fn, FpFnLE);
+    const _b = 'd';
+    const params = ['Gx', 'Gy', 'a', _b];
+    for (const p of params) {
+        // @ts-ignore
+        if (!Fp.isValid(CURVE[p]))
+            throw new Error(`CURVE.${p} must be valid field element of CURVE.Fp`);
+    }
+    CURVE = Object.freeze(Object.assign({}, CURVE));
+    return { CURVE, Fp, Fn };
+}
+
+/**
+ * Twisted Edwards curve. The formula is: ax² + y² = 1 + dx²y².
+ * For design rationale of types / exports, see weierstrass module documentation.
+ * Untwisted Edwards curves exist, but they aren't used in real-world protocols.
+ * @module
+ */
+/*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+// Be friendly to bad ECMAScript parsers by not using bigint literals
+// prettier-ignore
+const _0n$1 = BigInt(0), _1n$1 = BigInt(1), _2n$1 = BigInt(2), _8n$1 = BigInt(8);
+function isEdValidXY(Fp, CURVE, x, y) {
+    const x2 = Fp.sqr(x);
+    const y2 = Fp.sqr(y);
+    const left = Fp.add(Fp.mul(CURVE.a, x2), y2);
+    const right = Fp.add(Fp.ONE, Fp.mul(CURVE.d, Fp.mul(x2, y2)));
+    return Fp.eql(left, right);
+}
+function edwards(params, extraOpts = {}) {
+    const validated = _createCurveFields('edwards', params, extraOpts, extraOpts.FpFnLE);
+    const { Fp, Fn } = validated;
+    let CURVE = validated.CURVE;
+    const { h: cofactor } = CURVE;
+    _validateObject(extraOpts, {}, { uvRatio: 'function' });
+    // Important:
+    // There are some places where Fp.BYTES is used instead of nByteLength.
+    // So far, everything has been tested with curves of Fp.BYTES == nByteLength.
+    // TODO: test and find curves which behave otherwise.
+    const MASK = _2n$1 << (BigInt(Fn.BYTES * 8) - _1n$1);
+    const modP = (n) => Fp.create(n); // Function overrides
+    // sqrt(u/v)
+    const uvRatio = extraOpts.uvRatio ||
+        ((u, v) => {
+            try {
+                return { isValid: true, value: Fp.sqrt(Fp.div(u, v)) };
+            }
+            catch (e) {
+                return { isValid: false, value: _0n$1 };
+            }
+        });
+    // Validate whether the passed curve params are valid.
+    // equation ax² + y² = 1 + dx²y² should work for generator point.
+    if (!isEdValidXY(Fp, CURVE, CURVE.Gx, CURVE.Gy))
+        throw new Error('bad curve params: generator point');
+    /**
+     * Asserts coordinate is valid: 0 <= n < MASK.
+     * Coordinates >= Fp.ORDER are allowed for zip215.
+     */
+    function acoord(title, n, banZero = false) {
+        const min = banZero ? _1n$1 : _0n$1;
+        aInRange('coordinate ' + title, n, min, MASK);
+        return n;
+    }
+    function aextpoint(other) {
+        if (!(other instanceof Point))
+            throw new Error('ExtendedPoint expected');
+    }
+    // Converts Extended point to default (x, y) coordinates.
+    // Can accept precomputed Z^-1 - for example, from invertBatch.
+    const toAffineMemo = memoized((p, iz) => {
+        const { X, Y, Z } = p;
+        const is0 = p.is0();
+        if (iz == null)
+            iz = is0 ? _8n$1 : Fp.inv(Z); // 8 was chosen arbitrarily
+        const x = modP(X * iz);
+        const y = modP(Y * iz);
+        const zz = Fp.mul(Z, iz);
+        if (is0)
+            return { x: _0n$1, y: _1n$1 };
+        if (zz !== _1n$1)
+            throw new Error('invZ was invalid');
+        return { x, y };
+    });
+    const assertValidMemo = memoized((p) => {
+        const { a, d } = CURVE;
+        if (p.is0())
+            throw new Error('bad point: ZERO'); // TODO: optimize, with vars below?
+        // Equation in affine coordinates: ax² + y² = 1 + dx²y²
+        // Equation in projective coordinates (X/Z, Y/Z, Z):  (aX² + Y²)Z² = Z⁴ + dX²Y²
+        const { X, Y, Z, T } = p;
+        const X2 = modP(X * X); // X²
+        const Y2 = modP(Y * Y); // Y²
+        const Z2 = modP(Z * Z); // Z²
+        const Z4 = modP(Z2 * Z2); // Z⁴
+        const aX2 = modP(X2 * a); // aX²
+        const left = modP(Z2 * modP(aX2 + Y2)); // (aX² + Y²)Z²
+        const right = modP(Z4 + modP(d * modP(X2 * Y2))); // Z⁴ + dX²Y²
+        if (left !== right)
+            throw new Error('bad point: equation left != right (1)');
+        // In Extended coordinates we also have T, which is x*y=T/Z: check X*Y == Z*T
+        const XY = modP(X * Y);
+        const ZT = modP(Z * T);
+        if (XY !== ZT)
+            throw new Error('bad point: equation left != right (2)');
+        return true;
+    });
+    // Extended Point works in extended coordinates: (X, Y, Z, T) ∋ (x=X/Z, y=Y/Z, T=xy).
+    // https://en.wikipedia.org/wiki/Twisted_Edwards_curve#Extended_coordinates
+    class Point {
+        constructor(X, Y, Z, T) {
+            this.X = acoord('x', X);
+            this.Y = acoord('y', Y);
+            this.Z = acoord('z', Z, true);
+            this.T = acoord('t', T);
+            Object.freeze(this);
+        }
+        static CURVE() {
+            return CURVE;
+        }
+        static fromAffine(p) {
+            if (p instanceof Point)
+                throw new Error('extended point not allowed');
+            const { x, y } = p || {};
+            acoord('x', x);
+            acoord('y', y);
+            return new Point(x, y, _1n$1, modP(x * y));
+        }
+        // Uses algo from RFC8032 5.1.3.
+        static fromBytes(bytes, zip215 = false) {
+            const len = Fp.BYTES;
+            const { a, d } = CURVE;
+            bytes = copyBytes(_abytes2(bytes, len, 'point'));
+            _abool2(zip215, 'zip215');
+            const normed = copyBytes(bytes); // copy again, we'll manipulate it
+            const lastByte = bytes[len - 1]; // select last byte
+            normed[len - 1] = lastByte & -129; // clear last bit
+            const y = bytesToNumberLE(normed);
+            // zip215=true is good for consensus-critical apps. =false follows RFC8032 / NIST186-5.
+            // RFC8032 prohibits >= p, but ZIP215 doesn't
+            // zip215=true:  0 <= y < MASK (2^256 for ed25519)
+            // zip215=false: 0 <= y < P (2^255-19 for ed25519)
+            const max = zip215 ? MASK : Fp.ORDER;
+            aInRange('point.y', y, _0n$1, max);
+            // Ed25519: x² = (y²-1)/(dy²+1) mod p. Ed448: x² = (y²-1)/(dy²-1) mod p. Generic case:
+            // ax²+y²=1+dx²y² => y²-1=dx²y²-ax² => y²-1=x²(dy²-a) => x²=(y²-1)/(dy²-a)
+            const y2 = modP(y * y); // denominator is always non-0 mod p.
+            const u = modP(y2 - _1n$1); // u = y² - 1
+            const v = modP(d * y2 - a); // v = d y² + 1.
+            let { isValid, value: x } = uvRatio(u, v); // √(u/v)
+            if (!isValid)
+                throw new Error('bad point: invalid y coordinate');
+            const isXOdd = (x & _1n$1) === _1n$1; // There are 2 square roots. Use x_0 bit to select proper
+            const isLastByteOdd = (lastByte & 0x80) !== 0; // x_0, last bit
+            if (!zip215 && x === _0n$1 && isLastByteOdd)
+                // if x=0 and x_0 = 1, fail
+                throw new Error('bad point: x=0 and x_0=1');
+            if (isLastByteOdd !== isXOdd)
+                x = modP(-x); // if x_0 != x mod 2, set x = p-x
+            return Point.fromAffine({ x, y });
+        }
+        static fromHex(bytes, zip215 = false) {
+            return Point.fromBytes(ensureBytes('point', bytes), zip215);
+        }
+        get x() {
+            return this.toAffine().x;
+        }
+        get y() {
+            return this.toAffine().y;
+        }
+        precompute(windowSize = 8, isLazy = true) {
+            wnaf.createCache(this, windowSize);
+            if (!isLazy)
+                this.multiply(_2n$1); // random number
+            return this;
+        }
+        // Useful in fromAffine() - not for fromBytes(), which always created valid points.
+        assertValidity() {
+            assertValidMemo(this);
+        }
+        // Compare one point to another.
+        equals(other) {
+            aextpoint(other);
+            const { X: X1, Y: Y1, Z: Z1 } = this;
+            const { X: X2, Y: Y2, Z: Z2 } = other;
+            const X1Z2 = modP(X1 * Z2);
+            const X2Z1 = modP(X2 * Z1);
+            const Y1Z2 = modP(Y1 * Z2);
+            const Y2Z1 = modP(Y2 * Z1);
+            return X1Z2 === X2Z1 && Y1Z2 === Y2Z1;
+        }
+        is0() {
+            return this.equals(Point.ZERO);
+        }
+        negate() {
+            // Flips point sign to a negative one (-x, y in affine coords)
+            return new Point(modP(-this.X), this.Y, this.Z, modP(-this.T));
+        }
+        // Fast algo for doubling Extended Point.
+        // https://hyperelliptic.org/EFD/g1p/auto-twisted-extended.html#doubling-dbl-2008-hwcd
+        // Cost: 4M + 4S + 1*a + 6add + 1*2.
+        double() {
+            const { a } = CURVE;
+            const { X: X1, Y: Y1, Z: Z1 } = this;
+            const A = modP(X1 * X1); // A = X12
+            const B = modP(Y1 * Y1); // B = Y12
+            const C = modP(_2n$1 * modP(Z1 * Z1)); // C = 2*Z12
+            const D = modP(a * A); // D = a*A
+            const x1y1 = X1 + Y1;
+            const E = modP(modP(x1y1 * x1y1) - A - B); // E = (X1+Y1)2-A-B
+            const G = D + B; // G = D+B
+            const F = G - C; // F = G-C
+            const H = D - B; // H = D-B
+            const X3 = modP(E * F); // X3 = E*F
+            const Y3 = modP(G * H); // Y3 = G*H
+            const T3 = modP(E * H); // T3 = E*H
+            const Z3 = modP(F * G); // Z3 = F*G
+            return new Point(X3, Y3, Z3, T3);
+        }
+        // Fast algo for adding 2 Extended Points.
+        // https://hyperelliptic.org/EFD/g1p/auto-twisted-extended.html#addition-add-2008-hwcd
+        // Cost: 9M + 1*a + 1*d + 7add.
+        add(other) {
+            aextpoint(other);
+            const { a, d } = CURVE;
+            const { X: X1, Y: Y1, Z: Z1, T: T1 } = this;
+            const { X: X2, Y: Y2, Z: Z2, T: T2 } = other;
+            const A = modP(X1 * X2); // A = X1*X2
+            const B = modP(Y1 * Y2); // B = Y1*Y2
+            const C = modP(T1 * d * T2); // C = T1*d*T2
+            const D = modP(Z1 * Z2); // D = Z1*Z2
+            const E = modP((X1 + Y1) * (X2 + Y2) - A - B); // E = (X1+Y1)*(X2+Y2)-A-B
+            const F = D - C; // F = D-C
+            const G = D + C; // G = D+C
+            const H = modP(B - a * A); // H = B-a*A
+            const X3 = modP(E * F); // X3 = E*F
+            const Y3 = modP(G * H); // Y3 = G*H
+            const T3 = modP(E * H); // T3 = E*H
+            const Z3 = modP(F * G); // Z3 = F*G
+            return new Point(X3, Y3, Z3, T3);
+        }
+        subtract(other) {
+            return this.add(other.negate());
+        }
+        // Constant-time multiplication.
+        multiply(scalar) {
+            // 1 <= scalar < L
+            if (!Fn.isValidNot0(scalar))
+                throw new Error('invalid scalar: expected 1 <= sc < curve.n');
+            const { p, f } = wnaf.cached(this, scalar, (p) => normalizeZ(Point, p));
+            return normalizeZ(Point, [p, f])[0];
+        }
+        // Non-constant-time multiplication. Uses double-and-add algorithm.
+        // It's faster, but should only be used when you don't care about
+        // an exposed private key e.g. sig verification.
+        // Does NOT allow scalars higher than CURVE.n.
+        // Accepts optional accumulator to merge with multiply (important for sparse scalars)
+        multiplyUnsafe(scalar, acc = Point.ZERO) {
+            // 0 <= scalar < L
+            if (!Fn.isValid(scalar))
+                throw new Error('invalid scalar: expected 0 <= sc < curve.n');
+            if (scalar === _0n$1)
+                return Point.ZERO;
+            if (this.is0() || scalar === _1n$1)
+                return this;
+            return wnaf.unsafe(this, scalar, (p) => normalizeZ(Point, p), acc);
+        }
+        // Checks if point is of small order.
+        // If you add something to small order point, you will have "dirty"
+        // point with torsion component.
+        // Multiplies point by cofactor and checks if the result is 0.
+        isSmallOrder() {
+            return this.multiplyUnsafe(cofactor).is0();
+        }
+        // Multiplies point by curve order and checks if the result is 0.
+        // Returns `false` is the point is dirty.
+        isTorsionFree() {
+            return wnaf.unsafe(this, CURVE.n).is0();
+        }
+        // Converts Extended point to default (x, y) coordinates.
+        // Can accept precomputed Z^-1 - for example, from invertBatch.
+        toAffine(invertedZ) {
+            return toAffineMemo(this, invertedZ);
+        }
+        clearCofactor() {
+            if (cofactor === _1n$1)
+                return this;
+            return this.multiplyUnsafe(cofactor);
+        }
+        toBytes() {
+            const { x, y } = this.toAffine();
+            // Fp.toBytes() allows non-canonical encoding of y (>= p).
+            const bytes = Fp.toBytes(y);
+            // Each y has 2 valid points: (x, y), (x,-y).
+            // When compressing, it's enough to store y and use the last byte to encode sign of x
+            bytes[bytes.length - 1] |= x & _1n$1 ? 0x80 : 0;
+            return bytes;
+        }
+        toHex() {
+            return bytesToHex(this.toBytes());
+        }
+        toString() {
+            return `<Point ${this.is0() ? 'ZERO' : this.toHex()}>`;
+        }
+        // TODO: remove
+        get ex() {
+            return this.X;
+        }
+        get ey() {
+            return this.Y;
+        }
+        get ez() {
+            return this.Z;
+        }
+        get et() {
+            return this.T;
+        }
+        static normalizeZ(points) {
+            return normalizeZ(Point, points);
+        }
+        static msm(points, scalars) {
+            return pippenger(Point, Fn, points, scalars);
+        }
+        _setWindowSize(windowSize) {
+            this.precompute(windowSize);
+        }
+        toRawBytes() {
+            return this.toBytes();
+        }
+    }
+    // base / generator point
+    Point.BASE = new Point(CURVE.Gx, CURVE.Gy, _1n$1, modP(CURVE.Gx * CURVE.Gy));
+    // zero / infinity / identity point
+    Point.ZERO = new Point(_0n$1, _1n$1, _1n$1, _0n$1); // 0, 1, 1, 0
+    // math field
+    Point.Fp = Fp;
+    // scalar field
+    Point.Fn = Fn;
+    const wnaf = new wNAF(Point, Fn.BITS);
+    Point.BASE.precompute(8); // Enable precomputes. Slows down first publicKey computation by 20ms.
+    return Point;
+}
+/**
+ * Base class for prime-order points like Ristretto255 and Decaf448.
+ * These points eliminate cofactor issues by representing equivalence classes
+ * of Edwards curve points.
+ */
+class PrimeEdwardsPoint {
+    constructor(ep) {
+        this.ep = ep;
+    }
+    // Static methods that must be implemented by subclasses
+    static fromBytes(_bytes) {
+        notImplemented();
+    }
+    static fromHex(_hex) {
+        notImplemented();
+    }
+    get x() {
+        return this.toAffine().x;
+    }
+    get y() {
+        return this.toAffine().y;
+    }
+    // Common implementations
+    clearCofactor() {
+        // no-op for prime-order groups
+        return this;
+    }
+    assertValidity() {
+        this.ep.assertValidity();
+    }
+    toAffine(invertedZ) {
+        return this.ep.toAffine(invertedZ);
+    }
+    toHex() {
+        return bytesToHex(this.toBytes());
+    }
+    toString() {
+        return this.toHex();
+    }
+    isTorsionFree() {
+        return true;
+    }
+    isSmallOrder() {
+        return false;
+    }
+    add(other) {
+        this.assertSame(other);
+        return this.init(this.ep.add(other.ep));
+    }
+    subtract(other) {
+        this.assertSame(other);
+        return this.init(this.ep.subtract(other.ep));
+    }
+    multiply(scalar) {
+        return this.init(this.ep.multiply(scalar));
+    }
+    multiplyUnsafe(scalar) {
+        return this.init(this.ep.multiplyUnsafe(scalar));
+    }
+    double() {
+        return this.init(this.ep.double());
+    }
+    negate() {
+        return this.init(this.ep.negate());
+    }
+    precompute(windowSize, isLazy) {
+        return this.init(this.ep.precompute(windowSize, isLazy));
+    }
+    /** @deprecated use `toBytes` */
+    toRawBytes() {
+        return this.toBytes();
+    }
+}
+/**
+ * Initializes EdDSA signatures over given Edwards curve.
+ */
+function eddsa(Point, cHash, eddsaOpts = {}) {
+    if (typeof cHash !== 'function')
+        throw new Error('"hash" function param is required');
+    _validateObject(eddsaOpts, {}, {
+        adjustScalarBytes: 'function',
+        randomBytes: 'function',
+        domain: 'function',
+        prehash: 'function',
+        mapToCurve: 'function',
+    });
+    const { prehash } = eddsaOpts;
+    const { BASE, Fp, Fn } = Point;
+    const randomBytes$1 = eddsaOpts.randomBytes || randomBytes;
+    const adjustScalarBytes = eddsaOpts.adjustScalarBytes || ((bytes) => bytes);
+    const domain = eddsaOpts.domain ||
+        ((data, ctx, phflag) => {
+            _abool2(phflag, 'phflag');
+            if (ctx.length || phflag)
+                throw new Error('Contexts/pre-hash are not supported');
+            return data;
+        }); // NOOP
+    // Little-endian SHA512 with modulo n
+    function modN_LE(hash) {
+        return Fn.create(bytesToNumberLE(hash)); // Not Fn.fromBytes: it has length limit
+    }
+    // Get the hashed private scalar per RFC8032 5.1.5
+    function getPrivateScalar(key) {
+        const len = lengths.secretKey;
+        key = ensureBytes('private key', key, len);
+        // Hash private key with curve's hash function to produce uniformingly random input
+        // Check byte lengths: ensure(64, h(ensure(32, key)))
+        const hashed = ensureBytes('hashed private key', cHash(key), 2 * len);
+        const head = adjustScalarBytes(hashed.slice(0, len)); // clear first half bits, produce FE
+        const prefix = hashed.slice(len, 2 * len); // second half is called key prefix (5.1.6)
+        const scalar = modN_LE(head); // The actual private scalar
+        return { head, prefix, scalar };
+    }
+    /** Convenience method that creates public key from scalar. RFC8032 5.1.5 */
+    function getExtendedPublicKey(secretKey) {
+        const { head, prefix, scalar } = getPrivateScalar(secretKey);
+        const point = BASE.multiply(scalar); // Point on Edwards curve aka public key
+        const pointBytes = point.toBytes();
+        return { head, prefix, scalar, point, pointBytes };
+    }
+    /** Calculates EdDSA pub key. RFC8032 5.1.5. */
+    function getPublicKey(secretKey) {
+        return getExtendedPublicKey(secretKey).pointBytes;
+    }
+    function getContext(context) {
+        return context === undefined ? Uint8Array.of() : ensureBytes('context', context);
+    }
+    // int('LE', SHA512(dom2(F, C) || msgs)) mod N
+    function hashDomainToScalar(context, ...msgs) {
+        const msg = concatBytes(...msgs);
+        return modN_LE(cHash(domain(msg, context, !!prehash)));
+    }
+    /** Signs message with privateKey. RFC8032 5.1.6 */
+    function sign(msg, secretKey, options = {}) {
+        msg = ensureBytes('message', msg);
+        // The nonce and challenge must use the same context bytes.
+        const context = getContext(options.context);
+        if (prehash)
+            msg = prehash(msg); // for ed25519ph etc.
+        const { prefix, scalar, pointBytes } = getExtendedPublicKey(secretKey);
+        const r = hashDomainToScalar(context, prefix, msg); // r = dom2(F, C) || prefix || PH(M)
+        const R = BASE.multiply(r).toBytes(); // R = rG
+        const k = hashDomainToScalar(context, R, pointBytes, msg); // R || A || PH(M)
+        const s = Fn.create(r + k * scalar); // S = (r + k * s) mod L
+        if (!Fn.isValid(s))
+            throw new Error('sign failed: invalid s'); // 0 <= s < L
+        const rs = concatBytes(R, Fn.toBytes(s));
+        return _abytes2(rs, lengths.signature, 'result');
+    }
+    // verification rule is either zip215 or rfc8032 / nist186-5. Consult fromHex:
+    const verifyOpts = { zip215: true };
+    /**
+     * Verifies EdDSA signature against message and public key. RFC8032 5.1.7.
+     * An extended group equation is checked.
+     */
+    function verify(sig, msg, publicKey, options = verifyOpts) {
+        const { context, zip215 } = options;
+        const len = lengths.signature;
+        sig = ensureBytes('signature', sig, len);
+        msg = ensureBytes('message', msg);
+        publicKey = ensureBytes('publicKey', publicKey, lengths.publicKey);
+        if (zip215 !== undefined)
+            _abool2(zip215, 'zip215');
+        if (prehash)
+            msg = prehash(msg); // for ed25519ph, etc
+        const mid = len / 2;
+        const r = sig.subarray(0, mid);
+        const s = bytesToNumberLE(sig.subarray(mid, len));
+        let A, R, SB;
+        try {
+            // zip215=true is good for consensus-critical apps. =false follows RFC8032 / NIST186-5.
+            // zip215=true:  0 <= y < MASK (2^256 for ed25519)
+            // zip215=false: 0 <= y < P (2^255-19 for ed25519)
+            A = Point.fromBytes(publicKey, zip215);
+            R = Point.fromBytes(r, zip215);
+            SB = BASE.multiplyUnsafe(s); // 0 <= s < l is done inside
+        }
+        catch (error) {
+            return false;
+        }
+        if (!zip215 && A.isSmallOrder())
+            return false; // zip215 allows public keys of small order
+        const k = hashDomainToScalar(getContext(context), R.toBytes(), A.toBytes(), msg);
+        const RkA = R.add(A.multiplyUnsafe(k));
+        // Extended group equation
+        // [8][S]B = [8]R + [8][k]A'
+        return RkA.subtract(SB).clearCofactor().is0();
+    }
+    const _size = Fp.BYTES; // 32 for ed25519, 57 for ed448
+    const lengths = {
+        secretKey: _size,
+        publicKey: _size,
+        signature: 2 * _size,
+        seed: _size,
+    };
+    function randomSecretKey(seed = randomBytes$1(lengths.seed)) {
+        return _abytes2(seed, lengths.seed, 'seed');
+    }
+    function keygen(seed) {
+        const secretKey = utils.randomSecretKey(seed);
+        return { secretKey, publicKey: getPublicKey(secretKey) };
+    }
+    function isValidSecretKey(key) {
+        return isBytes(key) && key.length === Fn.BYTES;
+    }
+    function isValidPublicKey(key, zip215) {
+        try {
+            return !!Point.fromBytes(key, zip215);
+        }
+        catch (error) {
+            return false;
+        }
+    }
+    const utils = {
+        getExtendedPublicKey,
+        randomSecretKey,
+        isValidSecretKey,
+        isValidPublicKey,
+        /**
+         * Converts ed public key to x public key. Uses formula:
+         * - ed25519:
+         *   - `(u, v) = ((1+y)/(1-y), sqrt(-486664)*u/x)`
+         *   - `(x, y) = (sqrt(-486664)*u/v, (u-1)/(u+1))`
+         * - ed448:
+         *   - `(u, v) = ((y-1)/(y+1), sqrt(156324)*u/x)`
+         *   - `(x, y) = (sqrt(156324)*u/v, (1+u)/(1-u))`
+         */
+        toMontgomery(publicKey) {
+            const { y } = Point.fromBytes(publicKey);
+            const size = lengths.publicKey;
+            const is25519 = size === 32;
+            if (!is25519 && size !== 57)
+                throw new Error('only defined for 25519 and 448');
+            const u = is25519 ? Fp.div(_1n$1 + y, _1n$1 - y) : Fp.div(y - _1n$1, y + _1n$1);
+            return Fp.toBytes(u);
+        },
+        toMontgomerySecret(secretKey) {
+            const size = lengths.secretKey;
+            _abytes2(secretKey, size);
+            const hashed = cHash(secretKey.subarray(0, size));
+            return adjustScalarBytes(hashed).subarray(0, size);
+        },
+        /** @deprecated */
+        randomPrivateKey: randomSecretKey,
+        /** @deprecated */
+        precompute(windowSize = 8, point = Point.BASE) {
+            return point.precompute(windowSize, false);
+        },
+    };
+    return Object.freeze({
+        keygen,
+        getPublicKey,
+        sign,
+        verify,
+        utils,
+        Point,
+        lengths,
+    });
+}
+function _eddsa_legacy_opts_to_new(c) {
+    const CURVE = {
+        a: c.a,
+        d: c.d,
+        p: c.Fp.ORDER,
+        n: c.n,
+        h: c.h,
+        Gx: c.Gx,
+        Gy: c.Gy,
+    };
+    const Fp = c.Fp;
+    const Fn = Field(CURVE.n, c.nBitLength, true);
+    const curveOpts = { Fp, Fn, uvRatio: c.uvRatio };
+    const eddsaOpts = {
+        randomBytes: c.randomBytes,
+        adjustScalarBytes: c.adjustScalarBytes,
+        domain: c.domain,
+        prehash: c.prehash,
+        mapToCurve: c.mapToCurve,
+    };
+    return { CURVE, curveOpts, hash: c.hash, eddsaOpts };
+}
+function _eddsa_new_output_to_legacy(c, eddsa) {
+    const Point = eddsa.Point;
+    const legacy = Object.assign({}, eddsa, {
+        ExtendedPoint: Point,
+        CURVE: c,
+        nBitLength: Point.Fn.BITS,
+        nByteLength: Point.Fn.BYTES,
+    });
+    return legacy;
+}
+// TODO: remove. Use eddsa
+function twistedEdwards(c) {
+    const { CURVE, curveOpts, hash, eddsaOpts } = _eddsa_legacy_opts_to_new(c);
+    const Point = edwards(CURVE, curveOpts);
+    const EDDSA = eddsa(Point, hash, eddsaOpts);
+    return _eddsa_new_output_to_legacy(c, EDDSA);
+}
+
+// Integer to Octet Stream (numberToBytesBE)
+function i2osp(value, length) {
+    anum(value);
+    anum(length);
+    if (value < 0 || value >= 1 << (8 * length))
+        throw new Error('invalid I2OSP input: ' + value);
+    const res = Array.from({ length }).fill(0);
+    for (let i = length - 1; i >= 0; i--) {
+        res[i] = value & 0xff;
+        value >>>= 8;
+    }
+    return new Uint8Array(res);
+}
+function strxor(a, b) {
+    const arr = new Uint8Array(a.length);
+    for (let i = 0; i < a.length; i++) {
+        arr[i] = a[i] ^ b[i];
+    }
+    return arr;
+}
+function anum(item) {
+    if (!Number.isSafeInteger(item))
+        throw new Error('number expected');
+}
+function normDST(DST) {
+    if (!isBytes(DST) && typeof DST !== 'string')
+        throw new Error('DST must be Uint8Array or string');
+    return typeof DST === 'string' ? utf8ToBytes(DST) : DST;
+}
+/**
+ * Produces a uniformly random byte string using a cryptographic hash function H that outputs b bits.
+ * [RFC 9380 5.3.1](https://www.rfc-editor.org/rfc/rfc9380#section-5.3.1).
+ */
+function expand_message_xmd(msg, DST, lenInBytes, H) {
+    abytes(msg);
+    anum(lenInBytes);
+    DST = normDST(DST);
+    // https://www.rfc-editor.org/rfc/rfc9380#section-5.3.3
+    if (DST.length > 255)
+        DST = H(concatBytes(utf8ToBytes('H2C-OVERSIZE-DST-'), DST));
+    const { outputLen: b_in_bytes, blockLen: r_in_bytes } = H;
+    const ell = Math.ceil(lenInBytes / b_in_bytes);
+    if (ell > 255)
+        throw new Error('expand_message_xmd: invalid lenInBytes');
+    const DST_prime = concatBytes(DST, i2osp(DST.length, 1));
+    const Z_pad = i2osp(0, r_in_bytes);
+    const l_i_b_str = i2osp(lenInBytes, 2); // len_in_bytes_str
+    const b = new Array(ell);
+    const b_0 = H(concatBytes(Z_pad, msg, l_i_b_str, i2osp(0, 1), DST_prime));
+    b[0] = H(concatBytes(b_0, i2osp(1, 1), DST_prime));
+    for (let i = 1; i <= ell; i++) {
+        const args = [strxor(b_0, b[i - 1]), i2osp(i + 1, 1), DST_prime];
+        b[i] = H(concatBytes(...args));
+    }
+    const pseudo_random_bytes = concatBytes(...b);
+    return pseudo_random_bytes.slice(0, lenInBytes);
+}
+const _DST_scalar = utf8ToBytes('HashToScalar-');
+
+/**
+ * ed25519 Twisted Edwards curve with following addons:
+ * - X25519 ECDH
+ * - Ristretto cofactor elimination
+ * - Elligator hash-to-group / point indistinguishability
+ * @module
+ */
+/*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+// prettier-ignore
+const _0n = /* @__PURE__ */ BigInt(0), _1n = BigInt(1), _2n = BigInt(2); BigInt(3);
+// prettier-ignore
+const _5n = BigInt(5), _8n = BigInt(8);
+// P = 2n**255n-19n
+const ed25519_CURVE_p = BigInt('0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed');
+// N = 2n**252n + 27742317777372353535851937790883648493n
+// a = Fp.create(BigInt(-1))
+// d = -121665/121666 a.k.a. Fp.neg(121665 * Fp.inv(121666))
+const ed25519_CURVE = /* @__PURE__ */ (() => ({
+    p: ed25519_CURVE_p,
+    n: BigInt('0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed'),
+    h: _8n,
+    a: BigInt('0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffec'),
+    d: BigInt('0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3'),
+    Gx: BigInt('0x216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51a'),
+    Gy: BigInt('0x6666666666666666666666666666666666666666666666666666666666666658'),
+}))();
+function ed25519_pow_2_252_3(x) {
+    // prettier-ignore
+    const _10n = BigInt(10), _20n = BigInt(20), _40n = BigInt(40), _80n = BigInt(80);
+    const P = ed25519_CURVE_p;
+    const x2 = (x * x) % P;
+    const b2 = (x2 * x) % P; // x^3, 11
+    const b4 = (pow2(b2, _2n, P) * b2) % P; // x^15, 1111
+    const b5 = (pow2(b4, _1n, P) * x) % P; // x^31
+    const b10 = (pow2(b5, _5n, P) * b5) % P;
+    const b20 = (pow2(b10, _10n, P) * b10) % P;
+    const b40 = (pow2(b20, _20n, P) * b20) % P;
+    const b80 = (pow2(b40, _40n, P) * b40) % P;
+    const b160 = (pow2(b80, _80n, P) * b80) % P;
+    const b240 = (pow2(b160, _80n, P) * b80) % P;
+    const b250 = (pow2(b240, _10n, P) * b10) % P;
+    const pow_p_5_8 = (pow2(b250, _2n, P) * x) % P;
+    // ^ To pow to (p+3)/8, multiply it by x.
+    return { pow_p_5_8, b2 };
+}
+function adjustScalarBytes(bytes) {
+    // Section 5: For X25519, in order to decode 32 random bytes as an integer scalar,
+    // set the three least significant bits of the first byte
+    bytes[0] &= 248; // 0b1111_1000
+    // and the most significant bit of the last to zero,
+    bytes[31] &= 127; // 0b0111_1111
+    // set the second most significant bit of the last byte to 1
+    bytes[31] |= 64; // 0b0100_0000
+    return bytes;
+}
+// √(-1) aka √(a) aka 2^((p-1)/4)
+// Fp.sqrt(Fp.neg(1))
+const ED25519_SQRT_M1 = /* @__PURE__ */ BigInt('19681161376707505956807079304988542015446066515923890162744021073123829784752');
+// sqrt(u/v)
+function uvRatio(u, v) {
+    const P = ed25519_CURVE_p;
+    const v3 = mod(v * v * v, P); // v³
+    const v7 = mod(v3 * v3 * v, P); // v⁷
+    // (p+3)/8 and (p-5)/8
+    const pow = ed25519_pow_2_252_3(u * v7).pow_p_5_8;
+    let x = mod(u * v3 * pow, P); // (uv³)(uv⁷)^(p-5)/8
+    const vx2 = mod(v * x * x, P); // vx²
+    const root1 = x; // First root candidate
+    const root2 = mod(x * ED25519_SQRT_M1, P); // Second root candidate
+    const useRoot1 = vx2 === u; // If vx² = u (mod p), x is a square root
+    const useRoot2 = vx2 === mod(-u, P); // If vx² = -u, set x <-- x * 2^((p-1)/4)
+    const noRoot = vx2 === mod(-u * ED25519_SQRT_M1, P); // There is no valid root, vx² = -u√(-1)
+    if (useRoot1)
+        x = root1;
+    if (useRoot2 || noRoot)
+        x = root2; // We return root2 anyway, for const-time
+    if (isNegativeLE(x, P))
+        x = mod(-x, P);
+    return { isValid: useRoot1 || useRoot2, value: x };
+}
+const Fp = /* @__PURE__ */ (() => Field(ed25519_CURVE.p, { isLE: true }))();
+const Fn$1 = /* @__PURE__ */ (() => Field(ed25519_CURVE.n, { isLE: true }))();
+const ed25519Defaults = /* @__PURE__ */ (() => ({
+    ...ed25519_CURVE,
+    Fp,
+    hash: sha512,
+    adjustScalarBytes,
+    // dom2
+    // Ratio of u to v. Allows us to combine inversion and square root. Uses algo from RFC8032 5.1.3.
+    // Constant-time, u/√v
+    uvRatio,
+}))();
+/**
+ * ed25519 curve with EdDSA signatures.
+ * @example
+ * import { ed25519 } from '@noble/curves/ed25519';
+ * const { secretKey, publicKey } = ed25519.keygen();
+ * const msg = new TextEncoder().encode('hello');
+ * const sig = ed25519.sign(msg, priv);
+ * ed25519.verify(sig, msg, pub); // Default mode: follows ZIP215
+ * ed25519.verify(sig, msg, pub, { zip215: false }); // RFC8032 / FIPS 186-5
+ */
+const ed25519 = /* @__PURE__ */ (() => twistedEdwards(ed25519Defaults))();
+// √(-1) aka √(a) aka 2^((p-1)/4)
+const SQRT_M1 = ED25519_SQRT_M1;
+// √(ad - 1)
+const SQRT_AD_MINUS_ONE = /* @__PURE__ */ BigInt('25063068953384623474111414158702152701244531502492656460079210482610430750235');
+// 1 / √(a-d)
+const INVSQRT_A_MINUS_D = /* @__PURE__ */ BigInt('54469307008909316920995813868745141605393597292927456921205312896311721017578');
+// 1-d²
+const ONE_MINUS_D_SQ = /* @__PURE__ */ BigInt('1159843021668779879193775521855586647937357759715417654439879720876111806838');
+// (d-1)²
+const D_MINUS_ONE_SQ = /* @__PURE__ */ BigInt('40440834346308536858101042469323190826248399146238708352240133220865137265952');
+// Calculates 1/√(number)
+const invertSqrt = (number) => uvRatio(_1n, number);
+const MAX_255B = /* @__PURE__ */ BigInt('0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff');
+const bytes255ToNumberLE = (bytes) => ed25519.Point.Fp.create(bytesToNumberLE(bytes) & MAX_255B);
+/**
+ * Computes Elligator map for Ristretto255.
+ * Described in [RFC9380](https://www.rfc-editor.org/rfc/rfc9380#appendix-B) and on
+ * the [website](https://ristretto.group/formulas/elligator.html).
+ */
+function calcElligatorRistrettoMap(r0) {
+    const { d } = ed25519_CURVE;
+    const P = ed25519_CURVE_p;
+    const mod = (n) => Fp.create(n);
+    const r = mod(SQRT_M1 * r0 * r0); // 1
+    const Ns = mod((r + _1n) * ONE_MINUS_D_SQ); // 2
+    let c = BigInt(-1); // 3
+    const D = mod((c - d * r) * mod(r + d)); // 4
+    let { isValid: Ns_D_is_sq, value: s } = uvRatio(Ns, D); // 5
+    let s_ = mod(s * r0); // 6
+    if (!isNegativeLE(s_, P))
+        s_ = mod(-s_);
+    if (!Ns_D_is_sq)
+        s = s_; // 7
+    if (!Ns_D_is_sq)
+        c = r; // 8
+    const Nt = mod(c * (r - _1n) * D_MINUS_ONE_SQ - D); // 9
+    const s2 = s * s;
+    const W0 = mod((s + s) * D); // 10
+    const W1 = mod(Nt * SQRT_AD_MINUS_ONE); // 11
+    const W2 = mod(_1n - s2); // 12
+    const W3 = mod(_1n + s2); // 13
+    return new ed25519.Point(mod(W0 * W3), mod(W2 * W1), mod(W1 * W3), mod(W0 * W2));
+}
+function ristretto255_map(bytes) {
+    abytes(bytes, 64);
+    const r1 = bytes255ToNumberLE(bytes.subarray(0, 32));
+    const R1 = calcElligatorRistrettoMap(r1);
+    const r2 = bytes255ToNumberLE(bytes.subarray(32, 64));
+    const R2 = calcElligatorRistrettoMap(r2);
+    return new _RistrettoPoint(R1.add(R2));
+}
+/**
+ * Wrapper over Edwards Point for ristretto255.
+ *
+ * Each ed25519/ExtendedPoint has 8 different equivalent points. This can be
+ * a source of bugs for protocols like ring signatures. Ristretto was created to solve this.
+ * Ristretto point operates in X:Y:Z:T extended coordinates like ExtendedPoint,
+ * but it should work in its own namespace: do not combine those two.
+ * See [RFC9496](https://www.rfc-editor.org/rfc/rfc9496).
+ */
+class _RistrettoPoint extends PrimeEdwardsPoint {
+    constructor(ep) {
+        super(ep);
+    }
+    static fromAffine(ap) {
+        return new _RistrettoPoint(ed25519.Point.fromAffine(ap));
+    }
+    assertSame(other) {
+        if (!(other instanceof _RistrettoPoint))
+            throw new Error('RistrettoPoint expected');
+    }
+    init(ep) {
+        return new _RistrettoPoint(ep);
+    }
+    /** @deprecated use `import { ristretto255_hasher } from '@noble/curves/ed25519.js';` */
+    static hashToCurve(hex) {
+        return ristretto255_map(ensureBytes('ristrettoHash', hex, 64));
+    }
+    static fromBytes(bytes) {
+        abytes(bytes, 32);
+        const { a, d } = ed25519_CURVE;
+        const P = ed25519_CURVE_p;
+        const mod = (n) => Fp.create(n);
+        const s = bytes255ToNumberLE(bytes);
+        // 1. Check that s_bytes is the canonical encoding of a field element, or else abort.
+        // 3. Check that s is non-negative, or else abort
+        if (!equalBytes(Fp.toBytes(s), bytes) || isNegativeLE(s, P))
+            throw new Error('invalid ristretto255 encoding 1');
+        const s2 = mod(s * s);
+        const u1 = mod(_1n + a * s2); // 4 (a is -1)
+        const u2 = mod(_1n - a * s2); // 5
+        const u1_2 = mod(u1 * u1);
+        const u2_2 = mod(u2 * u2);
+        const v = mod(a * d * u1_2 - u2_2); // 6
+        const { isValid, value: I } = invertSqrt(mod(v * u2_2)); // 7
+        const Dx = mod(I * u2); // 8
+        const Dy = mod(I * Dx * v); // 9
+        let x = mod((s + s) * Dx); // 10
+        if (isNegativeLE(x, P))
+            x = mod(-x); // 10
+        const y = mod(u1 * Dy); // 11
+        const t = mod(x * y); // 12
+        if (!isValid || isNegativeLE(t, P) || y === _0n)
+            throw new Error('invalid ristretto255 encoding 2');
+        return new _RistrettoPoint(new ed25519.Point(x, y, _1n, t));
+    }
+    /**
+     * Converts ristretto-encoded string to ristretto point.
+     * Described in [RFC9496](https://www.rfc-editor.org/rfc/rfc9496#name-decode).
+     * @param hex Ristretto-encoded 32 bytes. Not every 32-byte string is valid ristretto encoding
+     */
+    static fromHex(hex) {
+        return _RistrettoPoint.fromBytes(ensureBytes('ristrettoHex', hex, 32));
+    }
+    static msm(points, scalars) {
+        return pippenger(_RistrettoPoint, ed25519.Point.Fn, points, scalars);
+    }
+    /**
+     * Encodes ristretto point to Uint8Array.
+     * Described in [RFC9496](https://www.rfc-editor.org/rfc/rfc9496#name-encode).
+     */
+    toBytes() {
+        let { X, Y, Z, T } = this.ep;
+        const P = ed25519_CURVE_p;
+        const mod = (n) => Fp.create(n);
+        const u1 = mod(mod(Z + Y) * mod(Z - Y)); // 1
+        const u2 = mod(X * Y); // 2
+        // Square root always exists
+        const u2sq = mod(u2 * u2);
+        const { value: invsqrt } = invertSqrt(mod(u1 * u2sq)); // 3
+        const D1 = mod(invsqrt * u1); // 4
+        const D2 = mod(invsqrt * u2); // 5
+        const zInv = mod(D1 * D2 * T); // 6
+        let D; // 7
+        if (isNegativeLE(T * zInv, P)) {
+            let _x = mod(Y * SQRT_M1);
+            let _y = mod(X * SQRT_M1);
+            X = _x;
+            Y = _y;
+            D = mod(D1 * INVSQRT_A_MINUS_D);
+        }
+        else {
+            D = D2; // 8
+        }
+        if (isNegativeLE(X * zInv, P))
+            Y = mod(-Y); // 9
+        let s = mod((Z - Y) * D); // 10 (check footer's note, no sqrt(-a))
+        if (isNegativeLE(s, P))
+            s = mod(-s);
+        return Fp.toBytes(s); // 11
+    }
+    /**
+     * Compares two Ristretto points.
+     * Described in [RFC9496](https://www.rfc-editor.org/rfc/rfc9496#name-equals).
+     */
+    equals(other) {
+        this.assertSame(other);
+        const { X: X1, Y: Y1 } = this.ep;
+        const { X: X2, Y: Y2 } = other.ep;
+        const mod = (n) => Fp.create(n);
+        // (x1 * y2 == y1 * x2) | (y1 * y2 == x1 * x2)
+        const one = mod(X1 * Y2) === mod(Y1 * X2);
+        const two = mod(Y1 * Y2) === mod(X1 * X2);
+        return one || two;
+    }
+    is0() {
+        return this.equals(_RistrettoPoint.ZERO);
+    }
+}
+// Do NOT change syntax: the following gymnastics is done,
+// because typescript strips comments, which makes bundlers disable tree-shaking.
+// prettier-ignore
+_RistrettoPoint.BASE = 
+/* @__PURE__ */ (() => new _RistrettoPoint(ed25519.Point.BASE))();
+// prettier-ignore
+_RistrettoPoint.ZERO = 
+/* @__PURE__ */ (() => new _RistrettoPoint(ed25519.Point.ZERO))();
+// prettier-ignore
+_RistrettoPoint.Fp = 
+/* @__PURE__ */ (() => Fp)();
+// prettier-ignore
+_RistrettoPoint.Fn = 
+/* @__PURE__ */ (() => Fn$1)();
+const ristretto255 = { Point: _RistrettoPoint };
+/** Hashing to ristretto255 points / field. RFC 9380 methods. */
+const ristretto255_hasher = {
+    hashToCurve(msg, options) {
+        const DST = options?.DST || 'ristretto255_XMD:SHA-512_R255MAP_RO_';
+        const xmd = expand_message_xmd(msg, DST, 64, sha512);
+        return ristretto255_map(xmd);
+    },
+    hashToScalar(msg, options = { DST: _DST_scalar }) {
+        const xmd = expand_message_xmd(msg, options.DST, 64, sha512);
+        return Fn$1.create(bytesToNumberLE(xmd));
+    },
+};
+
+/** 脚本用的安全随机数。QuickJS 的 Math.random 可以被预测，洗牌和分身份要走这里。 */
+const MAX_SHUFFLE = 256;
+const SPAN = 0x100000000;
+function randomUint32() {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return buf[0] ?? 0;
+}
+/** [0, n) 内均匀分布的整数。n 不是 2 到 2^32 之间的数时返回 0。 */
+function randomInt(n) {
+    const max = Math.floor(Number(n));
+    if (!(max > 1) || max > SPAN)
+        return 0;
+    // 丢掉尾部不整除的一段，避免取模偏差。
+    const limit = SPAN - (SPAN % max);
+    for (;;) {
+        const value = randomUint32();
+        if (value < limit)
+            return value % max;
+    }
+}
+/** 返回打乱后的新数组。不是数组或超过 256 项时返回 null。 */
+function randomShuffle(list) {
+    if (!Array.isArray(list) || list.length > MAX_SHUFFLE)
+        return null;
+    const out = list.slice();
+    for (let i = out.length - 1; i > 0; i--) {
+        const j = randomInt(i + 1);
+        const keep = out[i];
+        out[i] = out[j];
+        out[j] = keep;
+    }
+    return out;
+}
+
+/**
+ * 脚本用的加密原语（deck@1 的 sealed 发牌靠它）。只做 ristretto255 上的标量乘法，不知道牌和桌子。
+ * 私钥留在这里，脚本只拿到 "#编号"。公开的钥匙和点都写成 43 位 base64url。
+ * 耗时的运算排队，每帧由 pumpScriptCrypto 算一小段，脚本之后用 poll 取结果。
+ */
+const Point = ristretto255.Point;
+const Fn = Point.Fn;
+const DST = "LianScene-deck-v1";
+const TEXT = new TextEncoder();
+const CRYPTO_MAX_JOBS = 2;
+const CRYPTO_MAX_POINTS = 64;
+const CRYPTO_MAX_KEYS = 128;
+const MAX_RESULTS = 8;
+const MAX_NAME = 64;
+const PUMP_MS = 8;
+const nodes$1 = new Map();
+const queue$1 = [];
+function stateOf(node) {
+    if (!node)
+        return null;
+    let state = nodes$1.get(node);
+    if (!state) {
+        state = { keys: new Map(), jobs: new Map(), done: new Map(), seq: 0 };
+        nodes$1.set(node, state);
+    }
+    return state;
+}
+function toB64(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++)
+        bin += String.fromCharCode(bytes[i] ?? 0);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+function fromB64(text) {
+    if (typeof text !== "string" || text.length !== 43)
+        return null;
+    try {
+        const padded = text.replace(/-/g, "+").replace(/_/g, "/") + "=";
+        const bin = atob(padded);
+        if (bin.length !== 32)
+            return null;
+        const out = new Uint8Array(32);
+        for (let i = 0; i < 32; i++)
+            out[i] = bin.charCodeAt(i);
+        return out;
+    }
+    catch {
+        return null;
+    }
+}
+function encodePoint(point) {
+    return toB64(point.toBytes());
+}
+function decodePoint(text) {
+    const bytes = fromB64(text);
+    if (!bytes)
+        return null;
+    try {
+        return Point.fromBytes(bytes);
+    }
+    catch {
+        return null;
+    }
+}
+function encodeScalar(value) {
+    return toB64(Fn.toBytes(value));
+}
+function decodeScalar(text) {
+    const bytes = fromB64(text);
+    if (!bytes)
+        return null;
+    try {
+        const value = Fn.fromBytes(bytes);
+        return value === 0n ? null : value;
+    }
+    catch {
+        return null;
+    }
+}
+function randomScalar() {
+    for (;;) {
+        const bytes = new Uint8Array(64);
+        crypto.getRandomValues(bytes);
+        let value = 0n;
+        for (let i = 0; i < bytes.length; i++)
+            value = (value << 8n) + BigInt(bytes[i] ?? 0);
+        value %= Fn.ORDER;
+        if (value !== 0n)
+            return value;
+    }
+}
+function asList(value) {
+    return Array.isArray(value) ? value : null;
+}
+function resolveScalar(state, key, unlock) {
+    if (typeof key !== "string" || !key)
+        return null;
+    if (key.charAt(0) === "#") {
+        const secret = state.keys.get(key);
+        if (secret == null)
+            return null;
+        return unlock ? Fn.inv(secret) : secret;
+    }
+    const pub = decodeScalar(key);
+    if (pub == null)
+        return null;
+    return unlock ? Fn.inv(pub) : pub;
+}
+function resolveScalars(state, keys, count, unlock) {
+    if (typeof keys === "string") {
+        const one = resolveScalar(state, keys, unlock);
+        if (one == null)
+            return null;
+        return Array.from({ length: count }, () => one);
+    }
+    const list = asList(keys);
+    if (!list || list.length !== count)
+        return null;
+    const out = [];
+    for (const item of list) {
+        const scalar = resolveScalar(state, item, unlock);
+        if (scalar == null)
+            return null;
+        out.push(scalar);
+    }
+    return out;
+}
+function startJob(node, kind, input, scalars) {
+    const state = stateOf(node);
+    if (!state)
+        return null;
+    if (state.jobs.size >= CRYPTO_MAX_JOBS)
+        return null;
+    // 没人来取的旧结果丢掉，免得一直占着名额让后面的任务开不了。
+    while (state.done.size >= MAX_RESULTS) {
+        const oldest = state.done.keys().next().value;
+        if (oldest === undefined)
+            break;
+        state.done.delete(oldest);
+    }
+    state.seq += 1;
+    const job = { id: `j${state.seq}`, kind, input, scalars, out: [], at: 0, failed: false };
+    state.jobs.set(job.id, job);
+    queue$1.push({ node, job });
+    return job.id;
+}
+function cryptoNewKey(node) {
+    const state = stateOf(node);
+    if (!state || state.keys.size >= CRYPTO_MAX_KEYS)
+        return null;
+    state.seq += 1;
+    const id = `#${state.seq}`;
+    state.keys.set(id, randomScalar());
+    return id;
+}
+function cryptoDropKey(node, keyId) {
+    const state = nodes$1.get(node);
+    if (!state || typeof keyId !== "string")
+        return false;
+    return state.keys.delete(keyId);
+}
+function cryptoHasKey(node, keyId) {
+    const state = nodes$1.get(node);
+    return Boolean(state && typeof keyId === "string" && state.keys.has(keyId));
+}
+function cryptoShare(node, keyId) {
+    const state = nodes$1.get(node);
+    if (!state || typeof keyId !== "string")
+        return null;
+    const secret = state.keys.get(keyId);
+    return secret == null ? null : encodeScalar(secret);
+}
+function cryptoEncode(node, names) {
+    const list = asList(names);
+    if (!list || !list.length || list.length > CRYPTO_MAX_POINTS)
+        return null;
+    const input = [];
+    for (const item of list) {
+        const name = String(item ?? "");
+        if (!name || name.length > MAX_NAME)
+            return null;
+        input.push(name);
+    }
+    return startJob(node, "encode", input, []);
+}
+function cryptoLock(node, keys, points) {
+    return startMul(node, "lock", keys, points, false);
+}
+function cryptoUnlock(node, keys, points) {
+    return startMul(node, "unlock", keys, points, true);
+}
+function startMul(node, kind, keys, points, unlock) {
+    const state = stateOf(node);
+    const list = asList(points);
+    if (!state || !list || !list.length || list.length > CRYPTO_MAX_POINTS)
+        return null;
+    const input = [];
+    for (const item of list) {
+        if (typeof item !== "string" || !decodePoint(item))
+            return null;
+        input.push(item);
+    }
+    const scalars = resolveScalars(state, keys, input.length, unlock);
+    if (!scalars)
+        return null;
+    return startJob(node, kind, input, scalars);
+}
+function cryptoShuffle(points) {
+    const list = asList(points);
+    if (!list || list.length > CRYPTO_MAX_POINTS)
+        return null;
+    for (const item of list) {
+        if (typeof item !== "string" || !decodePoint(item))
+            return null;
+    }
+    return randomShuffle(list);
+}
+/** 没算完返回 null；失败返回 false；成功返回点数组。取走后结果丢掉。 */
+function cryptoPoll(node, jobId) {
+    const state = nodes$1.get(node);
+    if (!state || typeof jobId !== "string")
+        return false;
+    if (state.jobs.has(jobId))
+        return null;
+    if (!state.done.has(jobId))
+        return false;
+    const value = state.done.get(jobId) ?? false;
+    state.done.delete(jobId);
+    return value;
+}
+function cryptoBusy(node) {
+    return nodes$1.get(node)?.jobs.size ?? 0;
+}
+function stepJob(job) {
+    if (job.failed || job.at >= job.input.length)
+        return true;
+    try {
+        if (job.kind === "encode") {
+            const hashed = ristretto255_hasher.hashToCurve(TEXT.encode(job.input[job.at] ?? ""), { DST });
+            const affine = hashed.toAffine ? hashed.toAffine() : null;
+            if (!affine) {
+                job.failed = true;
+                return true;
+            }
+            job.out.push(encodePoint(Point.fromAffine(affine)));
+        }
+        else {
+            const point = decodePoint(job.input[job.at] ?? "");
+            const scalar = job.scalars[job.at];
+            if (!point || scalar == null) {
+                job.failed = true;
+                return true;
+            }
+            job.out.push(encodePoint(point.multiply(scalar)));
+        }
+    }
+    catch {
+        job.failed = true;
+        return true;
+    }
+    job.at += 1;
+    return job.at >= job.input.length;
+}
+function finishJob(node, job) {
+    const state = nodes$1.get(node);
+    if (!state)
+        return;
+    state.jobs.delete(job.id);
+    state.done.set(job.id, job.failed ? false : job.out);
+}
+/** 每帧算一小段排队中的加密任务，避免占满一帧。 */
+function pumpScriptCrypto(now = Date.now()) {
+    const deadline = now + PUMP_MS;
+    while (queue$1.length && Date.now() < deadline) {
+        const item = queue$1[0];
+        if (!item)
+            break;
+        if (!nodes$1.get(item.node)?.jobs.has(item.job.id)) {
+            queue$1.shift();
+            continue;
+        }
+        if (stepJob(item.job)) {
+            queue$1.shift();
+            finishJob(item.node, item.job);
+        }
+    }
+}
+function dropNodeCrypto(node) {
+    nodes$1.delete(node);
+    for (let i = queue$1.length - 1; i >= 0; i--) {
+        if (queue$1[i]?.node === node)
+            queue$1.splice(i, 1);
+    }
+}
+
+var coreSource = "// core@1：房间、存档、节流、安全随机。所有库都依赖它。\r\nfunction lsFreeze(value) {\r\n    if (!value || typeof value !== \"object\") return value;\r\n    Object.freeze(value);\r\n    const keys = Object.keys(value);\r\n    for (let i = 0; i < keys.length; i++) lsFreeze(value[keys[i]]);\r\n    return value;\r\n}\r\nfunction lsObj(value) {\r\n    return value && typeof value === \"object\" ? value : null;\r\n}\r\nconst Room = lsFreeze({\r\n    me() {\r\n        const self = LSCharacter.self();\r\n        return self ? self.member : 0;\r\n    },\r\n    myName() {\r\n        const self = LSCharacter.self();\r\n        if (!self) return \"\";\r\n        return self.nickname || self.name || String(self.member);\r\n    },\r\n    id() {\r\n        return LSScene && LSScene.room ? String(LSScene.room) : \"\";\r\n    },\r\n    nameOf(member) {\r\n        const person = LSCharacter.get(member);\r\n        if (!person) return String(member || \"\");\r\n        return person.nickname || person.name || String(member);\r\n    },\r\n    colorOf(member) {\r\n        const person = LSCharacter.get(member);\r\n        return person && person.labelColor ? person.labelColor : \"White\";\r\n    },\r\n    online(member) {\r\n        return LSCharacter.online(member);\r\n    },\r\n    dataReady(member) {\r\n        return LSCharacter.dataReady(member);\r\n    },\r\n    waiting(member) {\r\n        return !LSCharacter.online(member) || !LSCharacter.dataReady(member);\r\n    },\r\n    say(text) {\r\n        return LSChatRoom.sendAction(String(text || \"\"));\r\n    },\r\n    tell(member, params) {\r\n        if (!member) return false;\r\n        return LSChatRoom.sendMessage(member, params);\r\n    },\r\n    tellAll(params) {\r\n        return LSChatRoom.sendMessageAll(params);\r\n    },\r\n    fromHere() {\r\n        return LSEvent.node === LSEvent.entity;\r\n    },\r\n});\r\nconst Store = lsFreeze({\r\n    asObj: lsObj,\r\n    mine(key) {\r\n        return lsObj(LSPlayer.getData(String(key || \"\")));\r\n    },\r\n    of(member, key) {\r\n        if (member === Room.me()) return this.mine(key);\r\n        return lsObj(LSCharacter.getData(member, String(key || \"\")));\r\n    },\r\n    save(key, value) {\r\n        return LSPlayer.setData(String(key || \"\"), value);\r\n    },\r\n    clear(key) {\r\n        return LSPlayer.deleteData(String(key || \"\"));\r\n    },\r\n    sameRoom(game) {\r\n        if (!game) return false;\r\n        const room = Room.id();\r\n        if (!room) return true;\r\n        return game.rm === room;\r\n    },\r\n    patch(key, fields) {\r\n        const cur = this.mine(key) || {};\r\n        const next = {};\r\n        for (const name in cur) next[name] = cur[name];\r\n        for (const name in fields) next[name] = fields[name];\r\n        return this.save(key, next);\r\n    },\r\n    dropForeign(key) {\r\n        const mine = this.mine(key);\r\n        if (mine && !this.sameRoom(mine)) this.clear(key);\r\n    },\r\n});\r\nconst Gate = lsFreeze({\r\n    all() {\r\n        return lsObj(LSPlayer.getLocal(\"@gate\")) || {};\r\n    },\r\n    pass(kind, turn, every) {\r\n        const all = this.all();\r\n        const last = all[kind];\r\n        const now = LSEvent.time;\r\n        if (Array.isArray(last) && last[0] === turn && (!every || now - Number(last[1] || 0) < every)) return false;\r\n        all[kind] = [turn, now];\r\n        // 宿主每个对象最多存 32 项，超了整份写不进去，所以先丢最旧的。\r\n        let names = Object.keys(all);\r\n        while (names.length > 30) {\r\n            let oldest = names[0];\r\n            for (let i = 1; i < names.length; i++) {\r\n                if (Number((all[names[i]] || [])[1] || 0) < Number((all[oldest] || [])[1] || 0)) oldest = names[i];\r\n            }\r\n            delete all[oldest];\r\n            names = Object.keys(all);\r\n        }\r\n        LSPlayer.setLocal(\"@gate\", all);\r\n        return true;\r\n    },\r\n    clear(kind) {\r\n        const all = this.all();\r\n        if (!(kind in all)) return;\r\n        delete all[kind];\r\n        LSPlayer.setLocal(\"@gate\", all);\r\n    },\r\n    reset() {\r\n        LSPlayer.deleteLocal(\"@gate\");\r\n    },\r\n});\r\nconst Rand = lsFreeze({\r\n    int(n) {\r\n        return LSRandom.int(n);\r\n    },\r\n    pick(list) {\r\n        if (!list || !list.length) return undefined;\r\n        return list[LSRandom.int(list.length)];\r\n    },\r\n    shuffle(list) {\r\n        return LSRandom.shuffle(list);\r\n    },\r\n});\r\n";
+
+var tableSource = "// table@1：房主开桌对局。依赖 core@1。\r\nconst Table = (function () {\r\n    let cfg = null;\r\n    const HOST_KEYS = { v: 1, rm: 1, r: 1, h: 1, p: 1, rd: 1, o: 1, s: 1, ph: 1, t: 1, left: 1, w: 1, e: 1, n: 1, ver: 1, g: 1, col: 1 };\r\n    function key() { return cfg && cfg.key ? String(cfg.key) : \"\"; }\r\n    function minSeats() { return Math.max(2, Math.floor(Number(cfg && cfg.seats && cfg.seats.min) || 2)); }\r\n    function maxSeats() {\r\n        const max = cfg && cfg.seats && cfg.seats.max;\r\n        return max == null ? 16 : Math.max(minSeats(), Math.floor(Number(max) || minSeats()));\r\n    }\r\n    function title() {\r\n        if (!cfg) return \"\";\r\n        return typeof cfg.title === \"function\" ? String(cfg.title() || \"\") : String(cfg.title || \"\");\r\n    }\r\n    function copy(value) {\r\n        return value && typeof value === \"object\" ? JSON.parse(JSON.stringify(value)) : value;\r\n    }\r\n    function hostOf(member) {\r\n        const game = Store.of(member, key());\r\n        return game && game.r === \"h\" && Store.sameRoom(game) ? game : null;\r\n    }\r\n    function guestOf(member, host) {\r\n        const game = Store.of(member, key());\r\n        return game && game.r === \"g\" && game.h === host && Store.sameRoom(game) ? game : null;\r\n    }\r\n    function mine() { return Store.mine(key()); }\r\n    function watch() {\r\n        const value = LSPlayer.getLocal(\"@tw\");\r\n        return typeof value === \"number\" ? value : 0;\r\n    }\r\n    function setWatch(host) { LSPlayer.setLocal(\"@tw\", host); }\r\n    function clearWatch() { LSPlayer.deleteLocal(\"@tw\"); }\r\n    function cacheOf() { return lsObj(LSPlayer.getLocal(\"@tc\")); }\r\n    function saveCache(game) { if (game) LSPlayer.setLocal(\"@tc\", game); }\r\n    function dealerMem() { return lsObj(LSPlayer.getLocal(\"@tdealer\")); }\r\n    function setDealer(n, d) { LSPlayer.setLocal(\"@tdealer\", { n: n, d: d }); }\r\n    function clearDealer() { LSPlayer.deleteLocal(\"@tdealer\"); }\r\n    function answers() { return lsObj(LSPlayer.getLocal(\"@tcol\")) || {}; }\r\n    function saveAnswers(value) { LSPlayer.setLocal(\"@tcol\", value); }\r\n    function clearAnswers() { LSPlayer.deleteLocal(\"@tcol\"); }\r\n    function seen() { return lsObj(LSPlayer.getLocal(\"@tv\")) || { ver: 0, at: 0, left: 0 }; }\r\n    function markSeen(game) {\r\n        if (!game) return;\r\n        const cur = seen();\r\n        if (cur.ver === game.ver) return;\r\n        LSPlayer.setLocal(\"@tv\", { ver: game.ver || 0, at: LSEvent.time, left: Number(game.left) || 0 });\r\n    }\r\n    function live() {\r\n        const mineGame = mine();\r\n        if (mineGame && Store.sameRoom(mineGame)) {\r\n            if (mineGame.r === \"h\") return mineGame;\r\n            if (mineGame.r === \"g\") {\r\n                const host = hostOf(mineGame.h);\r\n                if (host) return host;\r\n                return cacheOf();\r\n            }\r\n        }\r\n        const host = watch();\r\n        return host ? hostOf(host) : null;\r\n    }\r\n    function extras(from, into) {\r\n        if (!from) return into;\r\n        for (const name in from) {\r\n            if (!HOST_KEYS[name]) into[name] = from[name];\r\n        }\r\n        return into;\r\n    }\r\n    function pack(game) {\r\n        const packed = {\r\n            v: 1, rm: game.rm || Room.id(), r: \"h\", h: game.h || 0,\r\n            p: (game.p || []).slice(), rd: (game.rd || []).slice(), o: (game.o || []).slice(),\r\n            s: game.s || \"w\", ph: game.ph || \"\", t: game.t || 0, left: Number(game.left) || 0,\r\n            w: Array.isArray(game.w) ? game.w.slice() : [], e: game.e || \"\",\r\n            n: game.n || 1, ver: game.ver || 1, g: copy(game.g) || {},\r\n            col: game.col ? copy(game.col) : null,\r\n        };\r\n        return extras(game, packed);\r\n    }\r\n    function saveHost(game) {\r\n        game.ver = (game.ver || 0) + 1;\r\n        const packed = pack(game);\r\n        Store.save(key(), packed);\r\n        saveCache(packed);\r\n        markSeen(packed);\r\n        return packed;\r\n    }\r\n    function saveGuest(host, ready, n, cache) {\r\n        Store.save(key(), { v: 1, rm: Room.id(), r: \"g\", h: host, rd: ready ? 1 : 0, n: n || 1, c: cache || null });\r\n        if (cache) saveCache(cache);\r\n    }\r\n    function fresh(host) {\r\n        return { v: 1, rm: Room.id(), r: \"h\", h: host, p: [host], rd: [0], o: [0], s: \"w\", ph: \"\", t: 0, left: 0, w: [], e: \"\", n: 1, ver: 0, g: {}, col: null };\r\n    }\r\n    function seatOf(game, member) {\r\n        const p = game && game.p || [];\r\n        for (let i = 0; i < p.length; i++) if (p[i] === member) return i;\r\n        return -1;\r\n    }\r\n    function active(game) {\r\n        const out = [];\r\n        const p = game.p || [];\r\n        for (let i = 0; i < p.length; i++) if (!(game.o && game.o[i])) out.push(p[i]);\r\n        return out;\r\n    }\r\n    function nextSeat(game, from) {\r\n        const p = game.p || [];\r\n        if (!p.length) return 0;\r\n        let at = seatOf(game, from);\r\n        for (let i = 1; i <= p.length; i++) {\r\n            const idx = (at + i + p.length) % p.length;\r\n            if (!(game.o && game.o[idx])) return p[idx];\r\n        }\r\n        return 0;\r\n    }\r\n    function infoOf(game) {\r\n        return {\r\n            players: (game.p || []).slice(),\r\n            out: (game.o || []).slice(),\r\n            host: game.h,\r\n            dealer: dealerId(),\r\n            n: game.n,\r\n            phase: game.ph || \"\",\r\n            seat: function (member) { return seatOf(game, member); },\r\n        };\r\n    }\r\n    function dealerId() {\r\n        const mem = dealerMem();\r\n        const game = live();\r\n        if (!mem || !game || mem.n !== game.n) return 0;\r\n        return mem.d || 0;\r\n    }\r\n    function turnMs(game) {\r\n        if (!cfg) return 0;\r\n        if (typeof cfg.turnMs === \"function\") return Math.max(0, Math.floor(Number(cfg.turnMs(game.g, infoOf(game))) || 0));\r\n        return Math.max(0, Math.floor(Number(cfg.turnMs) || 0));\r\n    }\r\n    function applyResult(game, played) {\r\n        if (!played || played.ok === false) return false;\r\n        if (played.state) game.g = cfg.read ? cfg.read(played.state) : played.state;\r\n        if (played.out && played.out.length) {\r\n            for (let i = 0; i < played.out.length; i++) {\r\n                const at = seatOf(game, played.out[i]);\r\n                if (at >= 0) game.o[at] = 1;\r\n            }\r\n        }\r\n        if (played.phase != null) game.ph = String(played.phase || \"\");\r\n        if (played.collect) openCollect(game, played.collect);\r\n        if (played.result) {\r\n            game.s = \"e\";\r\n            game.w = Array.isArray(played.result.winners) ? played.result.winners.slice() : [];\r\n            game.e = String(played.result.reason || \"\");\r\n            game.t = 0;\r\n            game.left = 0;\r\n            game.col = null;\r\n            clearAnswers();\r\n            if (cfg.sayEnd) Room.say(String(cfg.sayEnd(game, infoOf(game)) || \"\"));\r\n            return true;\r\n        }\r\n        if (played.next === 0) game.t = 0;\r\n        else if (played.next) game.t = played.next;\r\n        else game.t = nextSeat(game, game.t);\r\n        const wait = played.ms != null ? Math.max(0, Math.floor(Number(played.ms) || 0)) : turnMs(game);\r\n        game.left = wait;\r\n        LSPlayer.setLocal(\"@tdl\", wait ? LSEvent.time + wait : 0);\r\n        return true;\r\n    }\r\n    function openCollect(game, spec) {\r\n        const members = Array.isArray(spec.members) ? spec.members.slice() : active(game);\r\n        game.col = { k: String(spec.kind || spec.k || \"\"), m: members, d: [] };\r\n        game.t = 0;\r\n        const ms = Math.max(0, Math.floor(Number(spec.ms) || 0));\r\n        game.left = ms;\r\n        LSPlayer.setLocal(\"@tdl\", ms ? LSEvent.time + ms : 0);\r\n        saveAnswers({ n: game.n, k: game.col.k, a: {} });\r\n    }\r\n    function collector() {\r\n        const d = dealerId();\r\n        const game = live();\r\n        if (d) return d;\r\n        return game ? game.h : 0;\r\n    }\r\n    function listedAsGuest(member) {\r\n        const people = LSCharacter.list();\r\n        for (let i = 0; i < people.length; i++) {\r\n            const game = hostOf(people[i].member);\r\n            if (game && seatOf(game, member) > 0) return true;\r\n        }\r\n        return false;\r\n    }\r\n    function busy() {\r\n        const game = mine();\r\n        if (game && Store.sameRoom(game) && (game.r === \"h\" || game.r === \"g\")) return true;\r\n        return listedAsGuest(Room.me());\r\n    }\r\n    function allReady(game) {\r\n        if (!game || (game.p || []).length < minSeats()) return false;\r\n        for (let i = 0; i < game.p.length; i++) {\r\n            if (!game.rd[i]) return false;\r\n            if (Room.waiting(game.p[i])) return false;\r\n        }\r\n        return true;\r\n    }\r\n    function beginMatch(game, dealer) {\r\n        const players = game.p.slice();\r\n        game.s = \"p\";\r\n        game.ph = \"\";\r\n        game.w = [];\r\n        game.e = \"\";\r\n        game.o = players.map(function () { return 0; });\r\n        game.g = cfg.empty ? cfg.empty(players) : {};\r\n        if (cfg.read) game.g = cfg.read(game.g);\r\n        game.t = players[0] || 0;\r\n        game.col = null;\r\n        const pick = dealer || (typeof cfg.dealer === \"function\" ? cfg.dealer(players) : 0) || game.h;\r\n        setDealer(game.n, pick);\r\n        for (let i = 0; i < players.length; i++) {\r\n            if (players[i] !== Room.me()) Room.tell(players[i], { k: \"@tD\", n: game.n, d: pick });\r\n        }\r\n        const started = typeof cfg.begin === \"function\" ? cfg.begin(game.g, players, infoOf(game)) : null;\r\n        if (started) applyResult(game, started.ok === false ? { ok: true, state: game.g } : started);\r\n        else {\r\n            const wait = turnMs(game);\r\n            game.left = wait;\r\n            LSPlayer.setLocal(\"@tdl\", wait ? LSEvent.time + wait : 0);\r\n        }\r\n        saveHost(game);\r\n        if (cfg.sayStart) Room.say(String(cfg.sayStart(game, infoOf(game)) || \"\"));\r\n        else Room.say(Room.nameOf(game.h) + \" 开始了一场\" + title());\r\n    }\r\n    function applyPlay(member, action, ver) {\r\n        let game = mine();\r\n        if (!game || game.r !== \"h\" || game.s !== \"p\" || !Store.sameRoom(game)) return;\r\n        if (ver && game.ver !== ver) return;\r\n        if (game.col) return;\r\n        if (game.t !== member) return;\r\n        const at = seatOf(game, member);\r\n        if (at < 0 || (game.o && game.o[at])) return;\r\n        if (typeof cfg.play !== \"function\") return;\r\n        const played = cfg.play(copy(game.g), member, action, infoOf(game));\r\n        if (!played || played.ok === false) return;\r\n        game = pack(mine() || game);\r\n        applyResult(game, played);\r\n        saveHost(game);\r\n    }\r\n    function applySubmit(member, kind, answer, n) {\r\n        const game = live();\r\n        if (!game || game.s !== \"p\" || !game.col || game.col.k !== kind || game.n !== n) return;\r\n        if ((game.col.m || []).indexOf(member) < 0) return;\r\n        const box = answers();\r\n        if (box.n !== n || box.k !== kind) return;\r\n        if (box.a[member] != null) return;\r\n        box.a[member] = answer;\r\n        saveAnswers(box);\r\n        const host = mine();\r\n        if (host && host.r === \"h\" && host.col) {\r\n            if (host.col.d.indexOf(member) < 0) host.col.d.push(member);\r\n            saveHost(host);\r\n        }\r\n        maybeResolve();\r\n    }\r\n    function maybeResolve() {\r\n        const game = live();\r\n        if (!game || !game.col) return;\r\n        const box = answers();\r\n        const need = game.col.m || [];\r\n        let got = 0;\r\n        for (let i = 0; i < need.length; i++) if (box.a && box.a[need[i]] != null) got += 1;\r\n        const timed = game.left && seen().left && (LSEvent.time - seen().at >= seen().left);\r\n        if (got < need.length && !timed) return;\r\n        const who = collector();\r\n        if (who !== Room.me()) return;\r\n        if (typeof cfg.resolve !== \"function\") return;\r\n        const resolved = cfg.resolve(copy(game.g), game.col.k, copy(box.a || {}), infoOf(game));\r\n        if (who === game.h) {\r\n            const host = pack(mine() || game);\r\n            host.col = null;\r\n            clearAnswers();\r\n            if (resolved) applyResult(host, resolved.ok === false ? { ok: true, state: host.g } : resolved);\r\n            saveHost(host);\r\n            return;\r\n        }\r\n        Room.tell(game.h, { k: \"@tr\", n: game.n, kind: game.col.k, result: resolved || null });\r\n        clearAnswers();\r\n    }\r\n    function applyResolve(member, params) {\r\n        const game = mine();\r\n        if (!game || game.r !== \"h\" || !game.col) return;\r\n        if (member !== dealerId() || params.n !== game.n || params.kind !== game.col.k) return;\r\n        game.col = null;\r\n        clearAnswers();\r\n        if (params.result) applyResult(game, params.result.ok === false ? { ok: true, state: game.g } : params.result);\r\n        saveHost(game);\r\n    }\r\n    function defaultLeave(game, member) {\r\n        const at = seatOf(game, member);\r\n        if (at >= 0) game.o[at] = 1;\r\n        const left = active(game);\r\n        if (left.length < minSeats()) return { ok: true, state: game.g, result: { winners: left, reason: \"leave\" } };\r\n        if (game.t === member) return { ok: true, state: game.g, next: nextSeat(game, member) };\r\n        return { ok: true, state: game.g, next: game.t };\r\n    }\r\n    function dropMember(game, member) {\r\n        if (game.s === \"w\") {\r\n            const at = seatOf(game, member);\r\n            if (at > 0) {\r\n                game.p.splice(at, 1);\r\n                game.rd.splice(at, 1);\r\n                game.o.splice(at, 1);\r\n            }\r\n            return;\r\n        }\r\n        if (game.s !== \"p\") return;\r\n        if (dealerId() === member) {\r\n            const lost = typeof cfg.onDealerLost === \"function\" ? cfg.onDealerLost(copy(game.g), infoOf(game)) : null;\r\n            game.s = \"w\";\r\n            game.t = 0;\r\n            game.left = 0;\r\n            game.col = null;\r\n            game.n = (game.n || 1) + 1;\r\n            for (let i = 0; i < game.rd.length; i++) game.rd[i] = 0;\r\n            if (lost && lost.state) game.g = lost.state;\r\n            clearDealer();\r\n            return;\r\n        }\r\n        const played = typeof cfg.leave === \"function\" ? cfg.leave(copy(game.g), member, infoOf(game)) : defaultLeave(game, member);\r\n        applyResult(game, played || defaultLeave(game, member));\r\n    }\r\n    function hostTick() {\r\n        let game = mine();\r\n        if (!game || game.r !== \"h\" || !Store.sameRoom(game)) return;\r\n        game = pack(game);\r\n        let dirty = false;\r\n        if (game.s === \"w\") {\r\n            for (let i = game.p.length - 1; i >= 1; i--) {\r\n                const member = game.p[i];\r\n                if (Room.waiting(member)) continue;\r\n                if (!guestOf(member, Room.me())) {\r\n                    game.p.splice(i, 1);\r\n                    game.rd.splice(i, 1);\r\n                    game.o.splice(i, 1);\r\n                    dirty = true;\r\n                }\r\n            }\r\n            const people = LSCharacter.list();\r\n            for (let i = 0; i < people.length; i++) {\r\n                const member = people[i].member;\r\n                if (member === Room.me() || seatOf(game, member) >= 0) continue;\r\n                const guest = guestOf(member, Room.me());\r\n                if (!guest) continue;\r\n                if (game.p.length >= maxSeats()) continue;\r\n                game.p.push(member);\r\n                game.rd.push(guest.n === game.n && guest.rd ? 1 : 0);\r\n                game.o.push(0);\r\n                dirty = true;\r\n            }\r\n            for (let i = 1; i < game.p.length; i++) {\r\n                const guest = guestOf(game.p[i], Room.me());\r\n                const ready = guest && guest.n === game.n && guest.rd ? 1 : 0;\r\n                if (ready !== game.rd[i]) {\r\n                    game.rd[i] = ready;\r\n                    dirty = true;\r\n                }\r\n            }\r\n        } else if (game.s === \"p\") {\r\n            for (let i = 0; i < game.p.length; i++) {\r\n                const member = game.p[i];\r\n                if (game.o[i]) continue;\r\n                if (!Room.online(member)) {\r\n                    dropMember(game, member);\r\n                    dirty = true;\r\n                    break;\r\n                }\r\n                if (!Room.dataReady(member)) continue;\r\n                if (member !== Room.me() && !guestOf(member, Room.me())) {\r\n                    dropMember(game, member);\r\n                    dirty = true;\r\n                    break;\r\n                }\r\n            }\r\n            const deadline = Number(LSPlayer.getLocal(\"@tdl\") || 0);\r\n            if (deadline && LSEvent.time >= deadline) {\r\n                LSPlayer.setLocal(\"@tdl\", 0);\r\n                if (game.col) maybeResolve();\r\n                else if (typeof cfg.timeout === \"function\") {\r\n                    const timed = cfg.timeout(copy(game.g), game.t, infoOf(game));\r\n                    if (timed && timed.ok !== false) applyResult(game, timed);\r\n                    else applyResult(game, { ok: true, state: game.g });\r\n                    dirty = true;\r\n                } else {\r\n                    applyResult(game, { ok: true, state: game.g });\r\n                    dirty = true;\r\n                }\r\n                game = pack(mine() || game);\r\n            } else if (deadline) {\r\n                const left = Math.max(0, deadline - LSEvent.time);\r\n                if (Math.abs(left - (game.left || 0)) > 400) {\r\n                    game.left = left;\r\n                    dirty = true;\r\n                }\r\n            }\r\n            if (game.col) {\r\n                const d = dealerId();\r\n                if (d && d !== Room.me() && (!Room.online(d) || (Room.dataReady(d) && !guestOf(d, Room.me()) && d !== game.h))) {\r\n                    dropMember(game, d);\r\n                    dirty = true;\r\n                }\r\n            }\r\n        }\r\n        if (dirty) saveHost(game);\r\n        game = mine();\r\n        if (game && game.r === \"h\" && game.s === \"w\" && allReady(game) && cfg.autoStart !== false) beginMatch(pack(game));\r\n        const host = mine();\r\n        if (host && host.r === \"h\" && host.s === \"p\") {\r\n            const mem = dealerMem();\r\n            if (!mem || mem.n !== host.n) {\r\n                const pick = (typeof cfg.dealer === \"function\" ? cfg.dealer(host.p) : 0) || host.h;\r\n                setDealer(host.n, pick);\r\n            }\r\n            for (let i = 0; i < host.p.length; i++) {\r\n                const member = host.p[i];\r\n                if (member === Room.me()) continue;\r\n                const guest = guestOf(member, Room.me());\r\n                if (guest && guest.dack === host.n) continue;\r\n                if (Gate.pass(\"d\" + member, host.n, 1000)) Room.tell(member, { k: \"@tD\", n: host.n, d: dealerId() || host.h });\r\n            }\r\n        }\r\n    }\r\n    function guestTick() {\r\n        const game = mine();\r\n        if (!game || game.r !== \"g\" || !Store.sameRoom(game)) return;\r\n        if (Room.waiting(game.h)) {\r\n            if (!Room.online(game.h) && game.c && game.c.s === \"e\") Store.clear(key());\r\n            return;\r\n        }\r\n        const host = hostOf(game.h);\r\n        if (!host) {\r\n            Store.clear(key());\r\n            clearDealer();\r\n            return;\r\n        }\r\n        if (seatOf(host, Room.me()) < 0 && host.s === \"w\") {\r\n            // 还没被收进座位，继续等。\r\n        } else if (seatOf(host, Room.me()) < 0 && host.s !== \"w\") {\r\n            Store.clear(key());\r\n            return;\r\n        }\r\n        saveCache(host);\r\n        markSeen(host);\r\n        const ready = host.s === \"w\" ? game.rd : 0;\r\n        const packed = JSON.stringify(host);\r\n        const before = game.c ? JSON.stringify(game.c) : \"\";\r\n        const mem = dealerMem();\r\n        const dack = mem && mem.n === host.n ? host.n : 0;\r\n        if (before === packed && game.n === host.n && game.dack === dack && !(host.s === \"w\" && game.rd && seatOf(host, Room.me()) >= 0 && !host.rd[seatOf(host, Room.me())])) return;\r\n        Store.save(key(), { v: 1, rm: Room.id(), r: \"g\", h: game.h, rd: ready ? 1 : 0, n: host.n, c: host, dack: dack });\r\n        if (host.col) maybeResolve();\r\n    }\r\n    function watchTick() {\r\n        if (busy()) return;\r\n        const host = watch();\r\n        if (!host) return;\r\n        if (hostOf(host)) return;\r\n        if (Room.waiting(host)) return;\r\n        clearWatch();\r\n    }\r\n    const api = {\r\n        define(next) {\r\n            cfg = next || {};\r\n        },\r\n        key() {\r\n            return key();\r\n        },\r\n        onTick() {\r\n            if (!cfg || !key()) return;\r\n            Store.dropForeign(key());\r\n            hostTick();\r\n            guestTick();\r\n            watchTick();\r\n            const game = live();\r\n            if (game) markSeen(game);\r\n        },\r\n        onMessage(member, params) {\r\n            if (!cfg || !Room.fromHere() || !params || typeof params !== \"object\") return;\r\n            const k = params.k;\r\n            if (k === \"@tx\") {\r\n                const game = mine();\r\n                if (game && game.r === \"g\" && member === game.h) {\r\n                    Store.clear(key());\r\n                    clearDealer();\r\n                }\r\n                return;\r\n            }\r\n            if (k === \"@tD\") {\r\n                const game = mine();\r\n                if (!game || game.r !== \"g\" || member !== game.h) return;\r\n                setDealer(params.n, params.d);\r\n                Store.patch(key(), { dack: params.n });\r\n                return;\r\n            }\r\n            const host = mine();\r\n            if (!host || host.r !== \"h\") {\r\n                if (k === \"@ts\") applySubmit(member, String(params.kind || \"\"), params.a, params.n);\r\n                return;\r\n            }\r\n            if (k === \"@ta\") applyPlay(member, params.a, params.ver);\r\n            if (k === \"@ts\") applySubmit(member, String(params.kind || \"\"), params.a, params.n);\r\n            if (k === \"@tr\") applyResolve(member, params);\r\n            if (k === \"@tn\" && seatOf(host, member) >= 0) api.restart();\r\n            if (k === \"@te\" && seatOf(host, member) >= 0) api.finish();\r\n        },\r\n        onPlayerLeave(member) {\r\n            const game = mine();\r\n            if (!game || game.r !== \"h\" || !Store.sameRoom(game)) return;\r\n            if (seatOf(game, member) < 0) return;\r\n            const next = pack(game);\r\n            dropMember(next, member);\r\n            saveHost(next);\r\n        },\r\n        view() {\r\n            const tables = [];\r\n            const people = LSCharacter.list();\r\n            for (let i = 0; i < people.length; i++) {\r\n                const game = hostOf(people[i].member);\r\n                if (!game) continue;\r\n                tables.push({\r\n                    host: game.h,\r\n                    hostName: Room.nameOf(game.h),\r\n                    count: (game.p || []).length,\r\n                    max: maxSeats(),\r\n                    stage: game.s || \"w\",\r\n                    n: game.n || 1,\r\n                });\r\n            }\r\n            const game = live();\r\n            const mineGame = mine();\r\n            const watching = Boolean(game && !(mineGame && Store.sameRoom(mineGame) && (mineGame.r === \"h\" || mineGame.r === \"g\")));\r\n            const seats = [];\r\n            if (game) {\r\n                for (let i = 0; i < (game.p || []).length; i++) {\r\n                    const member = game.p[i];\r\n                    seats.push({\r\n                        member: member,\r\n                        name: Room.nameOf(member),\r\n                        ready: Boolean(game.rd && game.rd[i]),\r\n                        out: Boolean(game.o && game.o[i]),\r\n                        online: Room.online(member),\r\n                        turn: game.t === member,\r\n                    });\r\n                }\r\n            }\r\n            markSeen(game);\r\n            const clock = seen();\r\n            const left = clock.left ? Math.max(0, clock.left - (LSEvent.time - clock.at)) : 0;\r\n            const role = mineGame && Store.sameRoom(mineGame) ? mineGame.r : \"\";\r\n            const stage = game ? game.s : \"\";\r\n            const mySeat = game ? seatOf(game, Room.me()) : -1;\r\n            let readyOn = false;\r\n            if (role === \"h\" && game) readyOn = Boolean(game.rd && game.rd[0]);\r\n            if (role === \"g\" && mineGame) readyOn = Boolean(mineGame.rd);\r\n            const waitingOff = [];\r\n            if (game && game.s === \"p\") {\r\n                for (let i = 0; i < game.p.length; i++) {\r\n                    if (!(game.o && game.o[i]) && Room.waiting(game.p[i])) waitingOff.push(game.p[i]);\r\n                }\r\n            }\r\n            return {\r\n                tables: tables,\r\n                mine: role === \"h\" ? \"host\" : role === \"g\" ? \"guest\" : watching ? \"watch\" : \"\",\r\n                host: game ? game.h : 0,\r\n                seats: seats,\r\n                stage: stage,\r\n                phase: game ? game.ph || \"\" : \"\",\r\n                turn: game ? game.t || 0 : 0,\r\n                winners: game && Array.isArray(game.w) ? game.w.slice() : [],\r\n                reason: game ? game.e || \"\" : \"\",\r\n                left: left,\r\n                n: game ? game.n || 1 : 0,\r\n                state: game ? copy(game.g) : null,\r\n                collect: game && game.col ? { kind: game.col.k, members: (game.col.m || []).slice(), done: (game.col.d || []).slice() } : null,\r\n                watching: watching,\r\n                ready: readyOn,\r\n                waitingFor: waitingOff.length ? \"offline\" : \"\",\r\n                canCreate: !busy(),\r\n                canJoin: Boolean(watching && game && game.s === \"w\" && game.p.length < maxSeats() && game.h !== Room.me()),\r\n                canReady: Boolean((role === \"h\" || role === \"g\") && stage === \"w\"),\r\n                canAct: Boolean((role === \"h\" || role === \"g\") && stage === \"p\" && game && game.t === Room.me() && !game.col && mySeat >= 0 && !(game.o && game.o[mySeat]) && !waitingOff.length),\r\n                canSubmit: Boolean((role === \"h\" || role === \"g\") && game && game.col && (game.col.m || []).indexOf(Room.me()) >= 0 && (game.col.d || []).indexOf(Room.me()) < 0),\r\n                canRestart: Boolean((role === \"h\" || role === \"g\") && stage === \"e\"),\r\n                canFinish: Boolean(role === \"h\" || role === \"g\"),\r\n                canLeave: Boolean(role === \"g\" || watching),\r\n            };\r\n        },\r\n        create() {\r\n            if (!cfg) return \"busy\";\r\n            Store.dropForeign(key());\r\n            if (busy()) return \"busy\";\r\n            if (mine()) Store.clear(key());\r\n            saveHost(fresh(Room.me()));\r\n            clearWatch();\r\n            if (cfg.sayCreate) Room.say(String(cfg.sayCreate() || \"\"));\r\n            else Room.say(Room.myName() + \" 创建了一场\" + title());\r\n            return \"\";\r\n        },\r\n        watch(host) {\r\n            if (busy()) return \"busy\";\r\n            if (!hostOf(host)) return \"full\";\r\n            setWatch(host);\r\n            return \"\";\r\n        },\r\n        join(host) {\r\n            Store.dropForeign(key());\r\n            if (busy()) return \"busy\";\r\n            const target = host || watch();\r\n            if (!target || target === Room.me()) return \"watching\";\r\n            const game = hostOf(target);\r\n            if (!game || game.s !== \"w\") return \"full\";\r\n            if ((game.p || []).length >= maxSeats()) return \"full\";\r\n            if (mine()) Store.clear(key());\r\n            saveGuest(target, 0, game.n, game);\r\n            clearWatch();\r\n            return \"\";\r\n        },\r\n        ready() {\r\n            const game = mine();\r\n            const liveGame = live();\r\n            if (!game || !liveGame || liveGame.s !== \"w\") return \"busy\";\r\n            if (game.r === \"h\") {\r\n                const next = pack(game);\r\n                next.rd[0] = next.rd[0] ? 0 : 1;\r\n                saveHost(next);\r\n                if (allReady(mine()) && cfg.autoStart !== false) beginMatch(pack(mine()));\r\n                return \"\";\r\n            }\r\n            if (game.r === \"g\") {\r\n                saveGuest(game.h, game.rd ? 0 : 1, liveGame.n, liveGame);\r\n                return \"\";\r\n            }\r\n            return \"watching\";\r\n        },\r\n        start(opts) {\r\n            const game = mine();\r\n            if (!game || game.r !== \"h\" || game.s !== \"w\") return \"busy\";\r\n            if ((game.p || []).length < minSeats()) return \"full\";\r\n            beginMatch(pack(game), opts && opts.dealer);\r\n            return \"\";\r\n        },\r\n        act(action) {\r\n            const view = api.view();\r\n            if (view.watching) return \"watching\";\r\n            if (view.waitingFor) return \"offline\";\r\n            if (!view.canAct) return \"notTurn\";\r\n            const game = mine();\r\n            if (game && game.r === \"h\") {\r\n                applyPlay(Room.me(), action, 0);\r\n                return \"\";\r\n            }\r\n            if (game && game.r === \"g\") {\r\n                Room.tell(game.h, { k: \"@ta\", a: action, ver: live() ? live().ver : 0 });\r\n                return \"\";\r\n            }\r\n            return \"busy\";\r\n        },\r\n        collect(kind, members, ms) {\r\n            const game = mine();\r\n            if (!game || game.r !== \"h\" || game.s !== \"p\") return \"busy\";\r\n            const next = pack(game);\r\n            openCollect(next, { kind: kind, members: members, ms: ms });\r\n            saveHost(next);\r\n            return \"\";\r\n        },\r\n        submit(answer) {\r\n            const view = api.view();\r\n            if (!view.canSubmit) return \"busy\";\r\n            const game = live();\r\n            const who = collector();\r\n            applySubmit(Room.me(), game.col.k, answer, game.n);\r\n            if (who && who !== Room.me()) Room.tell(who, { k: \"@ts\", kind: game.col.k, a: answer, n: game.n });\r\n            const host = mine();\r\n            if (host && host.r === \"h\" && host.col && host.col.d.indexOf(Room.me()) < 0) {\r\n                host.col.d.push(Room.me());\r\n                saveHost(host);\r\n            }\r\n            return \"\";\r\n        },\r\n        restart() {\r\n            const game = mine();\r\n            const liveGame = live();\r\n            if (!liveGame || liveGame.s !== \"e\") return \"busy\";\r\n            if (game && game.r === \"h\") {\r\n                const next = pack(game);\r\n                next.s = \"w\";\r\n                next.t = 0;\r\n                next.left = 0;\r\n                next.w = [];\r\n                next.e = \"\";\r\n                next.ph = \"\";\r\n                next.col = null;\r\n                next.n = (next.n || 1) + 1;\r\n                next.g = cfg.empty ? cfg.empty(next.p) : {};\r\n                for (let i = 0; i < next.rd.length; i++) next.rd[i] = 0;\r\n                for (let i = 0; i < next.o.length; i++) next.o[i] = 0;\r\n                clearDealer();\r\n                clearAnswers();\r\n                saveHost(next);\r\n                return \"\";\r\n            }\r\n            if (game && game.r === \"g\") {\r\n                Room.tell(game.h, { k: \"@tn\" });\r\n                return \"\";\r\n            }\r\n            return \"watching\";\r\n        },\r\n        finish() {\r\n            const game = mine();\r\n            if (!game || !Store.sameRoom(game)) return \"busy\";\r\n            if (game.r === \"h\") {\r\n                const packed = pack(game);\r\n                if (cfg.sayFinish) Room.say(String(cfg.sayFinish() || \"\"));\r\n                else Room.say(Room.myName() + \" 结束了一场\" + title());\r\n                for (let i = 1; i < packed.p.length; i++) {\r\n                    if (Room.online(packed.p[i])) Room.tell(packed.p[i], { k: \"@tx\" });\r\n                }\r\n                Store.clear(key());\r\n                clearDealer();\r\n                clearAnswers();\r\n                return \"\";\r\n            }\r\n            if (game.r === \"g\") {\r\n                if (Room.online(game.h)) Room.tell(game.h, { k: \"@te\" });\r\n                Store.clear(key());\r\n                clearDealer();\r\n                return \"\";\r\n            }\r\n            return \"watching\";\r\n        },\r\n        leave() {\r\n            const game = mine();\r\n            if (game && game.r === \"g\") return api.finish();\r\n            if (watch()) {\r\n                clearWatch();\r\n                return \"\";\r\n            }\r\n            return \"busy\";\r\n        },\r\n        dealer() {\r\n            return dealerId();\r\n        },\r\n        isHost() {\r\n            const game = mine();\r\n            return Boolean(game && game.r === \"h\" && Store.sameRoom(game));\r\n        },\r\n        hostRecord() {\r\n            const game = mine();\r\n            return game && game.r === \"h\" ? pack(game) : null;\r\n        },\r\n        writeHost(game) {\r\n            if (!api.isHost() || !game) return false;\r\n            saveHost(pack(game));\r\n            return true;\r\n        },\r\n        seatOf(member) {\r\n            const game = live();\r\n            return game ? seatOf(game, member) : -1;\r\n        },\r\n    };\r\n    return lsFreeze(api);\r\n})();\r\n";
+
+var tableUiSource = "// table-ui@1：拼对局界面用的部件。依赖 table@1。\r\nconst TableUi = (function () {\r\n    function look(opts) {\r\n        return opts && typeof opts === \"object\" ? opts : {};\r\n    }\r\n    function stageText(stage, text) {\r\n        if (text && text[stage]) return text[stage];\r\n        if (stage === \"p\") return \"进行中\";\r\n        if (stage === \"e\") return \"已结束\";\r\n        return \"等人\";\r\n    }\r\n    const api = {\r\n        list(view, opts) {\r\n            const o = look(opts);\r\n            const rows = [];\r\n            const games = view && view.tables || [];\r\n            const selected = view && view.host || 0;\r\n            const max = Math.max(1, Math.floor(Number(o.max) || 4));\r\n            for (let i = 0; i < max; i++) {\r\n                const item = games[i];\r\n                const on = Boolean(item && item.host === selected);\r\n                const label = item\r\n                    ? ((on ? \"▶ \" : \"\") + item.hostName + \" · \" + item.count + \"/\" + item.max + \" · \" + stageText(item.stage, o.text))\r\n                    : (o.empty || \"空位\");\r\n                rows.push({\r\n                    type: \"button\",\r\n                    id: (o.prefix || \"list\") + i,\r\n                    label: label,\r\n                    hidden: !item && !o.keepEmpty,\r\n                    background: on ? (o.on || \"#2a2114\") : (o.off || \"\"),\r\n                    color: o.color || \"\",\r\n                });\r\n            }\r\n            return { type: \"col\", gap: o.gap == null ? 6 : o.gap, children: rows };\r\n        },\r\n        seats(view, opts) {\r\n            const o = look(opts);\r\n            const rows = [];\r\n            const seats = view && view.seats || [];\r\n            for (let i = 0; i < seats.length; i++) {\r\n                const seat = seats[i];\r\n                let tag = seat.ready ? (o.ready || \"已准备\") : (o.wait || \"未准备\");\r\n                if (view.stage === \"p\") tag = seat.out ? (o.out || \"出局\") : (seat.turn ? (o.turn || \"行动\") : \"\");\r\n                if (!seat.online) tag = o.offline || \"掉线\";\r\n                rows.push({\r\n                    type: \"text\",\r\n                    id: (o.prefix || \"seat\") + i,\r\n                    text: seat.name + (tag ? \" · \" + tag : \"\"),\r\n                    color: seat.turn ? (o.turnColor || \"#e7b15a\") : (o.color || \"\"),\r\n                });\r\n            }\r\n            if (!rows.length) rows.push({ type: \"text\", id: (o.prefix || \"seat\") + \"0\", text: o.empty || \"还没有人入座\" });\r\n            return { type: \"col\", gap: o.gap == null ? 4 : o.gap, children: rows };\r\n        },\r\n        status(text, opts) {\r\n            const o = look(opts);\r\n            return { type: \"text\", id: o.id || \"status\", text: String(text || \"\"), color: o.color || \"\" };\r\n        },\r\n        buttons(view, opts) {\r\n            const o = look(opts);\r\n            const text = o.text || {};\r\n            return {\r\n                type: \"row\",\r\n                gap: o.gap == null ? 6 : o.gap,\r\n                children: [\r\n                    { type: \"button\", id: \"join\", label: text.join || \"加入\", hidden: !(view && view.canJoin) },\r\n                    { type: \"button\", id: \"ready\", label: view && view.ready ? (text.unready || \"取消准备\") : (text.ready || \"准备\"), hidden: !(view && view.canReady) },\r\n                    { type: \"button\", id: \"restart\", label: text.restart || \"重新开始\", hidden: !(view && view.canRestart) },\r\n                    { type: \"button\", id: \"finish\", label: text.finish || \"结束游戏\", hidden: !(view && view.canFinish) },\r\n                    { type: \"button\", id: \"leave\", label: text.close || \"关闭\", hidden: Boolean(view && view.stage === \"p\" && !view.watching) },\r\n                ],\r\n            };\r\n        },\r\n        handle(id) {\r\n            if (!id) return false;\r\n            if (id === \"leave\" || id === \"close\") return \"close\";\r\n            if (id === \"create\") return Table.create();\r\n            if (id.indexOf(\"list\") === 0) {\r\n                const view = Table.view();\r\n                const item = view.tables[Number(id.slice(4))];\r\n                if (item) return Table.watch(item.host);\r\n                return \"full\";\r\n            }\r\n            if (id === \"join\") return Table.join();\r\n            if (id === \"ready\") return Table.ready();\r\n            if (id === \"restart\") return Table.restart();\r\n            if (id === \"finish\") return Table.finish();\r\n            return false;\r\n        },\r\n    };\r\n    return lsFreeze(api);\r\n})();\r\n";
+
+var partySource = "// party@1：一个大厅、可交接的房主、轮次和限时阶段。依赖 core@1。\r\nconst Party = (function () {\r\n    let cfg = null;\r\n    function key() { return cfg && cfg.key ? String(cfg.key) : \"\"; }\r\n    function hostKey() { return cfg && cfg.hostKey ? String(cfg.hostKey) : key() + \"h\"; }\r\n    function maxPlay() { return Math.max(2, Math.floor(Number(cfg && cfg.maxPlayers) || 16)); }\r\n    function minPlay() { return Math.max(2, Math.floor(Number(cfg && cfg.minPlayers) || 2)); }\r\n    function rounds() {\r\n        if (cfg && typeof cfg.rounds === \"function\") return Math.max(1, Math.floor(Number(cfg.rounds()) || 1));\r\n        return Math.max(1, Math.floor(Number(cfg && cfg.rounds) || 1));\r\n    }\r\n    function countMs() {\r\n        if (cfg && typeof cfg.countMs === \"function\") return Math.max(0, Math.floor(Number(cfg.countMs()) || 0));\r\n        return Math.max(0, Math.floor(Number(cfg && cfg.countMs) || 10000));\r\n    }\r\n    function rankMs() {\r\n        if (cfg && typeof cfg.rankMs === \"function\") return Math.max(0, Math.floor(Number(cfg.rankMs()) || 0));\r\n        return Math.max(0, Math.floor(Number(cfg && cfg.rankMs) || 10000));\r\n    }\r\n    function copy(value) {\r\n        return value && typeof value === \"object\" ? JSON.parse(JSON.stringify(value)) : value;\r\n    }\r\n    function mine() { return Store.mine(key()); }\r\n    function host() {\r\n        const id = hostId();\r\n        if (!id) return null;\r\n        const game = id === Room.me() ? Store.mine(hostKey()) : Store.of(id, hostKey());\r\n        return game && Store.sameRoom(game) ? game : game;\r\n    }\r\n    function saveHost(game) {\r\n        game.rm = game.rm || Room.id();\r\n        game.ver = (game.ver || 0) + 1;\r\n        Store.save(hostKey(), game);\r\n        LSPlayer.setLocal(\"@psnap\", game);\r\n        markSeen(game);\r\n    }\r\n    function seen() { return lsObj(LSPlayer.getLocal(\"@pv\")) || { ver: 0, at: 0, left: 0, cLeft: 0 }; }\r\n    function markSeen(game) {\r\n        if (!game) return;\r\n        const cur = seen();\r\n        if (cur.ver === game.ver) return;\r\n        LSPlayer.setLocal(\"@pv\", { ver: game.ver || 0, at: LSEvent.time, left: Number(game.left) || 0, cLeft: Number(game.cLeft) || 0 });\r\n    }\r\n    function members() {\r\n        const list = [];\r\n        const people = LSCharacter.list();\r\n        for (let i = 0; i < people.length; i++) {\r\n            const member = people[i].member;\r\n            if (!Room.online(member) || !Room.dataReady(member)) continue;\r\n            const data = Store.of(member, key());\r\n            if (data && data.j) list.push(member);\r\n        }\r\n        return list;\r\n    }\r\n    function hostId() {\r\n        const list = members();\r\n        let host = 0;\r\n        for (let i = 0; i < list.length; i++) if (!host || list[i] < host) host = list[i];\r\n        return host;\r\n    }\r\n    function nextHost(except) {\r\n        const list = members();\r\n        let host = 0;\r\n        for (let i = 0; i < list.length; i++) {\r\n            if (list[i] === except) continue;\r\n            if (!host || list[i] < host) host = list[i];\r\n        }\r\n        return host;\r\n    }\r\n    function amHost() { return hostId() === Room.me() && Boolean(mine() && mine().j); }\r\n    function seated() {\r\n        const data = mine();\r\n        return Boolean(data && data.j);\r\n    }\r\n    function emptyHost() {\r\n        const base = { v: 1, rm: Room.id(), s: \"l\", r: 1, i: 0, n: 0, d: 0, left: 0, cLeft: 0, p: [], o: [], sc: [], ph: \"\", x: {}, ver: 0 };\r\n        if (cfg && typeof cfg.empty === \"function\") {\r\n            const extra = cfg.empty() || {};\r\n            base.x = extra;\r\n        }\r\n        return base;\r\n    }\r\n    function readyCount(list) {\r\n        let ready = 0;\r\n        for (let i = 0; i < list.length; i++) {\r\n            const data = Store.of(list[i], key());\r\n            if (data && data.rd) ready += 1;\r\n        }\r\n        return ready;\r\n    }\r\n    function readyMembers(list) {\r\n        const out = [];\r\n        for (let i = 0; i < list.length; i++) {\r\n            const data = Store.of(list[i], key());\r\n            if (data && data.rd) out.push(list[i]);\r\n        }\r\n        return out;\r\n    }\r\n    function startGame(players) {\r\n        if (players.length < minPlay()) return;\r\n        const order = players.slice(0, maxPlay());\r\n        const scores = order.map(function () { return 0; });\r\n        const game = emptyHost();\r\n        game.s = \"p\";\r\n        game.r = 1;\r\n        game.i = 0;\r\n        game.p = order;\r\n        game.o = order.slice();\r\n        game.sc = scores;\r\n        game.n = 1;\r\n        beginTurn(game);\r\n    }\r\n    function beginTurn(game) {\r\n        game.s = \"p\";\r\n        game.d = (game.o || [])[game.i] || 0;\r\n        game.n = (game.n || 0) + 1;\r\n        game.ph = \"\";\r\n        game.left = 0;\r\n        game.cLeft = 0;\r\n        let started = null;\r\n        if (cfg && typeof cfg.turnStart === \"function\") started = cfg.turnStart(copy(game));\r\n        if (started && typeof started === \"object\") {\r\n            if (started.ph != null) game.ph = String(started.ph || \"\");\r\n            if (started.x) {\r\n                if (!game.x || typeof game.x !== \"object\") game.x = {};\r\n                for (const name in started.x) game.x[name] = started.x[name];\r\n            }\r\n            if (started.ms != null) game.left = Math.max(0, Math.floor(Number(started.ms) || 0));\r\n        }\r\n        if (!game.left && cfg && typeof cfg.phaseMs === \"function\") game.left = Math.max(0, Math.floor(Number(cfg.phaseMs(game)) || 0));\r\n        LSPlayer.setLocal(\"@pdl\", game.left ? LSEvent.time + game.left : 0);\r\n        saveHost(game);\r\n    }\r\n    function endTurn(game) {\r\n        const order = game.o || [];\r\n        const nextIndex = (game.i || 0) + 1;\r\n        if (nextIndex < order.length) {\r\n            game.i = nextIndex;\r\n            beginTurn(game);\r\n            return;\r\n        }\r\n        if ((game.r || 1) >= rounds()) {\r\n            game.s = \"r\";\r\n            game.d = 0;\r\n            game.ph = \"rank\";\r\n            game.left = rankMs();\r\n            LSPlayer.setLocal(\"@pdl\", game.left ? LSEvent.time + game.left : 0);\r\n            saveHost(game);\r\n            if (cfg && typeof cfg.rankLine === \"function\") Room.say(String(cfg.rankLine(game) || \"\"));\r\n            return;\r\n        }\r\n        game.r = (game.r || 1) + 1;\r\n        game.i = 0;\r\n        beginTurn(game);\r\n    }\r\n    function backLobby() {\r\n        saveHost(emptyHost());\r\n        LSPlayer.setLocal(\"@pdl\", 0);\r\n    }\r\n    function dropPlayer(member) {\r\n        const game = host();\r\n        if (!game || game.s === \"l\") return;\r\n        const players = (game.p || []).slice();\r\n        const at = players.indexOf(member);\r\n        if (at < 0) return;\r\n        const order = (game.o || []).slice();\r\n        const scores = (game.sc || []).slice();\r\n        const orderAt = order.indexOf(member);\r\n        players.splice(at, 1);\r\n        scores.splice(at, 1);\r\n        if (orderAt >= 0) order.splice(orderAt, 1);\r\n        let index = game.i || 0;\r\n        if (orderAt >= 0 && orderAt < index) index -= 1;\r\n        if (players.length < minPlay()) {\r\n            backLobby();\r\n            return;\r\n        }\r\n        game.p = players;\r\n        game.o = order;\r\n        game.sc = scores;\r\n        game.i = Math.max(0, index);\r\n        if (cfg && typeof cfg.leave === \"function\") {\r\n            const next = cfg.leave(copy(game), member);\r\n            if (next && next.x) game.x = next.x;\r\n        }\r\n        if (game.d === member && game.s === \"p\") {\r\n            if (index >= order.length) {\r\n                if ((game.r || 1) >= rounds()) {\r\n                    game.s = \"r\";\r\n                    game.d = 0;\r\n                    game.left = rankMs();\r\n                    saveHost(game);\r\n                    return;\r\n                }\r\n                game.r = (game.r || 1) + 1;\r\n                game.i = 0;\r\n            } else game.i = index;\r\n            beginTurn(game);\r\n            return;\r\n        }\r\n        saveHost(game);\r\n    }\r\n    function dropGone(game) {\r\n        if (!game || game.s === \"l\") return;\r\n        const players = game.p || [];\r\n        for (let i = 0; i < players.length; i++) {\r\n            const member = players[i];\r\n            if (LSCharacter.online(member) && !LSCharacter.dataReady(member)) continue;\r\n            const data = Store.of(member, key());\r\n            if (Room.online(member) && Room.dataReady(member) && data && data.j) continue;\r\n            dropPlayer(member);\r\n            return;\r\n        }\r\n    }\r\n    function acceptJoin(game) {\r\n        if (!game || game.s !== \"p\") return;\r\n        const people = LSCharacter.list();\r\n        let dirty = false;\r\n        const players = (game.p || []).slice();\r\n        const order = (game.o || []).slice();\r\n        const scores = (game.sc || []).slice();\r\n        for (let i = 0; i < people.length; i++) {\r\n            const member = people[i].member;\r\n            const data = Store.of(member, key());\r\n            if (!data || !data.j) continue;\r\n            if (players.indexOf(member) >= 0) continue;\r\n            if (players.length >= maxPlay()) continue;\r\n            players.push(member);\r\n            order.push(member);\r\n            scores.push(0);\r\n            dirty = true;\r\n        }\r\n        if (!dirty) return;\r\n        game.p = players;\r\n        game.o = order;\r\n        game.sc = scores;\r\n        saveHost(game);\r\n    }\r\n    function lobbyTick(game, list) {\r\n        const ready = readyCount(list);\r\n        if (list.length < minPlay()) {\r\n            if (game.cLeft) {\r\n                game.cLeft = 0;\r\n                saveHost(game);\r\n            }\r\n            return;\r\n        }\r\n        if (ready === list.length) {\r\n            startGame(list);\r\n            return;\r\n        }\r\n        if (ready > list.length / 2) {\r\n            if (!game.cLeft) {\r\n                game.cLeft = countMs();\r\n                LSPlayer.setLocal(\"@pcd\", LSEvent.time + game.cLeft);\r\n                saveHost(game);\r\n            } else if (LSEvent.time >= Number(LSPlayer.getLocal(\"@pcd\") || 0)) startGame(readyMembers(list));\r\n            return;\r\n        }\r\n        if (game.cLeft) {\r\n            game.cLeft = 0;\r\n            LSPlayer.setLocal(\"@pcd\", 0);\r\n            saveHost(game);\r\n        }\r\n    }\r\n    function hostTick() {\r\n        if (!amHost()) return;\r\n        let game = Store.mine(hostKey());\r\n        const list = members();\r\n        if (!game) {\r\n            const snap = lsObj(LSPlayer.getLocal(\"@psnap\"));\r\n            if (snap && snap.s) {\r\n                saveHost(snap);\r\n                if (snap.s !== \"l\") dropGone(snap);\r\n                return;\r\n            }\r\n            saveHost(emptyHost());\r\n            return;\r\n        }\r\n        if (game.s === \"l\") {\r\n            lobbyTick(game, list);\r\n            return;\r\n        }\r\n        dropGone(game);\r\n        game = Store.mine(hostKey()) || game;\r\n        if (game.s === \"p\") acceptJoin(game);\r\n        game = Store.mine(hostKey()) || game;\r\n        const deadline = Number(LSPlayer.getLocal(\"@pdl\") || 0);\r\n        if (game.s === \"p\" && cfg && typeof cfg.tick === \"function\") {\r\n            const acted = cfg.tick(copy(game));\r\n            if (acted === \"endTurn\" || (acted && acted.endTurn)) {\r\n                endTurn(Store.mine(hostKey()) || game);\r\n                return;\r\n            }\r\n            if (acted === \"rank\") {\r\n                game = Store.mine(hostKey()) || game;\r\n                game.s = \"r\";\r\n                game.left = rankMs();\r\n                saveHost(game);\r\n                return;\r\n            }\r\n            if (acted && typeof acted === \"object\") {\r\n                game = Store.mine(hostKey()) || game;\r\n                if (acted.ph != null) game.ph = String(acted.ph || \"\");\r\n                if (acted.x) game.x = acted.x;\r\n                if (acted.ms != null) {\r\n                    game.left = Math.max(0, Math.floor(Number(acted.ms) || 0));\r\n                    LSPlayer.setLocal(\"@pdl\", game.left ? LSEvent.time + game.left : 0);\r\n                }\r\n                if (acted.d != null) game.d = acted.d;\r\n                saveHost(game);\r\n            }\r\n        }\r\n        game = Store.mine(hostKey()) || game;\r\n        if (deadline && LSEvent.time >= deadline) {\r\n            LSPlayer.setLocal(\"@pdl\", 0);\r\n            if (game.s === \"r\") {\r\n                backLobby();\r\n                return;\r\n            }\r\n            if (game.s === \"p\" && cfg && typeof cfg.phaseEnd === \"function\") {\r\n                const ended = cfg.phaseEnd(copy(game));\r\n                if (ended === \"endTurn\" || (ended && ended.endTurn)) {\r\n                    endTurn(game);\r\n                    return;\r\n                }\r\n                if (ended && typeof ended === \"object\") {\r\n                    if (ended.ph != null) game.ph = String(ended.ph || \"\");\r\n                    if (ended.x) game.x = ended.x;\r\n                    if (ended.ms != null) {\r\n                        game.left = Math.max(0, Math.floor(Number(ended.ms) || 0));\r\n                        LSPlayer.setLocal(\"@pdl\", game.left ? LSEvent.time + game.left : 0);\r\n                    }\r\n                    saveHost(game);\r\n                    return;\r\n                }\r\n                return;\r\n            }\r\n            if (game.s === \"p\") endTurn(game);\r\n        } else if (deadline && game.s !== \"l\") {\r\n            const left = Math.max(0, deadline - LSEvent.time);\r\n            if (Math.abs(left - (game.left || 0)) > 400) {\r\n                game.left = left;\r\n                saveHost(game);\r\n            }\r\n        }\r\n    }\r\n    function adopt() {\r\n        if (!amHost() || Store.mine(hostKey())) return;\r\n        const snap = lsObj(LSPlayer.getLocal(\"@psnap\"));\r\n        if (!snap || !snap.s) return;\r\n        saveHost(snap);\r\n        if (snap.s !== \"l\") dropGone(snap);\r\n    }\r\n    const api = {\r\n        define(next) { cfg = next || {}; },\r\n        onTick() {\r\n            if (!cfg || !key()) return;\r\n            if (!seated() && !LSUi.shown(cfg.ui || key())) {\r\n                const game = host();\r\n                if (game) LSPlayer.setLocal(\"@psnap\", game);\r\n                return;\r\n            }\r\n            adopt();\r\n            const game = host();\r\n            if (game) {\r\n                LSPlayer.setLocal(\"@psnap\", game);\r\n                markSeen(game);\r\n            }\r\n            hostTick();\r\n        },\r\n        onMessage(member, params) {\r\n            if (!cfg || !Room.fromHere() || !params || typeof params !== \"object\") return;\r\n            if (params.k === \"@pH\") {\r\n                if (!params.g || typeof params.g !== \"object\") return;\r\n                if (nextHost(member) !== Room.me() && hostId() !== Room.me()) return;\r\n                saveHost(params.g);\r\n                if (params.g.s && params.g.s !== \"l\") dropPlayer(member);\r\n                return;\r\n            }\r\n            if (params.k === \"@px\") {\r\n                if (amHost()) dropPlayer(member);\r\n                return;\r\n            }\r\n            if (cfg && typeof cfg.message === \"function\") cfg.message(member, params);\r\n        },\r\n        onPlayerLeave(member) {\r\n            if (!amHost()) return;\r\n            dropPlayer(member);\r\n        },\r\n        view() {\r\n            const game = host() || emptyHost();\r\n            markSeen(game);\r\n            const clock = seen();\r\n            const left = clock.left ? Math.max(0, clock.left - (LSEvent.time - clock.at)) : 0;\r\n            const cLeft = clock.cLeft ? Math.max(0, clock.cLeft - (LSEvent.time - clock.at)) : 0;\r\n            const lobby = members();\r\n            const data = mine() || {};\r\n            return {\r\n                joined: seated(),\r\n                host: hostId(),\r\n                amHost: amHost(),\r\n                stage: game.s || \"l\",\r\n                phase: game.ph || \"\",\r\n                round: game.r || 1,\r\n                rounds: rounds(),\r\n                turn: game.n || 0,\r\n                actor: game.d || 0,\r\n                index: game.i || 0,\r\n                players: (game.s === \"l\" ? lobby : game.p || []).slice(),\r\n                order: (game.o || []).slice(),\r\n                scores: (game.sc || []).slice(),\r\n                lobby: lobby,\r\n                ready: Boolean(data.rd),\r\n                readyCount: readyCount(lobby),\r\n                left: left,\r\n                countLeft: game.s === \"l\" ? cLeft : 0,\r\n                state: copy(game.x) || {},\r\n                me: data,\r\n                canJoin: !seated(),\r\n                canReady: seated() && game.s === \"l\",\r\n                canLeave: seated(),\r\n            };\r\n        },\r\n        join() {\r\n            if (seated()) return \"busy\";\r\n            const game = host();\r\n            if (game && game.s === \"p\" && (game.p || []).indexOf(Room.me()) < 0 && (game.p || []).length >= maxPlay()) return \"full\";\r\n            Store.save(key(), { j: 1, rd: 0 });\r\n            return \"\";\r\n        },\r\n        leave() {\r\n            const game = host();\r\n            const me = Room.me();\r\n            if (amHost()) {\r\n                const next = nextHost(me);\r\n                if (next && game) Room.tell(next, { k: \"@pH\", g: game });\r\n                Store.clear(hostKey());\r\n            } else if (game && game.s !== \"l\") {\r\n                const id = hostId();\r\n                if (id) Room.tell(id, { k: \"@px\" });\r\n            }\r\n            Store.clear(key());\r\n            return \"\";\r\n        },\r\n        ready() {\r\n            if (!seated()) return \"busy\";\r\n            const game = host();\r\n            if (game && game.s !== \"l\") return \"busy\";\r\n            const data = mine() || { j: 1, rd: 0 };\r\n            data.j = 1;\r\n            data.rd = data.rd ? 0 : 1;\r\n            Store.save(key(), data);\r\n            return \"\";\r\n        },\r\n        patch(fields) {\r\n            const data = mine() || { j: 1, rd: 0 };\r\n            for (const name in fields) data[name] = fields[name];\r\n            Store.save(key(), data);\r\n        },\r\n        patchHost(fields) {\r\n            if (!amHost()) return false;\r\n            const game = Store.mine(hostKey());\r\n            if (!game) return false;\r\n            if (!game.x || typeof game.x !== \"object\") game.x = {};\r\n            for (const name in fields) game.x[name] = fields[name];\r\n            saveHost(game);\r\n            return true;\r\n        },\r\n        setScore(member, score) {\r\n            if (!amHost()) return false;\r\n            const game = Store.mine(hostKey());\r\n            if (!game) return false;\r\n            const at = (game.p || []).indexOf(member);\r\n            if (at < 0) return false;\r\n            game.sc[at] = score;\r\n            saveHost(game);\r\n            return true;\r\n        },\r\n        addScore(member, delta) {\r\n            if (!amHost()) return false;\r\n            const game = Store.mine(hostKey());\r\n            if (!game) return false;\r\n            const at = (game.p || []).indexOf(member);\r\n            if (at < 0) return false;\r\n            game.sc[at] = (game.sc[at] || 0) + delta;\r\n            saveHost(game);\r\n            return true;\r\n        },\r\n        endTurn() {\r\n            if (!amHost()) return false;\r\n            const game = Store.mine(hostKey());\r\n            if (!game || game.s !== \"p\") return false;\r\n            endTurn(game);\r\n            return true;\r\n        },\r\n        hostState() {\r\n            return amHost() ? Store.mine(hostKey()) : host();\r\n        },\r\n        saveHost(game) {\r\n            if (!amHost() || !game) return false;\r\n            saveHost(game);\r\n            return true;\r\n        },\r\n        tellHost(params) {\r\n            const id = hostId();\r\n            if (!id) return false;\r\n            if (id === Room.me()) {\r\n                api.onMessage(Room.me(), params);\r\n                return true;\r\n            }\r\n            return Room.tell(id, params);\r\n        },\r\n    };\r\n    return lsFreeze(api);\r\n})();\r\n";
+
+var deckSource = "// deck@1：发暗牌。host 由本局发牌人发，sealed 用可交换加密。依赖 table@1。\r\n// 私有状态整份存成一个 JSON 字符串，避开宿主对数组和对象每层 32 项的限制。\r\nconst Cards = (function () {\r\n    let cfg = { secret: \"host\", know: [] };\r\n    function secret() { return cfg.secret === \"sealed\" ? \"sealed\" : \"host\"; }\r\n    function tableKey() { return Table.key ? Table.key() : \"\"; }\r\n    function pubKey() { return tableKey() + \"c\"; }\r\n    function readText(key) {\r\n        const text = LSPlayer.getLocal(key);\r\n        if (typeof text !== \"string\" || !text) return null;\r\n        try {\r\n            return JSON.parse(text);\r\n        } catch (err) {\r\n            return null;\r\n        }\r\n    }\r\n    function priv() { return lsObj(readText(\"@dk\")) || {}; }\r\n    function savePriv(value) { return LSPlayer.setLocal(\"@dk\", JSON.stringify(value || {})); }\r\n    function deckPts() { const list = readText(\"@dd\"); return Array.isArray(list) ? list : null; }\r\n    function saveDeckPts(list) { LSPlayer.setLocal(\"@dd\", JSON.stringify(list)); }\r\n    function pubOf(member) { return Store.of(member, pubKey()) || {}; }\r\n    function savePub(fields) {\r\n        const cur = Store.mine(pubKey()) || {};\r\n        const next = { rm: Room.id(), n: cur.n || 0, c: cur.c || 0, p: cur.p || [], ok: cur.ok || 0 };\r\n        for (const name in fields) next[name] = fields[name];\r\n        Store.save(pubKey(), next);\r\n    }\r\n    function view() { return Table.view(); }\r\n    function seats() {\r\n        const list = view() && view().seats || [];\r\n        const out = [];\r\n        for (let i = 0; i < list.length; i++) if (!list[i].out) out.push(list[i].member);\r\n        return out;\r\n    }\r\n    function matchN() { const v = view(); return v ? v.n || 0 : 0; }\r\n    function playing() { const v = view(); return Boolean(v && v.stage === \"p\"); }\r\n    function amDealer() {\r\n        if (secret() !== \"host\") return false;\r\n        const d = Table.dealer();\r\n        return Boolean(d && d === Room.me());\r\n    }\r\n    function hostRec() {\r\n        const v = view();\r\n        if (!v || !v.host) return null;\r\n        return Store.of(v.host, tableKey());\r\n    }\r\n    function forMatch(value) {\r\n        return value && typeof value === \"object\" && value.n === matchN() ? value : null;\r\n    }\r\n    function spec() {\r\n        const rec = hostRec();\r\n        const deal = rec && forMatch(rec.deal);\r\n        if (!deal) return null;\r\n        let deck = [];\r\n        try {\r\n            deck = JSON.parse(String(deal.d || \"[]\"));\r\n        } catch (err) {\r\n            deck = [];\r\n        }\r\n        return { n: deal.n, deck: Array.isArray(deck) ? deck.map(String) : [], hands: deal.hands || 0, rest: deal.rest || 0 };\r\n    }\r\n    function hostWrite(fields) {\r\n        if (!Table.isHost()) return false;\r\n        const rec = Table.hostRecord();\r\n        if (!rec) return false;\r\n        for (const name in fields) rec[name] = fields[name];\r\n        return Table.writeHost(rec);\r\n    }\r\n    function reportCheat(member) {\r\n        if (Table.isHost()) hostWrite({ dx: { n: matchN(), m: member } });\r\n        else if (view().host) Room.tell(view().host, { k: \"@dx\", n: matchN(), m: member });\r\n    }\r\n    function dropKeys(box) {\r\n        if (!box || box.mode !== \"sealed\") return;\r\n        if (box.key) LSCrypto.drop(box.key);\r\n        const keys = box.cardKeys || [];\r\n        for (let i = 0; i < keys.length; i++) LSCrypto.drop(keys[i]);\r\n    }\r\n    function clearAll() {\r\n        dropKeys(priv());\r\n        LSPlayer.deleteLocal(\"@dk\");\r\n        LSPlayer.deleteLocal(\"@dd\");\r\n        LSPlayer.deleteBigData(\"@dp\");\r\n        LSPlayer.deleteBigData(\"@dg\");\r\n        Store.clear(pubKey());\r\n    }\r\n\r\n    // ---- host：本局发牌人持有全部牌 ----\r\n    function dealHost(plan) {\r\n        const players = seats();\r\n        if (!players.length) return;\r\n        const deck = Rand.shuffle(plan.deck.slice()) || plan.deck.slice();\r\n        const hands = Math.max(0, Math.floor(Number(plan.hands) || 0));\r\n        const restN = Math.max(0, Math.floor(Number(plan.rest) || 0));\r\n        const dealt = {};\r\n        let at = 0;\r\n        for (let i = 0; i < players.length; i++) {\r\n            dealt[players[i]] = deck.slice(at, at + hands);\r\n            at += hands;\r\n        }\r\n        const n = matchN();\r\n        const mine = (dealt[Room.me()] || []).slice();\r\n        savePriv({ n: n, mode: \"host\", all: dealt, rest: deck.slice(at, at + restN), mine: mine, ack: {}, allies: null, cheat: null, shown: {} });\r\n        savePub({ n: n, c: mine.length, p: [], ok: 0 });\r\n        for (let i = 0; i < players.length; i++) {\r\n            if (players[i] !== Room.me()) Room.tell(players[i], { k: \"@dh\", n: n, cards: dealt[players[i]] || [] });\r\n        }\r\n        if (cfg.know.length) sendKnow(dealt, n);\r\n        markReadyHost();\r\n    }\r\n    function sendKnow(dealt, n) {\r\n        const groups = {};\r\n        for (const member in dealt) {\r\n            const card = (dealt[member] || [])[0];\r\n            if (!card || cfg.know.indexOf(card) < 0) continue;\r\n            if (!groups[card]) groups[card] = [];\r\n            groups[card].push(Number(member));\r\n        }\r\n        const myCard = ((dealt[Room.me()] || [])[0]) || \"\";\r\n        const box = priv();\r\n        box.allies = myCard && groups[myCard] ? groups[myCard].filter(function (id) { return id !== Room.me(); }) : [];\r\n        savePriv(box);\r\n        let sent = 0;\r\n        for (const member in dealt) {\r\n            const id = Number(member);\r\n            if (id === Room.me() || sent >= 5) continue;\r\n            const card = (dealt[member] || [])[0];\r\n            const list = card && groups[card] ? groups[card].filter(function (who) { return who !== id; }) : [];\r\n            Room.tell(id, { k: \"@dK\", n: n, a: list });\r\n            sent += 1;\r\n        }\r\n    }\r\n    function markReadyHost() {\r\n        const box = priv();\r\n        const players = seats();\r\n        let ok = 1;\r\n        for (let i = 0; i < players.length; i++) {\r\n            if (players[i] !== Room.me() && !(box.ack && box.ack[players[i]])) ok = 0;\r\n        }\r\n        box.ready = ok;\r\n        savePriv(box);\r\n        savePub({ n: box.n, ok: ok, c: (box.mine || []).length });\r\n    }\r\n    function takeHand(member, params) {\r\n        if (secret() !== \"host\" || params.n !== matchN()) return;\r\n        const dealer = Table.dealer();\r\n        if (dealer && member !== dealer) return;\r\n        const box = priv();\r\n        const cards = Array.isArray(params.cards) ? params.cards.map(String) : [];\r\n        if (box.n === params.n && box.mode === \"host\" && box.got) {\r\n            Room.tell(member, { k: \"@da\", n: params.n });\r\n            return;\r\n        }\r\n        savePriv({ n: params.n, mode: \"host\", got: 1, mine: cards, rest: [], all: null, allies: box.n === params.n ? box.allies : null, cheat: null, shown: {} });\r\n        savePub({ n: params.n, c: cards.length, p: [], ok: 0 });\r\n        Room.tell(member, { k: \"@da\", n: params.n });\r\n    }\r\n    function takeAck(member, params) {\r\n        if (!amDealer() || params.n !== matchN()) return;\r\n        const box = priv();\r\n        if (!box.ack) box.ack = {};\r\n        box.ack[member] = 1;\r\n        savePriv(box);\r\n        markReadyHost();\r\n    }\r\n    function retryHands() {\r\n        if (!amDealer()) return;\r\n        const box = priv();\r\n        if (!box.all || box.n !== matchN()) return;\r\n        const players = seats();\r\n        let sent = 0;\r\n        for (let i = 0; i < players.length && sent < 4; i++) {\r\n            const member = players[i];\r\n            if (member === Room.me() || (box.ack && box.ack[member])) continue;\r\n            if (!Gate.pass(\"dh\" + member, box.n, 800)) continue;\r\n            Room.tell(member, { k: \"@dh\", n: box.n, cards: box.all[member] || [] });\r\n            sent += 1;\r\n        }\r\n    }\r\n    function playHost(cards) {\r\n        const box = priv();\r\n        const mine = (box.mine || []).slice();\r\n        for (let i = 0; i < cards.length; i++) {\r\n            const at = mine.indexOf(cards[i]);\r\n            if (at < 0) return false;\r\n            mine.splice(at, 1);\r\n        }\r\n        box.mine = mine;\r\n        if (!box.shown) box.shown = {};\r\n        box.shown[Room.me()] = cards.slice();\r\n        savePriv(box);\r\n        savePub({ n: box.n, c: mine.length, p: cards.slice() });\r\n        const dealer = Table.dealer() || view().host;\r\n        if (dealer && dealer !== Room.me()) Room.tell(dealer, { k: \"@dp\", n: box.n, cards: cards });\r\n        else verifyHostPlay(Room.me(), cards);\r\n        return true;\r\n    }\r\n    function verifyHostPlay(member, cards) {\r\n        if (!amDealer()) return;\r\n        const box = priv();\r\n        const hand = ((box.all && box.all[member]) || []).slice();\r\n        for (let i = 0; i < cards.length; i++) {\r\n            const at = hand.indexOf(cards[i]);\r\n            if (at < 0) {\r\n                box.cheat = member;\r\n                savePriv(box);\r\n                reportCheat(member);\r\n                return;\r\n            }\r\n            hand.splice(at, 1);\r\n        }\r\n        if (box.all) box.all[member] = hand;\r\n        if (!box.shown) box.shown = {};\r\n        box.shown[member] = cards.slice();\r\n        savePriv(box);\r\n    }\r\n    function giveRestHost(member) {\r\n        if (!amDealer()) return false;\r\n        const box = priv();\r\n        const rest = (box.rest || []).slice();\r\n        if (!rest.length) return false;\r\n        if (member === Room.me()) {\r\n            box.mine = (box.mine || []).concat(rest);\r\n            savePub({ c: box.mine.length });\r\n        } else {\r\n            Room.tell(member, { k: \"@dR\", n: box.n, cards: rest });\r\n            if (box.all) box.all[member] = (box.all[member] || []).concat(rest);\r\n        }\r\n        box.restShown = rest;\r\n        box.rest = [];\r\n        savePriv(box);\r\n        if (Table.isHost()) hostWrite({ dr: { n: box.n, c: rest } });\r\n        else if (view().host) Room.tell(view().host, { k: \"@dS\", n: box.n, cards: rest });\r\n        return true;\r\n    }\r\n\r\n    // ---- sealed：可交换加密，谁都看不到别人的牌 ----\r\n    function jobWait(id) {\r\n        const box = priv();\r\n        if (!id) {\r\n            box.cheat = box.cheat == null ? 0 : box.cheat;\r\n            box.stall = 1;\r\n            savePriv(box);\r\n            return false;\r\n        }\r\n        box.job = id;\r\n        savePriv(box);\r\n        return true;\r\n    }\r\n    // 只用来认出“这份出牌已经验过”，存短摘要，不存整段文本。\r\n    function digest(text) {\r\n        let h = 5381;\r\n        for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;\r\n        return text.length + \":\" + h;\r\n    }\r\n    function readBig(member, tag) {\r\n        const text = member === Room.me() ? LSPlayer.getBigData(tag) : LSCharacter.getBigData(member, tag);\r\n        if (!text) return null;\r\n        try {\r\n            const data = JSON.parse(text);\r\n            return data && data.n === matchN() ? { data: data, raw: digest(text) } : null;\r\n        } catch (err) {\r\n            return null;\r\n        }\r\n    }\r\n    function publish(tag, pts) {\r\n        LSPlayer.setBigData(tag, JSON.stringify({ n: matchN(), p: pts }));\r\n    }\r\n    function sealedStart(plan) {\r\n        const players = seats();\r\n        const seat = players.indexOf(Room.me());\r\n        if (seat < 0 || plan.deck.length < 1) return;\r\n        dropKeys(priv());\r\n        LSPlayer.deleteLocal(\"@dd\");\r\n        LSPlayer.deleteBigData(\"@dp\");\r\n        LSPlayer.deleteBigData(\"@dg\");\r\n        const key = LSCrypto.newKey();\r\n        if (!key) return;\r\n        const n = matchN();\r\n        savePriv({\r\n            n: n, mode: \"sealed\", step: seat === 0 ? \"enc\" : \"wait1\", key: key, cardKeys: [],\r\n            deck: plan.deck.slice(), hands: Math.max(0, Math.floor(Number(plan.hands) || 0)),\r\n            rest: Math.max(0, Math.floor(Number(plan.rest) || 0)),\r\n            order: players, seat: seat, mine: [], slots: [], keysIn: {}, ack: {}, sent: {},\r\n            shown: {}, seen: {}, cheat: null, job: \"\", final: null, restOwner: 0, restSent: 0, restDone: 0, task: null,\r\n        });\r\n        savePub({ n: n, c: 0, p: [], ok: 0 });\r\n        if (seat === 0) jobWait(LSCrypto.encode(plan.deck));\r\n    }\r\n    function ownerOf(box, index) {\r\n        const players = box.order || [];\r\n        const hands = box.hands || 0;\r\n        if (index < players.length * hands) return players[Math.floor(index / hands)];\r\n        return 0;\r\n    }\r\n    function handIdx(box) {\r\n        const out = [];\r\n        const start = box.seat * (box.hands || 0);\r\n        for (let i = 0; i < (box.hands || 0); i++) out.push(start + i);\r\n        return out;\r\n    }\r\n    function restIdx(box) {\r\n        const out = [];\r\n        const base = (box.order || []).length * (box.hands || 0);\r\n        for (let i = 0; i < (box.rest || 0); i++) out.push(base + i);\r\n        return out;\r\n    }\r\n    function shareOf(box, index) {\r\n        return LSCrypto.share((box.cardKeys || [])[index]);\r\n    }\r\n    // 每一跳用同一个玩家的钥匙一次解开一批点，跳数等于人数。\r\n    function hopKeys(box, idx, from) {\r\n        const players = box.order || [];\r\n        const hops = [];\r\n        for (let p = 0; p < players.length; p++) {\r\n            const keys = [];\r\n            for (let j = 0; j < idx.length; j++) {\r\n                if (players[p] === Room.me()) keys.push(box.cardKeys[idx[j]]);\r\n                else keys.push(from(idx[j], players[p]));\r\n            }\r\n            hops.push(keys);\r\n        }\r\n        return hops;\r\n    }\r\n    function startTask(box, kind, member, idx, hops, names, raw) {\r\n        const pts = [];\r\n        for (let i = 0; i < idx.length; i++) pts.push(box.final[idx[i]]);\r\n        box.task = { kind: kind, member: member, idx: idx, hops: hops, hop: 0, pts: pts, names: names || null, raw: raw || \"\" };\r\n        savePriv(box);\r\n        jobWait(LSCrypto.unlock(hops[0], pts));\r\n    }\r\n    function taskGot(got) {\r\n        const box = priv();\r\n        const task = box.task;\r\n        if (!task) return;\r\n        if (!got) {\r\n            finishTask(box, null);\r\n            return;\r\n        }\r\n        task.pts = got;\r\n        task.hop += 1;\r\n        if (task.hop < task.hops.length) {\r\n            box.task = task;\r\n            savePriv(box);\r\n            jobWait(LSCrypto.unlock(task.hops[task.hop], got));\r\n            return;\r\n        }\r\n        const list = deckPts();\r\n        if (!list) return;\r\n        const names = [];\r\n        for (let i = 0; i < got.length; i++) {\r\n            const at = list.indexOf(got[i]);\r\n            names.push(at >= 0 ? box.deck[at] : \"\");\r\n        }\r\n        finishTask(box, names);\r\n    }\r\n    function finishTask(box, names) {\r\n        const task = box.task;\r\n        box.task = null;\r\n        const bad = !names || names.indexOf(\"\") >= 0;\r\n        if (task.kind === \"hand\") {\r\n            if (bad) {\r\n                box.cheat = 0;\r\n            } else {\r\n                box.mine = names;\r\n                box.slots = task.idx.slice();\r\n            }\r\n            box.step = \"done\";\r\n            savePriv(box);\r\n            savePub({ n: box.n, c: (box.mine || []).length, ok: bad ? 0 : 1 });\r\n            return;\r\n        }\r\n        if (task.kind === \"play\") {\r\n            let match = !bad;\r\n            for (let i = 0; match && i < names.length; i++) if (names[i] !== task.names[i]) match = false;\r\n            if (!box.seen) box.seen = {};\r\n            box.seen[task.member] = task.raw;\r\n            if (match) {\r\n                if (!box.shown) box.shown = {};\r\n                box.shown[task.member] = names;\r\n            } else {\r\n                box.cheat = task.member;\r\n                savePriv(box);\r\n                reportCheat(task.member);\r\n                return;\r\n            }\r\n            savePriv(box);\r\n            return;\r\n        }\r\n        if (task.kind === \"rest\") {\r\n            box.restDone = 1;\r\n            if (bad) {\r\n                box.cheat = 0;\r\n            } else {\r\n                box.restShown = names;\r\n                if (box.restOwner === Room.me()) {\r\n                    box.mine = (box.mine || []).concat(names);\r\n                    box.slots = (box.slots || []).concat(task.idx);\r\n                    savePub({ c: box.mine.length });\r\n                }\r\n            }\r\n            savePriv(box);\r\n        }\r\n    }\r\n    function sendKeys(box) {\r\n        let budget = 4;\r\n        const total = (box.final || []).length;\r\n        for (let i = 0; i < total && budget > 0; i++) {\r\n            const owner = ownerOf(box, i);\r\n            if (!owner || owner === Room.me()) continue;\r\n            const mark = owner + \":\" + i;\r\n            if (box.ack[mark]) continue;\r\n            if (box.sent[mark] && !Gate.pass(\"dk\" + mark, box.n, 700)) continue;\r\n            const share = shareOf(box, i);\r\n            if (!share) continue;\r\n            if (Room.tell(owner, { k: \"@dk\", n: box.n, i: i, s: share })) {\r\n                box.sent[mark] = 1;\r\n                budget -= 1;\r\n            }\r\n        }\r\n        savePriv(box);\r\n    }\r\n    function haveHandKeys(box) {\r\n        const idx = handIdx(box);\r\n        const players = box.order || [];\r\n        for (let n = 0; n < idx.length; n++) {\r\n            const got = box.keysIn[String(idx[n])] || {};\r\n            for (let p = 0; p < players.length; p++) {\r\n                if (players[p] !== Room.me() && !got[players[p]]) return false;\r\n            }\r\n        }\r\n        return true;\r\n    }\r\n    function playSealed(cards) {\r\n        const box = priv();\r\n        if (box.step !== \"done\" || box.task) return false;\r\n        const mine = (box.mine || []).slice();\r\n        const slots = (box.slots || []).slice();\r\n        const idx = [];\r\n        for (let i = 0; i < cards.length; i++) {\r\n            const at = mine.indexOf(cards[i]);\r\n            if (at < 0 || slots[at] == null) return false;\r\n            idx.push(slots[at]);\r\n            mine.splice(at, 1);\r\n            slots.splice(at, 1);\r\n        }\r\n        const restKeys = restShares();\r\n        const reveal = [];\r\n        for (let i = 0; i < idx.length; i++) {\r\n            const keys = [];\r\n            const players = box.order || [];\r\n            for (let p = 0; p < players.length; p++) {\r\n                if (players[p] === Room.me()) keys.push(shareOf(box, idx[i]));\r\n                else keys.push(keyFrom(box, restKeys, idx[i], players[p]));\r\n            }\r\n            reveal.push({ i: idx[i], c: cards[i], k: keys });\r\n        }\r\n        box.mine = mine;\r\n        box.slots = slots;\r\n        if (!box.shown) box.shown = {};\r\n        box.shown[Room.me()] = cards.slice();\r\n        savePriv(box);\r\n        savePub({ n: box.n, c: mine.length, p: cards.slice() });\r\n        LSPlayer.setBigData(\"@dp\", JSON.stringify({ n: box.n, v: reveal }));\r\n        return true;\r\n    }\r\n    function restShares() {\r\n        const box = priv();\r\n        const out = {};\r\n        const players = box.order || [];\r\n        for (let p = 0; p < players.length; p++) {\r\n            if (players[p] === Room.me()) continue;\r\n            const got = readBig(players[p], \"@dg\");\r\n            if (got && Array.isArray(got.data.k)) out[players[p]] = got.data.k;\r\n        }\r\n        return out;\r\n    }\r\n    function keyFrom(box, restKeys, index, member) {\r\n        const base = (box.order || []).length * (box.hands || 0);\r\n        if (index >= base) {\r\n            const list = restKeys[member];\r\n            return list ? list[index - base] : \"\";\r\n        }\r\n        const got = box.keysIn[String(index)] || {};\r\n        return got[member] || \"\";\r\n    }\r\n    function verifyNext(box) {\r\n        const players = box.order || [];\r\n        for (let p = 0; p < players.length; p++) {\r\n            const member = players[p];\r\n            if (member === Room.me()) continue;\r\n            const got = readBig(member, \"@dp\");\r\n            if (!got || !Array.isArray(got.data.v) || !got.data.v.length) continue;\r\n            if (box.seen && box.seen[member] === got.raw) continue;\r\n            const items = got.data.v.slice(0, 32);\r\n            const idx = [];\r\n            const names = [];\r\n            const base = players.length * (box.hands || 0);\r\n            let bad = false;\r\n            for (let i = 0; i < items.length; i++) {\r\n                const at = Math.floor(Number(items[i].i));\r\n                const ok = at >= 0 && at < (box.final || []).length && (ownerOf(box, at) === member || (at >= base && box.restOwner === member));\r\n                const keys = Array.isArray(items[i].k) ? items[i].k : [];\r\n                if (!ok || keys.length !== players.length || keys[box.seat] !== shareOf(box, at)) bad = true;\r\n                idx.push(at);\r\n                names.push(String(items[i].c || \"\"));\r\n            }\r\n            if (bad) {\r\n                box.cheat = member;\r\n                if (!box.seen) box.seen = {};\r\n                box.seen[member] = got.raw;\r\n                savePriv(box);\r\n                reportCheat(member);\r\n                return;\r\n            }\r\n            const hops = [];\r\n            for (let h = 0; h < players.length; h++) {\r\n                const keys = [];\r\n                for (let i = 0; i < items.length; i++) keys.push(String(items[i].k[h] || \"\"));\r\n                hops.push(keys);\r\n            }\r\n            startTask(box, \"play\", member, idx, hops, names, got.raw);\r\n            return;\r\n        }\r\n    }\r\n    function restTick(box) {\r\n        const rec = hostRec();\r\n        const give = rec && forMatch(rec.dg);\r\n        if (!give || !(box.rest > 0)) return false;\r\n        if (!box.restOwner) {\r\n            box.restOwner = give.m;\r\n            savePriv(box);\r\n        }\r\n        if (!box.restSent) {\r\n            const shares = [];\r\n            const idx = restIdx(box);\r\n            for (let i = 0; i < idx.length; i++) shares.push(shareOf(box, idx[i]));\r\n            LSPlayer.setBigData(\"@dg\", JSON.stringify({ n: box.n, k: shares }));\r\n            box.restSent = 1;\r\n            savePriv(box);\r\n        }\r\n        if (box.restDone) return false;\r\n        const keys = restShares();\r\n        const players = box.order || [];\r\n        for (let p = 0; p < players.length; p++) {\r\n            if (players[p] === Room.me()) continue;\r\n            if (!keys[players[p]]) {\r\n                LSPlayer.requestBigData(players[p], \"@dg\");\r\n                return false;\r\n            }\r\n        }\r\n        const idx = restIdx(box);\r\n        startTask(box, \"rest\", 0, idx, hopKeys(box, idx, function (index, member) { return keyFrom(box, keys, index, member); }));\r\n        return true;\r\n    }\r\n    function waitFor(box, member, tag, next) {\r\n        const got = readBig(member, tag);\r\n        if (!got || !Array.isArray(got.data.p)) {\r\n            if (member !== Room.me() && Gate.pass(\"rq\" + tag, box.n, 1500)) LSPlayer.requestBigData(member, tag);\r\n            return false;\r\n        }\r\n        next(got.data.p);\r\n        return true;\r\n    }\r\n    function sealedTick() {\r\n        let box = priv();\r\n        if (box.mode !== \"sealed\" || box.n !== matchN()) return;\r\n        if (box.job) {\r\n            const got = LSCrypto.poll(box.job);\r\n            if (got === null) return;\r\n            box.job = \"\";\r\n            savePriv(box);\r\n            if (got === false) {\r\n                if (box.task) {\r\n                    finishTask(box, null);\r\n                    return;\r\n                }\r\n                box.cheat = box.cheat == null ? 0 : box.cheat;\r\n                savePriv(box);\r\n                return;\r\n            }\r\n            sealedGot(got);\r\n            return;\r\n        }\r\n        box = priv();\r\n        if (box.task) return;\r\n        const last = box.order[box.order.length - 1];\r\n        if (box.step === \"wait1\") {\r\n            waitFor(box, box.order[box.seat - 1], \"@d\" + (box.seat - 1), function (pts) {\r\n                box.step = \"lock1\";\r\n                savePriv(box);\r\n                jobWait(LSCrypto.lock(box.key, pts));\r\n            });\r\n            return;\r\n        }\r\n        if (box.step === \"waitR\") {\r\n            waitFor(box, last, \"@d\" + (box.order.length - 1), function (pts) {\r\n                box.step = \"unlock\";\r\n                savePriv(box);\r\n                jobWait(LSCrypto.unlock(box.key, pts));\r\n            });\r\n            return;\r\n        }\r\n        if (box.step === \"wait2\") {\r\n            waitFor(box, box.order[box.seat - 1], \"@r\" + (box.seat - 1), function (pts) {\r\n                box.step = \"unlock\";\r\n                savePriv(box);\r\n                jobWait(LSCrypto.unlock(box.key, pts));\r\n            });\r\n            return;\r\n        }\r\n        if (box.step === \"final\") {\r\n            waitFor(box, last, \"@r\" + (box.order.length - 1), function (pts) {\r\n                box.final = pts;\r\n                box.step = \"keys\";\r\n                savePriv(box);\r\n            });\r\n            return;\r\n        }\r\n        if (box.step === \"keys\") {\r\n            sendKeys(box);\r\n            box = priv();\r\n            if (!haveHandKeys(box)) return;\r\n            if (!deckPts()) {\r\n                box.step = \"names\";\r\n                savePriv(box);\r\n                jobWait(LSCrypto.encode(box.deck));\r\n                return;\r\n            }\r\n            box.step = \"decode\";\r\n            savePriv(box);\r\n            const idx = handIdx(box);\r\n            if (!idx.length) {\r\n                box.step = \"done\";\r\n                savePriv(box);\r\n                savePub({ n: box.n, c: 0, ok: 1 });\r\n                return;\r\n            }\r\n            startTask(box, \"hand\", Room.me(), idx, hopKeys(box, idx, function (index, member) { return (box.keysIn[String(index)] || {})[member]; }));\r\n            return;\r\n        }\r\n        if (box.step === \"done\") {\r\n            sendKeys(box);\r\n            box = priv();\r\n            if (restTick(box)) return;\r\n            verifyNext(priv());\r\n        }\r\n    }\r\n    function sealedGot(got) {\r\n        const box = priv();\r\n        if (box.task) {\r\n            taskGot(got);\r\n            return;\r\n        }\r\n        if (box.step === \"enc\") {\r\n            saveDeckPts(got);\r\n            box.step = \"lock1\";\r\n            savePriv(box);\r\n            jobWait(LSCrypto.lock(box.key, got));\r\n            return;\r\n        }\r\n        if (box.step === \"lock1\") {\r\n            const mixed = LSCrypto.shuffle(got) || got;\r\n            publish(\"@d\" + box.seat, mixed);\r\n            box.step = box.seat === 0 ? \"waitR\" : \"wait2\";\r\n            if (box.seat === box.order.length - 1 && box.seat !== 0) box.step = \"wait2\";\r\n            savePriv(box);\r\n            return;\r\n        }\r\n        if (box.step === \"unlock\") {\r\n            const keys = [];\r\n            for (let i = 0; i < got.length; i++) {\r\n                const id = LSCrypto.newKey();\r\n                if (!id) {\r\n                    jobWait(\"\");\r\n                    return;\r\n                }\r\n                keys.push(id);\r\n            }\r\n            box.cardKeys = keys;\r\n            box.step = \"rekey\";\r\n            savePriv(box);\r\n            jobWait(LSCrypto.lock(keys, got));\r\n            return;\r\n        }\r\n        if (box.step === \"rekey\") {\r\n            publish(\"@r\" + box.seat, got);\r\n            if (box.seat === box.order.length - 1) {\r\n                box.final = got;\r\n                box.step = \"keys\";\r\n            } else box.step = \"final\";\r\n            savePriv(box);\r\n            return;\r\n        }\r\n        if (box.step === \"names\") {\r\n            saveDeckPts(got);\r\n            box.step = \"keys\";\r\n            savePriv(box);\r\n        }\r\n    }\r\n\r\n    const api = {\r\n        define(opts) {\r\n            cfg = {\r\n                secret: opts && opts.secret === \"sealed\" ? \"sealed\" : \"host\",\r\n                know: opts && Array.isArray(opts.know) ? opts.know.map(String) : [],\r\n            };\r\n        },\r\n        deal(plan) {\r\n            if (!playing() || !Table.isHost()) return false;\r\n            const deck = plan && Array.isArray(plan.deck) ? plan.deck.map(String) : [];\r\n            if (!deck.length || deck.length > 64) return false;\r\n            const text = JSON.stringify(deck);\r\n            if (text.length > 3800) return false;\r\n            const cur = spec();\r\n            if (cur && cur.n === matchN()) return true;\r\n            return hostWrite({ deal: { n: matchN(), d: text, hands: Math.max(0, Math.floor(Number(plan.hands) || 0)), rest: Math.max(0, Math.floor(Number(plan.rest) || 0)) } });\r\n        },\r\n        ready() {\r\n            if (!playing()) return false;\r\n            const box = priv();\r\n            if (box.n !== matchN()) return false;\r\n            if (secret() === \"host\") return Boolean((box.mine || []).length) && (amDealer() ? Boolean(box.ready) : true);\r\n            return box.step === \"done\" && !box.task;\r\n        },\r\n        progress() {\r\n            if (api.ready()) return 1;\r\n            const box = priv();\r\n            if (box.n !== matchN()) return 0;\r\n            if (secret() === \"host\") return box.mine && box.mine.length ? 0.6 : 0.1;\r\n            const steps = { enc: 0.05, wait1: 0.1, lock1: 0.2, waitR: 0.3, wait2: 0.35, unlock: 0.45, rekey: 0.55, final: 0.65, keys: 0.75, names: 0.8, decode: 0.9, done: 0.95 };\r\n            return steps[box.step] || 0;\r\n        },\r\n        mine() {\r\n            const box = priv();\r\n            return box.n === matchN() ? (box.mine || []).slice() : [];\r\n        },\r\n        count(member) {\r\n            const data = pubOf(member);\r\n            return data && data.n === matchN() ? Number(data.c) || 0 : 0;\r\n        },\r\n        play(cards) {\r\n            const list = Array.isArray(cards) ? cards.map(String) : [];\r\n            if (!list.length) return false;\r\n            return secret() === \"host\" ? playHost(list) : playSealed(list);\r\n        },\r\n        shown(member) {\r\n            const box = priv();\r\n            if (box.n !== matchN()) return [];\r\n            if (box.shown && box.shown[member]) return box.shown[member].slice();\r\n            if (secret() === \"sealed\") return [];\r\n            const data = pubOf(member);\r\n            return data && data.n === matchN() && Array.isArray(data.p) ? data.p.slice() : [];\r\n        },\r\n        giveRest(member) {\r\n            if (secret() === \"host\") return giveRestHost(member);\r\n            if (!Table.isHost()) return false;\r\n            const rec = Table.hostRecord();\r\n            if (rec && forMatch(rec.dg)) return false;\r\n            return hostWrite({ dg: { n: matchN(), m: Number(member) || 0 } });\r\n        },\r\n        restShown() {\r\n            const rec = hostRec();\r\n            const shown = rec && forMatch(rec.dr);\r\n            if (shown && Array.isArray(shown.c)) return shown.c.slice();\r\n            const box = priv();\r\n            return box.n === matchN() && box.restShown ? box.restShown.slice() : [];\r\n        },\r\n        cheat() {\r\n            const rec = hostRec();\r\n            const found = rec && forMatch(rec.dx);\r\n            if (found) return found.m;\r\n            const box = priv();\r\n            return box.n === matchN() && box.cheat != null ? box.cheat : null;\r\n        },\r\n        all() {\r\n            if (secret() !== \"host\" || !amDealer()) return null;\r\n            const box = priv();\r\n            if (box.n !== matchN() || !box.all) return null;\r\n            const out = {};\r\n            for (const id in box.all) out[id] = (box.all[id] || []).slice();\r\n            return out;\r\n        },\r\n        allies() {\r\n            if (!cfg.know.length) return [];\r\n            const box = priv();\r\n            if (box.n !== matchN() || box.allies == null) return null;\r\n            return box.allies.slice();\r\n        },\r\n        onTick() {\r\n            if (!tableKey()) return;\r\n            if (!playing()) {\r\n                if (LSPlayer.getLocal(\"@dk\") != null) clearAll();\r\n                return;\r\n            }\r\n            const box = priv();\r\n            if (box.n && box.n !== matchN()) clearAll();\r\n            const plan = spec();\r\n            if (plan) {\r\n                const cur = priv();\r\n                if (secret() === \"host\" && amDealer() && !(cur.all && cur.n === matchN())) dealHost(plan);\r\n                if (secret() === \"sealed\" && !(cur.mode === \"sealed\" && cur.n === matchN())) sealedStart(plan);\r\n            }\r\n            if (secret() === \"host\") {\r\n                retryHands();\r\n                const cur = priv();\r\n                if (!amDealer() && cur.mode === \"host\" && cur.allies == null && cfg.know.length) {\r\n                    const dealer = Table.dealer();\r\n                    if (dealer && Gate.pass(\"dK\", matchN(), 800)) Room.tell(dealer, { k: \"@dQ\", n: matchN() });\r\n                }\r\n                return;\r\n            }\r\n            sealedTick();\r\n        },\r\n        onMessage(member, params) {\r\n            if (!Room.fromHere() || !params || typeof params !== \"object\") return;\r\n            const k = params.k;\r\n            if (k === \"@dh\") takeHand(member, params);\r\n            if (k === \"@da\") takeAck(member, params);\r\n            if (k === \"@dK\" && params.n === matchN() && member === Table.dealer()) {\r\n                const box = priv();\r\n                box.allies = Array.isArray(params.a) ? params.a.map(Number) : [];\r\n                savePriv(box);\r\n            }\r\n            if (k === \"@dQ\" && amDealer() && params.n === matchN()) {\r\n                const box = priv();\r\n                if (box.all && Gate.pass(\"dQ\" + member, box.n, 500)) sendKnow(box.all, box.n);\r\n            }\r\n            if (k === \"@dp\" && params.n === matchN()) verifyHostPlay(member, Array.isArray(params.cards) ? params.cards.map(String) : []);\r\n            if (k === \"@dR\" && params.n === matchN() && member === Table.dealer()) {\r\n                const box = priv();\r\n                const cards = Array.isArray(params.cards) ? params.cards.map(String) : [];\r\n                if (box.restGot) return;\r\n                box.mine = (box.mine || []).concat(cards);\r\n                box.restShown = cards;\r\n                box.restGot = 1;\r\n                savePriv(box);\r\n                savePub({ c: box.mine.length });\r\n            }\r\n            if (k === \"@dx\" && Table.isHost() && params.n === matchN()) {\r\n                const seatList = seats();\r\n                if (seatList.indexOf(member) >= 0) hostWrite({ dx: { n: params.n, m: Number(params.m) || 0 } });\r\n            }\r\n            if (k === \"@dS\" && Table.isHost() && params.n === matchN() && member === Table.dealer()) {\r\n                hostWrite({ dr: { n: params.n, c: Array.isArray(params.cards) ? params.cards.map(String) : [] } });\r\n            }\r\n            if (k === \"@dk\") {\r\n                const box = priv();\r\n                if (box.mode !== \"sealed\" || params.n !== box.n) return;\r\n                if ((box.order || []).indexOf(member) < 0) return;\r\n                const slot = String(Math.floor(Number(params.i)));\r\n                if (!box.keysIn[slot]) box.keysIn[slot] = {};\r\n                box.keysIn[slot][member] = String(params.s || \"\");\r\n                savePriv(box);\r\n                Room.tell(member, { k: \"@dka\", n: box.n, i: params.i });\r\n            }\r\n            if (k === \"@dka\") {\r\n                const box = priv();\r\n                if (box.mode !== \"sealed\" || params.n !== box.n) return;\r\n                box.ack[member + \":\" + params.i] = 1;\r\n                savePriv(box);\r\n            }\r\n        },\r\n        onPlayerLeave() {},\r\n    };\r\n    return lsFreeze(api);\r\n})();\r\n";
+
+var chipsSource = "// chips@1：桌内虚拟筹码。依赖 table@1。\r\nconst Chips = (function () {\r\n    let start = 1000;\r\n    function tableKey() {\r\n        return Table.key ? Table.key() : \"\";\r\n    }\r\n    function hostRecord() {\r\n        const key = tableKey();\r\n        const view = Table.view();\r\n        if (!key || !view || !view.host) return null;\r\n        return Store.of(view.host, key);\r\n    }\r\n    function seatStart(game) {\r\n        if (!game.ch || typeof game.ch !== \"object\") game.ch = {};\r\n        const seats = game.p || [];\r\n        let dirty = false;\r\n        for (let i = 0; i < seats.length; i++) {\r\n            const id = String(seats[i]);\r\n            if (typeof game.ch[id] !== \"number\") {\r\n                game.ch[id] = start;\r\n                dirty = true;\r\n            }\r\n        }\r\n        return dirty;\r\n    }\r\n    const api = {\r\n        define(opts) {\r\n            start = Math.max(0, Math.floor(Number(opts && opts.start) || 1000));\r\n        },\r\n        of(member) {\r\n            const record = hostRecord();\r\n            const ch = record && record.ch && typeof record.ch === \"object\" ? record.ch : {};\r\n            const value = ch[String(member)];\r\n            if (typeof value === \"number\") return value;\r\n            const view = Table.view();\r\n            if (view && (view.stage === \"w\" || view.stage === \"p\") && view.seats) {\r\n                for (let i = 0; i < view.seats.length; i++) if (view.seats[i].member === member) return start;\r\n            }\r\n            return 0;\r\n        },\r\n        pay(delta) {\r\n            if (!Table.isHost() || !delta || typeof delta !== \"object\") return false;\r\n            const game = Table.hostRecord();\r\n            if (!game) return false;\r\n            seatStart(game);\r\n            let sum = 0;\r\n            const next = {};\r\n            for (const id in game.ch) next[id] = game.ch[id];\r\n            for (const member in delta) {\r\n                const change = Math.floor(Number(delta[member]) || 0);\r\n                if (!change) continue;\r\n                const id = String(Number(member) || member);\r\n                const have = typeof next[id] === \"number\" ? next[id] : 0;\r\n                if (have + change < 0) return false;\r\n                next[id] = have + change;\r\n                sum += change;\r\n            }\r\n            if (sum !== 0) return false;\r\n            game.ch = next;\r\n            return Table.writeHost(game);\r\n        },\r\n        tick() {\r\n            if (!Table.isHost()) return;\r\n            const game = Table.hostRecord();\r\n            if (!game || (game.s !== \"w\" && game.s !== \"p\" && game.s !== \"e\")) return;\r\n            if (seatStart(game)) Table.writeHost(game);\r\n        },\r\n        onTick() {\r\n            api.tick();\r\n        },\r\n    };\r\n    return lsFreeze(api);\r\n})();\r\n";
+
+function lib(name, source, deps, hooks, globals) {
+    return { name, version: 1, source, deps, hooks, globals };
+}
+/** 内置库。主版本对应一份固定协议，改协议就加新版本，旧版本继续留着。 */
+const SCRIPT_LIBS = [
+    lib("core", coreSource, [], [], ["Room", "Store", "Gate", "Rand"]),
+    lib("table", tableSource, ["core@1"], ["onTick", "onMessage", "onPlayerLeave"], ["Table"]),
+    lib("table-ui", tableUiSource, ["table@1"], [], ["TableUi"]),
+    lib("party", partySource, ["core@1"], ["onTick", "onMessage", "onPlayerLeave"], ["Party"]),
+    lib("deck", deckSource, ["table@1"], ["onTick", "onMessage", "onPlayerLeave"], ["Cards"]),
+    lib("chips", chipsSource, ["table@1"], ["onTick"], ["Chips"]),
+];
+const byId = new Map(SCRIPT_LIBS.map((item) => [`${item.name}@${item.version}`, item]));
+function findLib(id) {
+    return byId.get(id);
+}
+function libId(item) {
+    return `${item.name}@${item.version}`;
+}
+
+const cache$1 = new Map();
+const USE_LINE = /^\s*\/\/\s*@use\s+([A-Za-z][A-Za-z0-9-]*)@(\d+)\s*$/;
+/** 只认文件开头连续注释和空行里的 `// @use 名字@版本`。 */
+function parseUses(source) {
+    const ids = [];
+    const lines = source.split(/\r?\n/);
+    for (const line of lines) {
+        const text = line.trim();
+        if (!text)
+            continue;
+        if (!text.startsWith("//"))
+            break;
+        const found = USE_LINE.exec(line);
+        if (found)
+            ids.push(`${found[1]}@${found[2]}`);
+    }
+    return ids;
+}
+function resolveUses(source) {
+    const hit = cache$1.get(source);
+    if (hit)
+        return hit;
+    const wanted = parseUses(source);
+    const libs = [];
+    const seen = new Set();
+    const visiting = new Set();
+    const walk = (id) => {
+        if (seen.has(id))
+            return "";
+        if (visiting.has(id))
+            return id;
+        const item = findLib(id);
+        if (!item)
+            return id;
+        visiting.add(id);
+        for (const dep of item.deps) {
+            const bad = walk(dep);
+            if (bad)
+                return bad;
+        }
+        visiting.delete(id);
+        seen.add(id);
+        libs.push(item);
+        return "";
+    };
+    for (const id of wanted) {
+        const bad = walk(id);
+        if (bad) {
+            const fail = { ok: false, error: `lib:${bad}`, libs: [] };
+            cache$1.set(source, fail);
+            return fail;
+        }
+    }
+    const ok = { ok: true, error: "", libs };
+    cache$1.set(source, ok);
+    return ok;
+}
+function libHookCall(libs, hook, entry, message) {
+    const lines = [];
+    for (const item of libs) {
+        if (!item.hooks.includes(hook))
+            continue;
+        const global = item.globals[0];
+        if (!global)
+            continue;
+        if (hook === "onMessage" && message) {
+            lines.push(`${global}.onMessage(${Number(message.from)}, ${JSON.stringify(message.params ?? {})});`);
+        }
+        else if (hook === "onPlayerLeave") {
+            lines.push(`${global}.onPlayerLeave(${Number(entry ?? 0)});`);
+        }
+        else {
+            lines.push(`${global}.${hook}();`);
+        }
+    }
+    return lines.join("");
+}
+function libsHave(libs, hook) {
+    return libs.some((item) => item.hooks.includes(hook));
+}
+function usesHash(libs) {
+    return libs.map((item) => `${libId(item)}:${item.source.length}`).join(",");
+}
+
 const FORBIDDEN = /\b(?:import|export|eval|Function|window|document|globalThis|Player|Character|ChatRoomCharacter|ChatRoomData|ServerSend|fetch|XMLHttpRequest|WebSocket|Worker|require|process|setTimeout|setInterval|setImmediate)\b/;
 const lastScan = { source: "", code: "", banned: "" };
 function codeOf(source) {
@@ -45876,9 +48769,15 @@ function scanForbidden(source) {
     codeOf(source);
     return lastScan.banned;
 }
-function scriptHas(source, name) {
+function scriptOwns(source, name) {
     const code = codeOf(source);
     return new RegExp(`\\bfunction\\s+${name}\\s*\\(`).test(code) || new RegExp(`\\b(?:let|var|const)\\s+${name}\\s*=`).test(code);
+}
+function scriptHas(source, name) {
+    if (scriptOwns(source, name))
+        return true;
+    const uses = resolveUses(source);
+    return uses.ok && libsHave(uses.libs, name);
 }
 function errorLine(dumped) {
     if (typeof dumped === "string")
@@ -46807,6 +49706,23 @@ function inject(vm, slot) {
         sendMessage: (member, params) => slot.budget.message(Number(member), params),
         sendMessageAll: (params) => slot.budget.messageAll(params),
     });
+    bind(vm, "LSRandom", {
+        int: (n) => randomInt(n),
+        shuffle: (list) => randomShuffle(list),
+    });
+    bind(vm, "LSCrypto", {
+        newKey: () => cryptoNewKey(slot.node),
+        drop: (key) => cryptoDropKey(slot.node, key),
+        has: (key) => cryptoHasKey(slot.node, key),
+        share: (key) => cryptoShare(slot.node, key),
+        encode: (names) => cryptoEncode(slot.node, names),
+        lock: (keys, points) => cryptoLock(slot.node, keys, points),
+        unlock: (keys, points) => cryptoUnlock(slot.node, keys, points),
+        unlockWith: (keys, points) => cryptoUnlock(slot.node, keys, points),
+        shuffle: (points) => cryptoShuffle(points),
+        poll: (job) => cryptoPoll(slot.node, job),
+        busy: () => cryptoBusy(slot.node),
+    });
 }
 /** 复用上下文时只换这一次调用的场景快照和事件，宿主函数仍走当前 slot。 */
 function refreshInject(vm, slot) {
@@ -46943,6 +49859,9 @@ function checkScript(source) {
     const banned = scanForbidden(text);
     if (banned)
         return { ok: false, line: banned, decls };
+    const uses = resolveUses(text);
+    if (!uses.ok)
+        return { ok: false, line: uses.error, decls };
     const moduleRef = scriptModule();
     if (!moduleRef)
         return { ok: false, line: "vm", decls };
@@ -46950,7 +49869,16 @@ function checkScript(source) {
     try {
         vm.runtime.setMemoryLimit(MEMORY_BYTES);
         vm.runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + TIME_MS));
-        inject(vm, { host: stubHost(), budget: idleBudget() });
+        inject(vm, { host: stubHost(), budget: idleBudget(), node: "check" });
+        for (const lib of uses.libs) {
+            const loadedLib = vm.evalCode(lib.source, `lib/${lib.name}@${lib.version}.js`);
+            if (loadedLib.error) {
+                const dumped = vm.dump(loadedLib.error);
+                loadedLib.error.dispose();
+                return { ok: false, line: errorLine(dumped), decls };
+            }
+            loadedLib.value.dispose();
+        }
         const result = vm.evalCode(text, "script.js");
         if (result.error) {
             const dumped = vm.dump(result.error);
@@ -46961,6 +49889,7 @@ function checkScript(source) {
         return { ok: true, line: "", decls };
     }
     finally {
+        dropNodeCrypto("check");
         vm.dispose();
     }
 }
@@ -47237,7 +50166,8 @@ function scriptHash(source, maps) {
         return lastHash.value;
     lastHash.source = source;
     lastHash.maps = mapsKey;
-    lastHash.value = hashText$3(`${source}\0${mapsKey}`);
+    const uses = resolveUses(source);
+    lastHash.value = hashText$3(`${source}\0${mapsKey}\0${uses.ok ? usesHash(uses.libs) : uses.error}`);
     return lastHash.value;
 }
 function mapsText(maps) {
@@ -47338,14 +50268,18 @@ function runScript(nodeId, source, maps, hook, host, entry, ui, message, bigData
     const banned = scanForbidden(source);
     if (banned)
         return { ok: false, error: banned, menus: [], value: undefined };
+    const uses = resolveUses(source);
+    if (!uses.ok)
+        return { ok: false, error: uses.error, menus: [], value: undefined };
     const hash = scriptHash(source, maps);
     const cached = nodeId ? cache.get(nodeId) : undefined;
     if (cached && cached.hash !== hash)
         dropScriptContext(nodeId);
     const live = nodeId ? cache.get(nodeId) : undefined;
-    const slot = live?.slot ?? { host, budget: createSendBudget(nodeId) };
+    const slot = live?.slot ?? { host, budget: createSendBudget(nodeId), node: nodeId };
     slot.host = host;
     slot.budget = createSendBudget(nodeId);
+    slot.node = nodeId;
     let vm = live?.vm;
     try {
         if (!vm) {
@@ -47353,6 +50287,15 @@ function runScript(nodeId, source, maps, hook, host, entry, ui, message, bigData
             vm.runtime.setMemoryLimit(MEMORY_BYTES);
             vm.runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + TIME_MS));
             inject(vm, slot);
+            for (const lib of uses.libs) {
+                const loadedLib = vm.evalCode(lib.source, `lib/${lib.name}@${lib.version}.js`);
+                if (loadedLib.error) {
+                    const dumped = vm.dump(loadedLib.error);
+                    loadedLib.error.dispose();
+                    return { ok: false, error: errorLine(dumped), menus: [], value: undefined };
+                }
+                loadedLib.value.dispose();
+            }
             const loaded = vm.evalCode(withOverrides(source, maps), "script.js");
             if (loaded.error) {
                 const dumped = vm.dump(loaded.error);
@@ -47374,7 +50317,12 @@ function runScript(nodeId, source, maps, hook, host, entry, ui, message, bigData
             return { ok: true, error: "", menus, value: undefined };
         if (!scriptHas(source, hook))
             return { ok: true, error: "", menus, value: undefined };
-        const call = vm.evalCode(hookCall(hook, entry, ui, message, bigData), "hook.js");
+        const code = scriptOwns(source, hook)
+            ? hookCall(hook, entry, ui, message, bigData)
+            : libHookCall(uses.libs, hook, entry, message);
+        if (!code)
+            return { ok: true, error: "", menus, value: undefined };
+        const call = vm.evalCode(code, "hook.js");
         if (call.error) {
             const dumped = vm.dump(call.error);
             call.error.dispose();
@@ -47399,6 +50347,7 @@ function runScript(nodeId, source, maps, hook, host, entry, ui, message, bigData
 }
 function dropScriptContext(nodeId) {
     const cached = cache.get(nodeId);
+    dropNodeCrypto(nodeId);
     if (!cached)
         return;
     cache.delete(nodeId);
@@ -47457,7 +50406,7 @@ async function checkScriptSource(source) {
     const fieldsOk = decls.length <= MAX_SCRIPT_PARAMS;
     return {
         syntaxOk: result.ok,
-        syntax: result.ok ? t("picker.syntaxOk") : t("picker.syntaxFail", { line: result.line || t("msg.compileFail") }),
+        syntax: result.ok ? t("picker.syntaxOk") : t("picker.syntaxFail", { line: scriptCheckLine(result.line) }),
         fieldsOk,
         fields: !fieldsOk
             ? t("picker.fieldsLimit", { max: MAX_SCRIPT_PARAMS })
@@ -47465,6 +50414,11 @@ async function checkScriptSource(source) {
                 ? t("picker.fieldsOk", { list: decls.map((decl) => decl.label || decl.name).join(", ") })
                 : t("picker.fieldsNone"),
     };
+}
+function scriptCheckLine(line) {
+    if (line.startsWith("lib:"))
+        return t("msg.scriptLib", { lib: line.slice(4) });
+    return line || t("msg.compileFail");
 }
 
 /** 标准化资产流程：引用槽点击添加/清空，弹窗里新建或从资产库选择。新类型在 ASSET_KINDS 里加一项。 */
@@ -71203,6 +74157,7 @@ class ScriptPlay {
             this.syncMembers(scene);
         this.dropMissing(scene);
         this.bigData.pump(nowMs());
+        pumpScriptCrypto();
         if (!scriptVmReady())
             return;
         const pose = this.host.selfPose();
@@ -71389,7 +74344,7 @@ class ScriptPlay {
             bigData: this.bigData,
         }, scene, node, hook, entry, label, ui, message), entry, ui ? { id: ui.id, value: ui.value } : undefined, message ? { from: message.from, params: message.params } : undefined, bigData ? { from: bigData.from, key: bigData.key, text: bigData.text } : undefined);
         if (!result.ok && result.error)
-            this.reportFailure(node.id, result.error);
+            this.reportFailure(node.id, scriptErrorText(result.error));
         if (refresh && hook !== "uiTree" && hook !== "menuItems")
             this.refreshTree(scene, node);
         return { menus: result.menus, ok: result.ok, value: result.value };
@@ -71426,6 +74381,11 @@ class ScriptPlay {
         const drawing = typeof value === "string" && this.ui.hasCanvas(key, id);
         this.runNode(scene, node, "onUi", undefined, "", { id, value, key }, undefined, !drawing);
     }
+}
+function scriptErrorText(error) {
+    if (error.startsWith("lib:"))
+        return t("msg.scriptLib", { lib: error.slice(4) });
+    return error;
 }
 function liveScripts(scene) {
     return scene.nodes

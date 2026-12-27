@@ -1,12 +1,26 @@
 import type { QuickJSContext } from "quickjs-emscripten";
 import { createSendBudget } from "../../sync/chat";
+import {
+    cryptoBusy,
+    cryptoDropKey,
+    cryptoEncode,
+    cryptoHasKey,
+    cryptoLock,
+    cryptoNewKey,
+    cryptoPoll,
+    cryptoShare,
+    cryptoShuffle,
+    cryptoUnlock,
+} from "../host/crypto";
 import { readLocalValue, writeLocalValue } from "../host/data";
+import { randomInt, randomShuffle } from "../host/random";
 import type { ScriptCharacter, ScriptRunHost } from "../host/types";
 import { bind, bindOn, setJson, setJsonProp } from "./bind";
 
 export interface InjectSlot {
     host: ScriptRunHost;
     budget: ReturnType<typeof createSendBudget>;
+    node: string;
 }
 
 export function inject(vm: QuickJSContext, slot: InjectSlot): void {
@@ -84,6 +98,23 @@ export function inject(vm: QuickJSContext, slot: InjectSlot): void {
         sendActivity: (text) => slot.budget.activity(String(text ?? "")),
         sendMessage: (member, params) => slot.budget.message(Number(member), params),
         sendMessageAll: (params) => slot.budget.messageAll(params),
+    });
+    bind(vm, "LSRandom", {
+        int: (n) => randomInt(n),
+        shuffle: (list) => randomShuffle(list),
+    });
+    bind(vm, "LSCrypto", {
+        newKey: () => cryptoNewKey(slot.node),
+        drop: (key) => cryptoDropKey(slot.node, key),
+        has: (key) => cryptoHasKey(slot.node, key),
+        share: (key) => cryptoShare(slot.node, key),
+        encode: (names) => cryptoEncode(slot.node, names),
+        lock: (keys, points) => cryptoLock(slot.node, keys, points),
+        unlock: (keys, points) => cryptoUnlock(slot.node, keys, points),
+        unlockWith: (keys, points) => cryptoUnlock(slot.node, keys, points),
+        shuffle: (points) => cryptoShuffle(points),
+        poll: (job) => cryptoPoll(slot.node, job),
+        busy: () => cryptoBusy(slot.node),
     });
 }
 

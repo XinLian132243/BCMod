@@ -25,7 +25,7 @@ export async function checkScriptSource(source: string): Promise<ScriptCheckView
     const fieldsOk = decls.length <= MAX_SCRIPT_PARAMS;
     return {
         syntaxOk: result.ok,
-        syntax: result.ok ? t("picker.syntaxOk") : t("picker.syntaxFail", { line: result.line || t("msg.compileFail") }),
+        syntax: result.ok ? t("picker.syntaxOk") : t("picker.syntaxFail", { line: scriptCheckLine(result.line) }),
         fieldsOk,
         fields: !fieldsOk
             ? t("picker.fieldsLimit", { max: MAX_SCRIPT_PARAMS })
@@ -33,4 +33,9 @@ export async function checkScriptSource(source: string): Promise<ScriptCheckView
                 ? t("picker.fieldsOk", { list: decls.map((decl) => decl.label || decl.name).join(", ") })
                 : t("picker.fieldsNone"),
     };
+}
+
+function scriptCheckLine(line: string): string {
+    if (line.startsWith("lib:")) return t("msg.scriptLib", { lib: line.slice(4) });
+    return line || t("msg.compileFail");
 }
