@@ -133,7 +133,7 @@ export class ScriptPlay {
 
     /** 对照当前场景：节点没了或脚本哈希变了，马上丢掉对应上下文。场景不在时全部丢掉。 */
     syncContexts(scene: SceneData | null): void {
-        if (!this.host.playReady() || !scene) {
+        if (!this.host.playReady() || !scene || !this.host.scriptsAllowed()) {
             dropAllScriptContexts();
             return;
         }
@@ -141,6 +141,7 @@ export class ScriptPlay {
     }
 
     tick(scene: SceneData): void {
+        if (this.blocked()) return;
         if (!this.keepPlaying()) return;
         if (scriptVmReady()) this.syncMembers(scene);
         this.dropMissing(scene);
@@ -164,6 +165,7 @@ export class ScriptPlay {
     }
 
     trigger(scene: SceneData, id: string): boolean {
+        if (this.blocked()) return false;
         const node = scene.nodes.find((item) => item.id === id);
         if (!node || !isEntityKind(node.kind) || !node.scriptSource?.trim()) return false;
         const source = node.scriptSource;
@@ -184,6 +186,8 @@ export class ScriptPlay {
     }
 
     receive(message: SceneMessage): void {
+        // 没允许之前，别人发来的脚本消息直接丢掉，连大数据也不拼。
+        if (this.blocked()) return;
         if (isBigDataProtocol(message.params)) {
             this.receiveBigData(message);
             return;
@@ -237,10 +241,21 @@ export class ScriptPlay {
      * 真的离开房间或断线了才销毁。
      */
     private keepPlaying(): boolean {
+        if (!this.host.scriptsAllowed()) return false;
         if (this.host.playReady()) return true;
         if (this.host.inRoom()) return false;
         dropAllScriptContexts();
         return false;
+    }
+
+    /**
+     * 这个房间还没被允许跑功能脚本。询问没答、或答了不允许时为真。
+     * 这时一律不建上下文、不跑回调，已经建起来的也收掉。
+     */
+    private blocked(): boolean {
+        if (this.host.scriptsAllowed()) return false;
+        if (this.liveIds.size || this.ui.has()) this.hide();
+        return true;
     }
 
     /**
@@ -340,6 +355,8 @@ export class ScriptPlay {
         refresh = true,
         bigData?: BigDataDelivery,
     ): { menus: ScriptMenuItem[]; ok: boolean; value: unknown } {
+        // 最后一道闸。上面每个入口都挡过了，这里兜住以后新加的调用。
+        if (!this.host.scriptsAllowed()) return { menus: [], ok: false, value: undefined };
         const source = node.scriptSource ?? "";
         if (!source.trim()) {
             dropScriptContext(node.id);
@@ -379,6 +396,7 @@ export class ScriptPlay {
     }
 
     private onUi(key: string, id: string, value: string | number | boolean): void {
+        if (this.blocked()) return;
         const scene = this.host.viewScene();
         const entityId = this.ui.entityOf(key);
         const node = scene?.nodes.find((item) => item.id === entityId);

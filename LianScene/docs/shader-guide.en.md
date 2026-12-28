@@ -107,8 +107,8 @@ The last line is still `gl_FragColor = linearToOutputTexel(color);`. Leaving it 
 
 ```glsl
 uniform sampler2D uScene;
-uniform vec3 uTint; // Tint
-uniform float uAmount; // Amount [0, 1]
+uniform vec3 uTint; // Tint = #ffb8d1
+uniform float uAmount; // Amount [0, 1] = 0.65
 varying vec2 vUv;
 void main() {
     vec4 color = texture2D(uScene, vUv);
@@ -117,7 +117,7 @@ void main() {
 }
 ```
 
-A new post process starts with this shader. Tint is pink and Amount is 0.65. Insert example puts this copy back, and fills in any parameter that is missing.
+A new post process starts with this shader. Tint and Amount carry their starting values after `=` in the comment, so the panel opens at pink and 0.65. Insert example puts this copy back.
 
 ## Parameters
 
@@ -127,20 +127,27 @@ Text after `//` on the same line is the alias. With no alias, that column stays 
 
 A number can also add a range after the alias, written as `[min, max]`. When both numbers can be read and they differ, a slider appears beside the input, and its range is those two numbers. Spaces and a Chinese comma are both accepted. With no range, or a range that cannot be read, only the input remains. The input can still type a number outside the range. The slider stays inside it.
 
+The comment can end with `= value` to set a starting value. While nobody has changed that parameter, the panel and the picture both use this value instead of falling back to 0 or white. It goes after the range, and the range is optional.
+
 ```glsl
-uniform float uAmount; // Amount [0, 1]
-uniform int uSteps; // Steps [1, 8]
-uniform vec2 uOffset; // Offset [-1, 1]
-uniform vec3 uTint; // Tint
-uniform vec4 uFade; // Fade
+uniform float uAmount; // Amount [0, 1] = 0.65
+uniform float uGain; // Gain = 2.5
+uniform int uSteps; // Steps [1, 8] = 3
+uniform vec2 uOffset; // Offset [-1, 1] = 0.2, -0.4
+uniform vec3 uTint; // Tint = #ffb8d1
+uniform vec4 uFade; // Fade = #11223380
 uniform sampler2D uNight; // Night
 ```
+
+Numbers list one value per component, separated by a comma or a space; a single value covers both components. `int` rounds. A color accepts `#rgb`, `#rrggbb`, and `#rrggbbaa`, and `vec3` drops the opacity. `sampler2D` has no starting value. A starting value that cannot be read counts as absent, and that text stays in the alias.
+
+Starting values are not saved. A parameter equal to its starting value is not written into the room data, so changing a starting value in the comment also changes every parameter nobody touched. Textures are unaffected.
 
 `float`, `int`, and `vec2` are numbers. Both parts of a `vec2` share that range. `vec3` is a color. `vec4` is a color plus opacity. `sampler2D` is a texture. One declaration per line, with a semicolon at the end. `mat3`, `bool`, and arrays are not scanned.
 
 Built-in names do not become parameters. The environment shader skips `uTime`, `uClock`, `uDate`, `uResolution`, `uZoom`, `uCenter`, and `uFocus`. An object shader also skips `uMap`. A room backdrop and a backdrop picture also skip the framing uniforms `uLocked`, `uDistance`, `uRefMatrix`, `uInvMatrix`, and `uFit`. A post process skips `uScene`, `uTime`, `uClock`, `uDate`, and `uResolution`. `uScene` is the whole picture. `uMap` is still that picture's own texture.
 
-A color enters the shader as the color you picked. The engine converts it to linear before multiplying. An untouched number is 0, and an untouched color is white.
+A color enters the shader as the color you picked. The engine converts it to linear before multiplying. A number nobody touched, with no starting value in the comment, is 0, and such a color is white.
 
 A texture's wrap is chosen when you pick the picture. One picture uses the same wrap everywhere: repeat, clamp, or mirror. A picture with no choice uses repeat. Changing the wrap changes every place that uses that picture.
 

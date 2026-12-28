@@ -1,6 +1,6 @@
 import { askConfirm } from "../confirmDialog";
 import { roleLabels, t } from "../../locale";
-import { shaderDecls, type ShaderDecl } from "../../scene/shaderPlate";
+import { defaultNum, shaderDecls, type ShaderDecl } from "../../scene/shaderPlate";
 import type { NodeRole, ShaderParam } from "../../types";
 
 const ENV_DECLARATIONS = `uniform float uTime;
@@ -178,7 +178,9 @@ export function liveNumber(text: string, integer: boolean): number | null {
 }
 
 export function declSig(source: string, reserved: ReadonlySet<string>): string {
-    return shaderDecls(source, reserved).map((decl) => `${decl.kind}:${decl.name}:${decl.label}:${decl.min ?? ""}:${decl.max ?? ""}`).join(",");
+    return shaderDecls(source, reserved)
+        .map((decl) => `${decl.kind}:${decl.name}:${decl.label}:${decl.min ?? ""}:${decl.max ?? ""}:${decl.def?.color ?? ""}:${(decl.def?.value ?? []).join("/")}`)
+        .join(",");
 }
 
 export function numberRow(decl: ShaderDecl, current: number, commit: () => void): { box: HTMLElement; field: HTMLInputElement } {
@@ -232,9 +234,10 @@ export function storedParam(decl: ShaderDecl, param: ShaderParam | undefined): S
     const count = decl.kind === "vec2" ? 2 : 1;
     const value = Array.from({ length: count }, (_, index) => {
         const entry = param.value?.[index];
-        return typeof entry === "number" && Number.isFinite(entry) ? entry : 0;
+        return typeof entry === "number" && Number.isFinite(entry) ? entry : defaultNum(decl, index);
     });
-    if (value.every((entry) => entry === 0)) return [];
+    // 和注释里的初始值一样就不写进存档，少占房间数据。没写初始值时等价于旧的「全 0 不存」。
+    if (value.every((entry, index) => entry === defaultNum(decl, index))) return [];
     return [{ name: decl.name, value }];
 }
 

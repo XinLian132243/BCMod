@@ -52,7 +52,20 @@ const Party = (function () {
         }
         return list;
     }
+    /** 正拿着进行中对局的人。局中不换房主，否则新房主手里没有对局，会把大家打回大厅。 */
+    function liveHostId() {
+        const list = members();
+        let found = 0;
+        for (let i = 0; i < list.length; i++) {
+            const game = Store.of(list[i], hostKey());
+            if (!game || !game.s || game.s === "l") continue;
+            if (!found || list[i] < found) found = list[i];
+        }
+        return found;
+    }
     function hostId() {
+        const live = liveHostId();
+        if (live) return live;
         const list = members();
         let host = 0;
         for (let i = 0; i < list.length; i++) if (!host || list[i] < host) host = list[i];
@@ -285,6 +298,11 @@ const Party = (function () {
         game = Store.mine(hostKey()) || game;
         if (game.s === "p") acceptJoin(game);
         game = Store.mine(hostKey()) || game;
+        // 截止时刻只存在房主本机。换了房主（例如来了个会员号更小的人）时本机没有它，
+        // 不补上的话到点判断永远进不去，阶段会一直停在原地。
+        if (game.s !== "l" && game.left > 0 && !Number(LSPlayer.getLocal("@pdl") || 0)) {
+            LSPlayer.setLocal("@pdl", LSEvent.time + game.left);
+        }
         const deadline = Number(LSPlayer.getLocal("@pdl") || 0);
         if (game.s === "p" && cfg && typeof cfg.tick === "function") {
             const acted = cfg.tick(copy(game));

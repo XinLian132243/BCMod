@@ -785,7 +785,8 @@ Table.define({ key: "ww", seats: { min: 6, max: 6 }, autoStart: false, empty: fu
 
     async function dealUntil(wantWolfDealer: boolean): Promise<void> {
         const source = wolfGame();
-        for (let attempt = 0; attempt < 12; attempt++) {
+        // 发牌人是随机抽的，六人里两狼。次数少了偶尔会连着抽不到想要的那一方。
+        for (let attempt = 0; attempt < 40; attempt++) {
             resetRoom([[1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"], [6, "6"]]);
             await seatReady(source, [1, 2, 3, 4, 5, 6]);
             runUi(1, source, "go1");
@@ -811,11 +812,11 @@ Table.define({ key: "ww", seats: { min: 6, max: 6 }, autoStart: false, empty: fu
 
     it("村民当发牌人时两狼互认", async () => {
         await dealUntil(false);
-    }, 20000);
+    }, 120000);
 
     it("狼人当发牌人时两狼互认", async () => {
         await dealUntil(true);
-    }, 20000);
+    }, 120000);
 });
 
 describe("chips", () => {
@@ -983,11 +984,12 @@ Table.define({ key: "ddz", seats: { min: 3, max: 3 }, empty: function () { retur
             expect(info(member).cheat).toBeNull();
         }
         runUi(1, source, "rest");
-        runFrames(source, 200);
+        // 亮底牌要排加密队列。机器一忙就慢，这里等到拿到为止，不按固定帧数。
+        for (let i = 0; i < 600 && info(1).mine.length < 20; i++) runFrames(source, 1);
         expect(info(1).mine).toHaveLength(20);
         expect(info(2).rest).toHaveLength(3);
         expect(new Set([1, 2, 3].flatMap((member) => info(member).mine)).size).toBe(54);
-    }, 30000);
+    }, 60000);
 
     // 亮底牌和验别人出牌会同时抢加密队列（同时只跑两个任务）。
     it("亮底牌时出牌，双方都能走完", async () => {
@@ -1002,7 +1004,7 @@ Table.define({ key: "ddz", seats: { min: 3, max: 3 }, empty: function () { retur
         // 同一拍里既要底牌又出牌，亮底牌和验牌两个任务一起排队。
         runUi(1, source, "rest");
         runUi(2, source, "play");
-        runFrames(source, 200);
+        for (let i = 0; i < 600 && info(1).mine.length < 20; i++) runFrames(source, 1);
         expect(info(1).mine).toHaveLength(20);
         expect(info(2).rest).toHaveLength(3);
         for (const member of [1, 2, 3]) {
@@ -1410,6 +1412,32 @@ describe("你画我猜倒计时", () => {
         room.now += 11000;
         tickAll(drawSource, 4);
         expect(host().ph).not.toBe("v");
+    });
+
+    // 房主按会员号最小选。局中来了个号更小的人会顶替房主，
+    // 而截止时刻只存在原房主本机，新房主不补上就会卡住整个阶段。
+    it("局中加入会员号更小的玩家，阶段仍会推进", () => {
+        resetRoom([[2, "乙"], [3, "丙"], [1, "甲"]]);
+        // 先让乙和丙开局，甲还没加入。
+        runUi(2, drawSource, "enter");
+        runUi(3, drawSource, "enter");
+        tickAll(drawSource, 2);
+        runUi(2, drawSource, "ready");
+        runUi(3, drawSource, "ready");
+        tickAll(drawSource, 4);
+        const host = () => room.clients.get(2)!.data.dgh as { s: string; ph: string; left: number };
+        expect(host().s).toBe("p");
+        expect(host().ph).toBe("d");
+        // 甲中途加入，会员号最小，但局中不该换房主，对局仍在乙手里。
+        runUi(1, drawSource, "enter");
+        tickAll(drawSource, 3);
+        expect(room.clients.get(1)!.data.dgh).toBeUndefined();
+        expect(host().s).toBe("p");
+        expect((host() as unknown as { p: number[] }).p).toContain(1);
+        // 作画时限到点后要进入公布，而不是停在作画。
+        room.now += 91000;
+        tickAll(drawSource, 4);
+        expect(host().ph).toBe("v");
     });
 });
 

@@ -65,8 +65,8 @@ export function newMesh(shape: MeshShape, role: NodeRole, mode?: SceneMode): Sce
 export function newPost(): SceneNode {
     const node = newNode("post", "", "prop");
     node.materialType = "shader";
+    // 染色和浓度的初始值写在注释的 `=` 后面，不必再往存档里塞一份。
     node.shader = postFragment();
-    node.maps = POST_DEFAULTS.map((item) => ({ ...item, value: item.value ? [...item.value] : undefined }));
     return node;
 }
 

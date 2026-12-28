@@ -32,11 +32,11 @@ void main() {
     gl_FragColor = linearToOutputTexel(color);
 }`;
 
-/** 整幅画面按染色和浓度混色。别名跟当前语言走，代码本身不变。 */
+/** 整幅画面按染色和浓度混色。别名跟当前语言走，代码本身不变。初始值写在注释的 `=` 后面。 */
 export function postFragment(): string {
     return `uniform sampler2D uScene;
-uniform vec3 uTint; // ${t("alias.tint")}
-uniform float uAmount; // ${t("alias.amount")} [0, 1]
+uniform vec3 uTint; // ${t("alias.tint")} = #ffb8d1
+uniform float uAmount; // ${t("alias.amount")} [0, 1] = 0.65
 varying vec2 vUv;
 void main() {
     vec4 color = texture2D(uScene, vUv);
@@ -51,7 +51,10 @@ export function isPostExample(source: string): boolean {
     return fold(source) === fold(POST_BODY);
 }
 
-/** 示例刚加上时的染色和浓度。代码里没有写初值，WebGL 1 也不让 uniform 带初值。 */
+/**
+ * 示例刚加上时的染色和浓度。现在注释里就带着同样的初始值，
+ * 这份名单只给旧存档兜底：它们的注释里没有 `=`。
+ */
 export const POST_DEFAULTS: ShaderParam[] = [
     { name: "uTint", color: "#ffb8d1" },
     { name: "uAmount", value: [0.65] },

@@ -3,7 +3,7 @@ import { kindLabel, lightLabels, shapeLabels, t } from "../../locale";
 import { BACKDROP_FRAGMENT } from "../../scene/roomBox";
 import { modeOf } from "../../scene/modes";
 import { postFragment } from "../../scene/postPass";
-import { ENV_RESERVED, reservedFor, shaderDecls, type ShaderDecl } from "../../scene/shaderPlate";
+import { defaultColor, defaultNum, ENV_RESERVED, reservedFor, shaderDecls, type ShaderDecl } from "../../scene/shaderPlate";
 import { cleanText, defaultTextLook, MAX_TEXT, normalizeTextLook, TEXT_FONT_LABEL } from "../../scene/textPlate";
 import { addTrustedHost, previewUrl, trustDomain } from "../../sync/hostTrust";
 import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isLockedBackdrop, isRoomKind, MAX_ENV_SHADER, type ImageFacing, type LightType, type MaterialType, type MeshShape, type NodeRole, type SceneAsset, type SceneData, type SceneNode, type ShaderParam, type TextAlign, type TextFont, type Vec3 } from "../../types";
@@ -154,6 +154,10 @@ export class NodeInspector {
         return box;
     }
 
+    /**
+     * 着色器参数表。read 每次都要取当前存档里的取值：
+     * 面板不重画时，闭包里的那份节点还是上次渲染的副本，拿它写回会把刚拖好的别的参数顶回旧值。
+     */
     shaderParams(source: string, reserved: ReadonlySet<string>, read: () => ShaderParam[], onChange: (params: ShaderParam[]) => void): HTMLElement {
         const decls = shaderDecls(source, reserved);
         const save = (name: string, patch: ShaderParam): void => {
@@ -198,9 +202,11 @@ export class NodeInspector {
             }, t("ui.addTexture"), t("ui.pickImage"), true);
         }
         if (decl.kind === "vec3" || decl.kind === "vec4") {
-            const rgb = (saved?.color ?? "#ffffff").slice(0, 7);
+            // 没存过取值时按注释里的初始值，不是一律白色。
+            const fallback = defaultColor(decl);
+            const rgb = (saved?.color || fallback).slice(0, 7);
             const color = colorInput(/^#[0-9a-fA-F]{6}$/.test(rgb) ? rgb : "#ffffff");
-            const bar = decl.kind === "vec4" ? rangeInput(alphaOf(saved?.color)) : null;
+            const bar = decl.kind === "vec4" ? rangeInput(alphaOf(saved?.color || fallback)) : null;
             const commit = (nextRgb: string, nextAlpha: number): void => {
                 const body = /^#[0-9a-fA-F]{6}$/.test(nextRgb) ? nextRgb : "#ffffff";
                 onChange({ name: decl.name, color: decl.kind === "vec4" ? `${body}${alphaHex(nextAlpha)}` : body });
@@ -227,7 +233,7 @@ export class NodeInspector {
             onChange({ name: decl.name, value });
         };
         const fields = Array.from({ length: count }, (_, index) => {
-            const row = numberRow(decl, saved?.value?.[index] ?? 0, commit);
+            const row = numberRow(decl, saved?.value?.[index] ?? defaultNum(decl, index), commit);
             numbers.push(row.field);
             return count === 1 ? row.box : labeled(index === 0 ? "X" : "Y", row.box);
         });
@@ -477,7 +483,7 @@ export class NodeInspector {
             return section(
                 kindLabel(node.kind),
                 this.shaderSlot(node.shaderUrl ?? "", node.shader ?? "", node.shaderRef, { ...look, sample: postFragment() }, (url, source, name, assetId) => this.actions.bindNodeShader(node.id, url, source, name, assetId)),
-                this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => node.maps ?? [], (maps) => this.actions.setShaderMaps(node.id, maps)),
+                this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => this.liveMaps(node), (maps) => this.actions.setShaderMaps(node.id, maps)),
             );
         }
         if (node.kind === "mesh") return section(kindLabel(node.kind), ...this.meshFields(node));
@@ -617,6 +623,12 @@ export class NodeInspector {
         ];
     }
 
+    /** 这个节点此刻存着的着色器参数。面板里的 node 是上次渲染的副本，取值要回场景里拿。 */
+    private liveMaps(node: SceneNode): ShaderParam[] {
+        const live = this.scene?.nodes.find((item) => item.id === node.id);
+        return (live ?? node).maps ?? [];
+    }
+
     materialMode(node: SceneNode): MaterialType {
         return node.materialType === "pbr" || node.materialType === "shader" ? node.materialType : "image";
     }
@@ -636,7 +648,7 @@ export class NodeInspector {
                 { ...look, sample: room ? BACKDROP_FRAGMENT : OBJECT_SAMPLE },
                 (url, source, name, assetId) => this.actions.bindNodeShader(node.id, url, source, name, assetId),
             ));
-            fields.push(this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => node.maps ?? [], (maps) => this.actions.setShaderMaps(node.id, maps)));
+            fields.push(this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => this.liveMaps(node), (maps) => this.actions.setShaderMaps(node.id, maps)));
             return fields;
         }
         if (node.kind === "mesh" || node.kind === "image") fields.push(...this.materialFields(node, type === "pbr"));

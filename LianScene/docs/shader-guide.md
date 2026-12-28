@@ -107,8 +107,8 @@ varying vec2 vUv;
 
 ```glsl
 uniform sampler2D uScene;
-uniform vec3 uTint; // 染色
-uniform float uAmount; // 浓度 [0, 1]
+uniform vec3 uTint; // 染色 = #ffb8d1
+uniform float uAmount; // 浓度 [0, 1] = 0.65
 varying vec2 vUv;
 void main() {
     vec4 color = texture2D(uScene, vUv);
@@ -117,7 +117,7 @@ void main() {
 }
 ```
 
-新建后处理时编辑框里就是这一份，染色是粉色，浓度是 0.65。点「填入示例」会换回这一份，缺了的参数会补上。
+新建后处理时编辑框里就是这一份。染色和浓度的初始值写在注释的 `=` 后面，面板一打开就是粉色和 0.65。点「填入示例」会换回这一份。
 
 ## 参数
 
@@ -127,20 +127,27 @@ void main() {
 
 数值还可以在别名后面加范围，写成 `[最小, 最大]`。两个数能读出来、而且不相等，输入框旁边就多一条滑动条，滑动范围就是这两个数。空格和中文逗号都可以。没写范围，或写得认不出来，就还是只有输入框。输入框仍能打出范围外的数，滑动条只在这段里拖。
 
+注释最后还能用 `= 值` 写初始值。没有人改过这个参数时，面板和画面都按这个值走，而不是落到 0 或白色。写在范围后面，范围可以不写。
+
 ```glsl
-uniform float uAmount; // 浓度 [0, 1]
-uniform int uSteps; // 步数 [1, 8]
-uniform vec2 uOffset; // 偏移 [-1, 1]
-uniform vec3 uTint; // 染色
-uniform vec4 uFade; // 淡出
+uniform float uAmount; // 浓度 [0, 1] = 0.65
+uniform float uGain; // 增益 = 2.5
+uniform int uSteps; // 步数 [1, 8] = 3
+uniform vec2 uOffset; // 偏移 [-1, 1] = 0.2, -0.4
+uniform vec3 uTint; // 染色 = #ffb8d1
+uniform vec4 uFade; // 淡出 = #11223380
 uniform sampler2D uNight; // 夜景
 ```
+
+数值的初始值按分量写，用逗号或空格隔开；只写一个时两个分量都用它。`int` 会取整。颜色收 `#rgb`、`#rrggbb` 和 `#rrggbbaa` 三种写法，`vec3` 丢掉透明度。`sampler2D` 没有初始值。读不出来的初始值当没写，那一段仍留在别名里。
+
+初始值不进存档。参数的取值和初始值一样时不写进房间数据，所以改注释里的初始值，没改过的参数会跟着变。贴图不受影响。
 
 `float`、`int`、`vec2` 是数值。`vec2` 的两个分量共用这一段范围。`vec3` 是颜色。`vec4` 是颜色加透明度。`sampler2D` 是贴图。一行只能声明一个，末尾要有分号。`mat3`、`bool`、数组扫不到。
 
 内置名字不会变成参数。环境着色器跳过 `uTime`、`uClock`、`uDate`、`uResolution`、`uZoom`、`uCenter`、`uFocus`。对象着色器再跳过 `uMap`。房间背景和背景图还会跳过取景用的 `uLocked`、`uDistance`、`uRefMatrix`、`uInvMatrix`、`uFit`。后处理跳过 `uScene`、`uTime`、`uClock`、`uDate`、`uResolution`。`uScene` 是整幅画面，`uMap` 仍是这张图自己的贴图。
 
-颜色按你选的颜色进着色器，引擎先转成线性再相乘。没改过的数值是 0，颜色是白。
+颜色按你选的颜色进着色器，引擎先转成线性再相乘。没改过、注释里也没写初始值的数值是 0，颜色是白。
 
 贴图的包裹方式在选图时定好，一张图到处同一种：重复、夹边或镜像。没定过的图按重复用。换包裹方式会改到所有用这张图的地方。
 

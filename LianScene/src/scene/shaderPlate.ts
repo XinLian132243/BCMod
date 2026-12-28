@@ -71,14 +71,22 @@ const scratch = new Color();
 
 export type ShaderDeclKind = "sampler2D" | "float" | "int" | "vec2" | "vec3" | "vec4";
 
+/** 注释末尾 `= ` 写的初始值。数值用 value，颜色用 color。 */
+export interface ShaderDefault {
+    value?: number[];
+    color?: string;
+}
+
 export interface ShaderDecl {
     kind: ShaderDeclKind;
     name: string;
-    /** 同一行 // 或块注释里的别名，不含末尾的范围。空着就用变量名。 */
+    /** 同一行 // 或块注释里的别名，不含末尾的范围和初始值。空着就用变量名。 */
     label: string;
     /** 别名后面的 [最小, 最大]。两个数不相等才算配上。 */
     min?: number;
     max?: number;
+    /** 这个参数没被改过时按它赋值，而不是 0 或白色。 */
+    def?: ShaderDefault;
 }
 
 /** 这个节点的着色器里，哪些 uniform 留给引擎。 */
@@ -101,7 +109,8 @@ export function shaderDecls(source: string, reserved: ReadonlySet<string>): Shad
         seen.add(name);
         if (decls.length >= MAX_SHADER_PARAMS) break;
         const alias = splitAlias(label);
-        decls.push({ kind, name, label: alias.label, min: alias.min, max: alias.max });
+        const def = parseDefault(kind, alias.def);
+        decls.push({ kind, name, label: alias.label, min: alias.min, max: alias.max, ...(def ? { def } : {}) });
     }
     return decls;
 }
@@ -152,63 +161,117 @@ export function applyShaderParams(
 function writeValue(uniforms: Record<string, { value: unknown }>, decl: ShaderDecl, param: ShaderParam | undefined): void {
     const slot = uniforms[decl.name];
     if (decl.kind === "float") {
-        if (!slot || typeof slot.value !== "number") uniforms[decl.name] = { value: readNum(param, 0, 0) };
-        else slot.value = readNum(param, 0, 0);
+        if (!slot || typeof slot.value !== "number") uniforms[decl.name] = { value: readNum(decl, param, 0) };
+        else slot.value = readNum(decl, param, 0);
         return;
     }
     if (decl.kind === "int") {
-        const next = Math.round(readNum(param, 0, 0));
+        const next = Math.round(readNum(decl, param, 0));
         if (!slot || typeof slot.value !== "number") uniforms[decl.name] = { value: next };
         else slot.value = next;
         return;
     }
     if (decl.kind === "vec2") {
         const value = slot?.value instanceof Vector2 ? slot.value : new Vector2();
-        value.set(readNum(param, 0, 0), readNum(param, 1, 0));
+        value.set(readNum(decl, param, 0), readNum(decl, param, 1));
         if (!slot || !(slot.value instanceof Vector2)) uniforms[decl.name] = { value };
         return;
     }
     if (decl.kind === "vec3") {
         const value = slot?.value instanceof Color ? slot.value : new Color();
-        value.set(rgbOf(param));
+        value.set(rgbOf(decl, param));
         if (!slot || !(slot.value instanceof Color)) uniforms[decl.name] = { value };
         return;
     }
     const value = slot?.value instanceof Vector4 ? slot.value : new Vector4(1, 1, 1, 1);
-    scratch.set(rgbOf(param));
-    value.set(scratch.r, scratch.g, scratch.b, alphaOf(param));
+    scratch.set(rgbOf(decl, param));
+    value.set(scratch.r, scratch.g, scratch.b, alphaOf(decl, param));
     if (!slot || !(slot.value instanceof Vector4)) uniforms[decl.name] = { value };
 }
 
-function readNum(param: ShaderParam | undefined, index: number, fallback: number): number {
+/** 没改过的参数按注释里的初始值。注释也没写才落到 0。 */
+export function defaultNum(decl: ShaderDecl, index: number): number {
+    const value = decl.def?.value?.[index] ?? decl.def?.value?.[0];
+    return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/** 没改过的颜色按注释里的初始值。注释也没写才落到白色。 */
+export function defaultColor(decl: ShaderDecl): string {
+    const color = decl.def?.color ?? "";
+    return /^#[0-9a-fA-F]{6}/.test(color) ? color : "#ffffff";
+}
+
+function readNum(decl: ShaderDecl, param: ShaderParam | undefined, index: number): number {
     const value = param?.value?.[index];
-    if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+    if (typeof value !== "number" || !Number.isFinite(value)) return defaultNum(decl, index);
     return Math.min(1e6, Math.max(-1e6, value));
 }
 
-function rgbOf(param: ShaderParam | undefined): string {
+function rgbOf(decl: ShaderDecl, param: ShaderParam | undefined): string {
     const color = param?.color ?? "";
-    return /^#[0-9a-fA-F]{6}/.test(color) ? color.slice(0, 7) : "#ffffff";
+    return /^#[0-9a-fA-F]{6}/.test(color) ? color.slice(0, 7) : defaultColor(decl).slice(0, 7);
 }
 
-function alphaOf(param: ShaderParam | undefined): number {
+function alphaOf(decl: ShaderDecl, param: ShaderParam | undefined): number {
     const color = param?.color ?? "";
-    if (!/^#[0-9a-fA-F]{8}$/.test(color)) return 1;
-    return parseInt(color.slice(7, 9), 16) / 255;
+    if (/^#[0-9a-fA-F]{8}$/.test(color)) return parseInt(color.slice(7, 9), 16) / 255;
+    if (color) return 1;
+    const fallback = decl.def?.color ?? "";
+    if (/^#[0-9a-fA-F]{8}$/.test(fallback)) return parseInt(fallback.slice(7, 9), 16) / 255;
+    return 1;
 }
 
 const RANGE = /\[\s*(-?(?:\d+\.?\d*|\.\d+))\s*[,，]\s*(-?(?:\d+\.?\d*|\.\d+))\s*\]\s*$/;
+/** 注释末尾的 `= 0.5`、`= 0.2, 0.8`、`= #ffb8d1`。等号前后的空格可有可无。 */
+const DEFAULT_TAIL = /[=＝]\s*([^=＝]*)$/;
 
-/** 别名末尾的 [0, 1] 是滑动范围。配不上就整段仍当别名。 */
-function splitAlias(raw: string): { label: string; min?: number; max?: number } {
-    const text = raw.trim();
+/**
+ * 别名末尾的 [0, 1] 是滑动范围，再后面的 `= 值` 是初始值。
+ * 两段都配不上时整段仍当别名。
+ */
+function splitAlias(raw: string): { label: string; min?: number; max?: number; def?: string } {
+    const whole = raw.trim();
+    const tail = DEFAULT_TAIL.exec(whole);
+    const def = tail?.[1]?.trim();
+    const text = (tail ? whole.slice(0, tail.index) : whole).trim();
     const found = RANGE.exec(text);
-    if (!found) return { label: text.slice(0, 32) };
+    if (!found) return { label: text.slice(0, 32), def };
     const min = Number(found[1]);
     const max = Number(found[2]);
-    if (!Number.isFinite(min) || !Number.isFinite(max) || min === max) return { label: text.slice(0, 32) };
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min === max) return { label: text.slice(0, 32), def };
     const label = text.slice(0, found.index).trim().slice(0, 32);
-    return { label, min: Math.min(min, max), max: Math.max(min, max) };
+    return { label, min: Math.min(min, max), max: Math.max(min, max), def };
+}
+
+/** 把注释里写的初始值读成这个类型认的形状。读不出来就当没写。 */
+function parseDefault(kind: ShaderDeclKind, raw: string | undefined): ShaderDefault | undefined {
+    const text = raw?.trim();
+    if (!text || kind === "sampler2D") return undefined;
+    if (kind === "vec3" || kind === "vec4") {
+        const color = colorDefault(text, kind === "vec4");
+        return color ? { color } : undefined;
+    }
+    const count = kind === "vec2" ? 2 : 1;
+    const parts = text.split(/[\s,，]+/).filter(Boolean).slice(0, count);
+    if (!parts.length) return undefined;
+    const value: number[] = [];
+    for (let i = 0; i < count; i++) {
+        const parsed = Number(parts[i] ?? parts[parts.length - 1]);
+        if (!Number.isFinite(parsed)) return undefined;
+        value.push(kind === "int" ? Math.round(parsed) : Math.min(1e6, Math.max(-1e6, parsed)));
+    }
+    return { value };
+}
+
+/** `#rgb`、`#rrggbb`、`#rrggbbaa` 都收。vec3 丢掉透明度。 */
+function colorDefault(text: string, keepAlpha: boolean): string {
+    const body = text.replace(/^#/, "").toLowerCase();
+    if (!/^[0-9a-f]+$/.test(body)) return "";
+    const rgb = body.length === 3 ? [...body].map((ch) => `${ch}${ch}`).join("") : body.slice(0, 6);
+    if (rgb.length !== 6) return "";
+    if (!keepAlpha) return `#${rgb}`;
+    const alpha = body.length === 8 ? body.slice(6, 8) : "ff";
+    return `#${rgb}${alpha}`;
 }
 
 function lineAlias(line: string): { code: string; label: string } {
