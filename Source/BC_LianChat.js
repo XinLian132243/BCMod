@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BC LianChat
 // @namespace    https://www.bondageprojects.com/
-// @version      0.1.2
+// @version      0.1.3
 // @description  LianChat
 // @author       XinLian
 // @match https://*.bondageprojects.elementfx.com/R*/*
@@ -25,7 +25,7 @@
 
     const MOD_NAME = "LianChat";
     const MOD_FULL_NAME = "LianChat";
-    const MOD_VERSION = "0.1.2";
+    const MOD_VERSION = "0.1.3";
 
 
     const mod = bcModSdk.registerMod({
@@ -1751,7 +1751,7 @@
         if (!message) return "";
 
         // 定义需要截断的特殊字符串列表
-        const specialStrings = ['{"messageType"', '{"messageType"'];
+        const specialStrings = ['{"messageColor"', '{"messageColor"', '{"messageType"', '{"messageType"'];
 
         // 查找最早出现的特殊字符串位置
         let cutIndex = message.length;
