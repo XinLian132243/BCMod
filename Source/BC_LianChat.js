@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BC LianChat
 // @namespace    https://www.bondageprojects.com/
-// @version      0.1.2
+// @version      0.1.3
 // @description  LianChat
 // @author       XinLian
 // @match https://*.bondageprojects.elementfx.com/R*/*
@@ -25,7 +25,7 @@
 
     const MOD_NAME = "LianChat";
     const MOD_FULL_NAME = "LianChat";
-    const MOD_VERSION = "0.1.2";
+    const MOD_VERSION = "0.1.3";
 
 
     const mod = bcModSdk.registerMod({
@@ -1750,24 +1750,14 @@
     function processBeepMessage(message) {
         if (!message) return "";
 
-        // 定义需要截断的特殊字符串列表
-        const specialStrings = ['{"messageType"', '{"messageType"'];
+        // (U+F124) 是 WCE 风格元数据分隔符
+        const markerIndex = message.indexOf('\uF124');
 
-        // 查找最早出现的特殊字符串位置
-        let cutIndex = message.length;
-        for (const str of specialStrings) {
-            const index = message.indexOf(str);
-            if (index > 0 && index < cutIndex) {
-                cutIndex = index;
-            }
+        if (markerIndex >= 0) {
+            message = message.substring(0, markerIndex).trim();
         }
 
-        // 如果找到了需要截断的位置，进行截断
-        if (cutIndex < message.length) {
-            message = message.substring(0, cutIndex).trim();
-        }
-
-        // 去掉末尾的换行符
+        // 去除尾部换行符
         return message.replace(/[\r\n]+$/, '');
     }
 
