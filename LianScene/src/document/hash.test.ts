@@ -40,6 +40,13 @@ describe("房间场景哈希", () => {
         expect(after).not.toBe(before);
     });
 
+    it("开关按拘束限制移动也要让哈希变", () => {
+        const before = bookWith(sceneWith(undefined));
+        const after = { ...bookWith(sceneWith(undefined)), bindMove: true };
+        expect(fullBookHash(after, (slot) => slot.scene ?? null, noText))
+            .not.toBe(fullBookHash(before, (slot) => slot.scene ?? null, noText));
+    });
+
     it("只改分享设置也要让哈希变", () => {
         const scene = sceneWith(undefined);
         const before = fullBookHash(bookWith(scene), (slot) => slot.scene ?? null, noText);

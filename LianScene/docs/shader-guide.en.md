@@ -119,6 +119,15 @@ void main() {
 
 A new post process starts with this shader. Tint and Amount carry their starting values after `=` in the comment, so the panel opens at pink and 0.65. Insert example puts this copy back.
 
+### Applies to
+
+Every post process node has an Applies to setting:
+
+- **Everything**: grades the whole picture after characters are drawn. The picture travels to the GPU and back, four full-size copies per frame.
+- **Background only**: grades before characters are drawn, so characters are untouched. It stays on the GPU and needs none of those four copies, so it costs noticeably less.
+
+Pick Background only when you want to treat the environment and leave characters alone. Both kinds can live in one chain: treat the environment with Background only, then press a layer over everything. Within one kind, the list still runs top to bottom.
+
 ## Parameters
 
 Parameters are not added in the panel. After Apply, the engine scans `uniform` from the top of the code. Built-in names are hidden. The rest appear above the source. Each row shows the alias, the variable name, and the control, from left to right.

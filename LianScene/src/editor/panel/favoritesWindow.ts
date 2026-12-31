@@ -74,7 +74,9 @@ export class FavoritesWindow {
         const bar = document.createElement("div");
         bar.className = "lse-lib-bar";
         this.titleText.className = "lse-fav-title";
-        const close = button(t("fav.close"), () => void this.close());
+        const close = button("✕", () => void this.close());
+        close.classList.add("lse-win-x");
+        close.title = t("fav.close");
         const tabs = document.createElement("div");
         tabs.className = "lse-lib-tabs";
         for (const id of ["mine", "samples"] as const) {

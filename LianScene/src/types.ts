@@ -168,6 +168,8 @@ export interface SceneNode {
     shaderUrl?: string;
     /** 着色器里非内置 uniform 的取值。名单由代码扫描，这里只留改过的值。 */
     maps?: ShaderParam[];
+    /** 后处理作用范围。不写按 all。 */
+    postScope?: PostScope;
     /** 文字节点的内容和样式。 */
     textStyle?: TextLook;
     /** 实体挂上的脚本资源 GUID。一个实体只挂一个。 */
@@ -183,6 +185,18 @@ export interface ScenePose {
     y: number;
     z: number;
     yaw: number;
+}
+
+/**
+ * 后处理染哪一层。
+ * all 等角色画完再染整幅画面，要走一趟画布往返。
+ * bg 在角色画上去之前染，全程在显卡上，比 all 省。
+ */
+export type PostScope = "all" | "bg";
+export const POST_SCOPES: PostScope[] = ["all", "bg"];
+
+export function postScopeOf(value: unknown): PostScope {
+    return value === "bg" ? "bg" : "all";
 }
 
 export type SharePerm = "whitelist" | "admin" | "anyone";
@@ -336,6 +350,23 @@ export interface RoomBook {
     shareScripts?: boolean;
     /** 房管撤销的分享项。 */
     shareRevoked?: ShareRevoke[];
+    /**
+     * 按拘束状态限制走动。缺省不限制。
+     * 开了之后：缓慢时自己走得慢一半，完全不能走时右键走不动。
+     * 别人「移动TA」仍然有效，拖拽也照旧。
+     */
+    bindMove?: boolean;
+}
+
+/** 走路要减速还是干脆走不动。 */
+export type MoveLimit = "free" | "slow" | "stuck";
+
+/** 按原版的拘束效果判断。拿不到角色或没开限制时一律放行。 */
+export function moveLimitOf(limited: boolean): MoveLimit {
+    if (!limited || typeof Player === "undefined" || !Player) return "free";
+    if (typeof Player.CanWalk === "function" && !Player.CanWalk()) return "stuck";
+    if (typeof Player.IsSlow === "function" && Player.IsSlow()) return "slow";
+    return "free";
 }
 
 export const MAX_SCENES = 16;

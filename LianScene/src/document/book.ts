@@ -74,7 +74,8 @@ export function parseRoomBook(value: unknown): RoomBook | null {
     if (value.shareLibrary === false) book.shareLibrary = false;
     if (value.shareScripts === false) book.shareScripts = false;
     const revoked = parseRevoked(value.shareRevoked);
-    if (revoked.length) book.shareRevoked = revoked;
+    if (revoked.length)     book.shareRevoked = revoked;
+    if (value.bindMove === true) book.bindMove = true;
     return book;
 }
 
@@ -124,6 +125,7 @@ export function packRoomBook(book: RoomBook): RoomBook {
     if (book.shareLibrary === false) packed.shareLibrary = false;
     if (book.shareScripts === false) packed.shareScripts = false;
     if (book.shareRevoked?.length) packed.shareRevoked = book.shareRevoked.map((item) => ({ ...item, assets: item.assets ? [...item.assets] : undefined, nodes: item.nodes ? [...item.nodes] : undefined }));
+    if (book.bindMove) packed.bindMove = true;
     return packed;
 }
 

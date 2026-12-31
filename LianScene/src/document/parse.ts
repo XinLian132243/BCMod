@@ -133,6 +133,7 @@ function parseNode(value: unknown, assets: SceneAsset[]): SceneNode | null {
         }
         const maps = parseParams(value.maps, POST_RESERVED, assets);
         if (maps.length) node.maps = maps;
+        if (value.postScope === "bg") node.postScope = "bg";
     }
     if (kind === "light") {
         const light = LIGHTS.has(value.light as LightType) ? value.light as LightType : "point";

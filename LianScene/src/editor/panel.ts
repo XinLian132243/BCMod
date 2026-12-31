@@ -11,6 +11,7 @@ import { ensureStyle } from "./panel/styles";
 import { askDeleteScene, askDropAsset, button, clamp, declSig, hint, section, urlSig } from "./panel/widgets";
 import { NodeInspector } from "./panel/nodeInspector";
 import { LibraryWindow } from "./panel/libraryWindow";
+import { BookWindow } from "./panel/bookWindow";
 import { AddMenu } from "./panel/addMenu";
 import { NodeList, SPAWN_ID } from "./panel/nodeList";
 import { SceneInspector } from "./panel/sceneInspector";
@@ -82,6 +83,7 @@ export interface EditorActions {
     addLibraryAsset(kind: AssetKind, url: string, source: string, wrap: WrapMode, name: string): string;
     setEnvMaps(maps: ShaderParam[]): void;
     setMaterialType(id: string, type: MaterialType): void;
+    setPostScope(id: string, scope: import("../types").PostScope): void;
     addSheet(url: string): void;
     setShader(id: string, source: string): void;
     setShaderUrl(id: string, url: string): void;
@@ -99,6 +101,7 @@ export interface EditorActions {
     setShareKind(kind: import("../types").ShareKind, on: boolean): void;
     setShareLibrary(on: boolean): void;
     setShareScripts(on: boolean): void;
+    setBindMove(on: boolean): void;
     undo(): void;
     redo(): void;
     retryAsset(url: string): void;
@@ -132,7 +135,10 @@ export class EditorPanel {
     private addSceneBtn: HTMLButtonElement | null = null;
     private readonly libraryBtn = document.createElement("button");
     private readonly libraryWin: LibraryWindow;
+    private readonly bookWindow: BookWindow;
     private readonly transfer = document.createElement("button");
+    /** ⋯ 里的房间场景设置。分享权限这些只在这里改。 */
+    private readonly bookBtn = document.createElement("button");
     private readonly removeScene = document.createElement("button");
     private readonly stageTitle = document.createElement("span");
     private readonly editorBody = document.createElement("div");
@@ -244,6 +250,16 @@ export class EditorPanel {
             bindDrag: (handle, target) => this.bindWindowDrag(handle, target),
             resizeHandle: (target, minW, minH) => this.resizeHandle(target, minW, minH),
         });
+        this.bookWindow = new BookWindow({
+            book: () => this.book,
+            scene: () => this.scene,
+            actions: () => this.actions,
+            sceneInspector: () => this.sceneIns,
+            button: this.bookBtn,
+            anchor: () => this.root.getBoundingClientRect(),
+            bindDrag: (handle, target) => this.bindWindowDrag(handle, target),
+            resizeHandle: (target, minW, minH) => this.resizeHandle(target, minW, minH),
+        });
         this.favoritesBtn.type = "button";
         this.favoritesBtn.className = "lse-btn";
         this.favoritesBtn.style.display = "none";
@@ -290,7 +306,14 @@ export class EditorPanel {
             this.moreMenu.style.display = "none";
             askDeleteScene(() => this.actions.deleteScene());
         };
-        this.moreMenu.append(this.transfer, this.removeScene);
+        this.bookBtn.type = "button";
+        this.bookBtn.className = "lse-menu-item";
+        this.bookBtn.onclick = (event) => {
+            event.stopPropagation();
+            this.moreMenu.style.display = "none";
+            this.bookWindow.toggle();
+        };
+        this.moreMenu.append(this.bookBtn, this.transfer, this.removeScene);
         const moreWrap = document.createElement("div");
         moreWrap.className = "lse-more";
         moreWrap.append(this.more, this.moreMenu);
@@ -361,6 +384,7 @@ export class EditorPanel {
         this.redoBtn.textContent = t("ui.redo");
         this.transfer.textContent = t("ui.transfer");
         this.removeScene.textContent = t("ui.deleteScene");
+        this.bookBtn.textContent = t("ui.bookSettings");
         this.titleLabel.textContent = this.personal ? t("ui.myObjects") : t("ui.scene");
         if (this.addBtn) this.addBtn.textContent = t("ui.addNode");
         if (this.addSceneBtn) {
@@ -370,6 +394,7 @@ export class EditorPanel {
         this.libraryBtn.textContent = t("ui.assetLibrary");
         this.favoritesBtn.textContent = t("fav.button");
         this.libraryWin?.paintText();
+        this.bookWindow?.paintText();
         this.stageTitle.textContent = t("ui.preview");
         this.toolButtons.get("translate")!.textContent = t("ui.move");
         this.toolButtons.get("rotate")!.textContent = t("ui.rotate");
@@ -416,6 +441,7 @@ export class EditorPanel {
             this.assets.replaceChildren();
             this.assets.classList.remove("on");
             this.libraryWin.reset();
+            this.bookWindow.reset();
             this.favoritesBtn.classList.remove("on");
             if (this.favorites.isOpen) void this.favorites.close();
             this.holdInspector = false;
@@ -546,6 +572,7 @@ export class EditorPanel {
         this.listKey = "";
         this.inspectorKey = "";
         this.libraryWin.forget();
+        this.bookWindow.forget();
     }
 
     markUsageDirty(): void {
@@ -625,6 +652,7 @@ export class EditorPanel {
         this.showUsage(book);
         this.favoritesBtn.classList.toggle("on", this.favorites.isOpen);
         this.libraryWin.paint();
+        this.bookWindow.sync();
         const listKey = [
             book.main,
             currentId ?? "",
@@ -748,7 +776,7 @@ export class EditorPanel {
         if (!selected) {
             if (this.personal) this.inspector.append(hint(t("ui.personalEditHint")));
             else if (this.setupStep) this.inspector.append(this.sceneIns.setupForm());
-            else this.inspector.append(this.sceneIns.bookSettings());
+            else this.inspector.append(hint(t("ui.bookWindowHint")));
             return;
         }
         const slot = this.book?.scenes.find((item) => item.id === selected);

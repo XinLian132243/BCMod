@@ -51,6 +51,7 @@ export function fullBookHash(
         shareLibrary: book.shareLibrary ?? null,
         shareScripts: book.shareScripts ?? null,
         shareRevoked: book.shareRevoked ?? null,
+        bindMove: book.bindMove ?? null,
     }));
 }
 
@@ -72,6 +73,7 @@ export function packedBookHash(book: RoomBook): string {
         shareLibrary: book.shareLibrary ?? null,
         shareScripts: book.shareScripts ?? null,
         shareRevoked: book.shareRevoked ?? null,
+        bindMove: book.bindMove ?? null,
     }));
 }
 

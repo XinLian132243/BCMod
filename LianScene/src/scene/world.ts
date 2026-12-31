@@ -92,6 +92,24 @@ function groundRing(): LineLoop {
     return ring;
 }
 
+/** 圈中间的叉。走不动时画它，连线不画。 */
+function groundCross(): LineSegments {
+    const arm = 0.16;
+    const geometry = new BufferGeometry().setFromPoints([
+        new Vector3(-arm, 0, -arm), new Vector3(arm, 0, arm),
+        new Vector3(-arm, 0, arm), new Vector3(arm, 0, -arm),
+    ]);
+    const cross = new LineSegments(geometry, new LineBasicMaterial({
+        color: "#ff8a8a",
+        depthTest: false,
+        transparent: true,
+    }));
+    cross.frustumCulled = false;
+    cross.renderOrder = 5;
+    cross.visible = false;
+    return cross;
+}
+
 function dashedLine(points: number, color: string, dash: number, gap: number): Line {
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new Float32BufferAttribute(points * 3, 3));
@@ -259,6 +277,9 @@ export class SceneWorld {
     private spawnArea: SceneSpawn | null = null;
     private readonly moveLine: Line;
     private readonly goalRing: LineLoop;
+    private readonly goalCross: LineSegments;
+    /** 自己现在走不动。落点只画圈加叉，不画连线。 */
+    walkBlocked = false;
     private readonly focusOutline: Mesh;
     private readonly focusTexture: CanvasTexture;
     private readonly entityOutline: Mesh;
@@ -334,6 +355,8 @@ export class SceneWorld {
 
     local: ScenePose = { x: 0, y: 0, z: FLOOR_D / 2 - 0.6, yaw: Math.PI };
     localGoal: ScenePose | null = null;
+    /** 走路速度倍率。房间按拘束限制时，缓慢状态下减半。 */
+    walkScale = 1;
 
     constructor() {
         this.gltf.setCrossOrigin("anonymous");
@@ -386,6 +409,7 @@ export class SceneWorld {
 
         this.moveLine = dashedLine(2, "#ffe08a", 0.22, 0.14);
         this.goalRing = groundRing();
+        this.goalCross = groundCross();
         const outlineCanvas = document.createElement("canvas");
         outlineCanvas.width = 1;
         outlineCanvas.height = 1;
@@ -443,7 +467,7 @@ export class SceneWorld {
         this.floorGrid.frustumCulled = false;
         this.floorGrid.raycast = () => {};
         this.floorGrid.visible = false;
-        this.scene.add(this.moveLine, this.goalRing, this.focusOutline, this.entityOutline, this.floorGrid);
+        this.scene.add(this.moveLine, this.goalRing, this.goalCross, this.focusOutline, this.entityOutline, this.floorGrid);
 
         const skyShell = new SphereGeometry(1, 64, 48);
         this.envMesh = new Mesh(skyShell, this.envBlank);
@@ -1271,24 +1295,25 @@ export class SceneWorld {
         return true;
     }
 
-    /** 先在入口中间横排。这一排按间距排不下时，才换到下一排。 */
-    lineupPoint(spawn: SceneSpawn, index: number, count: number): { x: number; z: number } {
+    /**
+     * 入口里第 slot 个位置。位置只由 slot 决定，和房间人数无关：
+     * 人数一变就整排重算的话，原版调整顺序或有人进出，没装插件的人都会跟着挪。
+     */
+    lineupPoint(spawn: SceneSpawn, slot: number): { x: number; z: number } {
         const stepX = 0.72;
-        const total = Math.max(1, count);
-        const safeIndex = Math.min(Math.max(0, index), total - 1);
+        const safeSlot = Math.max(0, Math.floor(slot));
         const yaw = spawn.rotation.y;
         const cos = Math.cos(yaw);
         const sin = Math.sin(yaw);
         const halfX = Math.max(0.35, Math.abs(spawn.scale?.x ?? 1) / 2) * 0.9;
         const halfZ = Math.max(0.35, Math.abs(spawn.scale?.z ?? 1) / 2) * 0.75;
         const perRow = Math.max(1, Math.floor((halfX * 2) / stepX) + 1);
-        const row = Math.floor(safeIndex / perRow);
-        const col = safeIndex % perRow;
-        const rows = Math.ceil(total / perRow);
-        const cols = Math.min(perRow, total);
-        const lx = cols <= 1 ? 0 : ((cols - 1) * stepX) / 2 - col * stepX;
-        const stepZ = rows <= 1 ? 0 : Math.min(0.9, (halfZ * 2) / (rows - 1));
-        const lz = rows <= 1 ? 0 : -((rows - 1) * stepZ) / 2 + row * stepZ;
+        const row = Math.floor(safeSlot / perRow);
+        const col = safeSlot % perRow;
+        // 整排按入口宽度铺满，第一个人站最左。人来人走都不影响已经定下的位置。
+        const lx = perRow <= 1 ? 0 : ((perRow - 1) * stepX) / 2 - col * stepX;
+        const stepZ = Math.min(0.9, halfZ);
+        const lz = -halfZ + row * stepZ;
         const at = (localX: number, localZ: number) => ({
             x: spawn.x + localX * cos + localZ * sin,
             z: spawn.z - localX * sin + localZ * cos,
@@ -1370,7 +1395,7 @@ export class SceneWorld {
                 this.local.z = end.z;
                 this.localGoal = null;
             } else {
-                const step = Math.min(dist, 2.2 * dt);
+                const step = Math.min(dist, 2.2 * this.walkScale * dt);
                 this.local.x += (dx / dist) * step;
                 this.local.z += (dz / dist) * step;
                 this.local.yaw = Math.atan2(dx, dz);
@@ -1502,6 +1527,7 @@ export class SceneWorld {
     showHover(ndc: { x: number; y: number } | null, lead: { x: number; z: number } | null = null, scene: SceneData | null = null): void {
         this.moveLine.visible = false;
         this.goalRing.visible = false;
+        this.goalCross.visible = false;
         this.focusOutline.visible = false;
         this.entityOutline.visible = false;
         this.focusSolid = null;
@@ -1530,14 +1556,20 @@ export class SceneWorld {
     }
 
     private showTrail(x0: number, z0: number, x1: number, z1: number): void {
+        this.goalRing.position.set(x1, GROUND_Y, z1);
+        this.goalRing.visible = true;
+        // 走不动时只留圈和中间的叉，连线不画。
+        if (this.walkBlocked) {
+            this.goalCross.position.set(x1, GROUND_Y, z1);
+            this.goalCross.visible = true;
+            return;
+        }
         const positions = this.moveLine.geometry.getAttribute("position") as Float32BufferAttribute;
         positions.setXYZ(0, x0, GROUND_Y, z0);
         positions.setXYZ(1, x1, GROUND_Y, z1);
         positions.needsUpdate = true;
         this.moveLine.computeLineDistances();
         this.moveLine.visible = true;
-        this.goalRing.position.set(x1, GROUND_Y, z1);
-        this.goalRing.visible = true;
     }
 
     /** 描边画布是复用的同一个对象。换了画布，或者同一画布重画过，都要重新上传，不然显示的是旧姿势的轮廓。 */
@@ -1755,6 +1787,10 @@ export class SceneWorld {
         }
         this.renderer.initTexture(this.images.white);
         this.renderer.render(this.scene, this.camera);
+        // 只染背景那一档在这里做完。角色还没画上去，整幅画面就在这块画布上。
+        this.post.gradeBackground(this.renderer, this.frame, this.images, (text, label) => {
+            this.shaderLabels.set(text, label);
+        }, elapsed);
         this.paintSolidOutline();
         if (!blit || !MainCanvas) return;
         MainCanvas.drawImage(this.renderer.domElement, 0, 0, 1000, 1000);

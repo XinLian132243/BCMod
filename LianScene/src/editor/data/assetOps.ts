@@ -17,6 +17,8 @@ import {
     type SceneNode,
     type ScriptParam,
     type ShaderParam,
+    postScopeOf,
+    type PostScope,
 } from "../../types";
 import { assignParams, shadable, withDefaults } from "../params";
 import { done, NO, nodeIn, refuse, type OpResult } from "./nodeOps";
@@ -29,6 +31,15 @@ export function setMaterialType(scene: SceneData, id: string, type: MaterialType
         node.shader = BACKDROP_FRAGMENT;
         bindSceneAssets(scene);
     }
+    return done();
+}
+
+/** 后处理染哪一层。all 不写进存档，省几个字节。 */
+export function setPostScope(scene: SceneData, id: string, scope: PostScope): OpResult {
+    const node = nodeIn(scene, id);
+    if (!node || node.kind !== "post" || postScopeOf(node.postScope) === scope) return NO;
+    if (scope === "all") delete node.postScope;
+    else node.postScope = scope;
     return done();
 }
 

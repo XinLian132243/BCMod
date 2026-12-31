@@ -6,7 +6,7 @@ import { postFragment } from "../../scene/postPass";
 import { defaultColor, defaultNum, ENV_RESERVED, reservedFor, shaderDecls, type ShaderDecl } from "../../scene/shaderPlate";
 import { cleanText, defaultTextLook, MAX_TEXT, normalizeTextLook, TEXT_FONT_LABEL } from "../../scene/textPlate";
 import { addTrustedHost, previewUrl, trustDomain } from "../../sync/hostTrust";
-import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isLockedBackdrop, isRoomKind, MAX_ENV_SHADER, type ImageFacing, type LightType, type MaterialType, type MeshShape, type NodeRole, type SceneAsset, type SceneData, type SceneNode, type ShaderParam, type TextAlign, type TextFont, type Vec3 } from "../../types";
+import { clampFarDistance, DEFAULT_FAR_DISTANCE, FAR_DISTANCE_MAX, FAR_DISTANCE_MIN, isEntityKind, isLockedBackdrop, isRoomKind, MAX_ENV_SHADER, postScopeOf, type ImageFacing, type LightType, type MaterialType, type MeshShape, type NodeRole, type PostScope, type SceneAsset, type SceneData, type SceneNode, type ShaderParam, type TextAlign, type TextFont, type Vec3 } from "../../types";
 import { assetCaption, assetSlot, findAsset, libraryScripts, libraryShaders, nextAssetName, pickModel, pickScript, pickShader, shaderCaption, type ShaderPickOptions } from "../assetPicker";
 import type { EditorActions } from "../panel";
 import { imageCaption, pickImage, type ImageRef } from "../picker";
@@ -482,6 +482,7 @@ export class NodeInspector {
             const look = this.shaderProfile("post");
             return section(
                 kindLabel(node.kind),
+                this.postScopeField(node),
                 this.shaderSlot(node.shaderUrl ?? "", node.shader ?? "", node.shaderRef, { ...look, sample: postFragment() }, (url, source, name, assetId) => this.actions.bindNodeShader(node.id, url, source, name, assetId)),
                 this.shaderParams(node.shader ?? "", reservedFor(node.kind), () => this.liveMaps(node), (maps) => this.actions.setShaderMaps(node.id, maps)),
             );
@@ -534,6 +535,15 @@ export class NodeInspector {
         const fields: HTMLElement[] = [slot];
         if (source.trim()) fields.push(scriptParamPanel(node, source, this.locked, (maps) => this.actions.setScriptMaps(node.id, maps)));
         return section(t("ui.function"), ...fields);
+    }
+
+    /** 后处理染哪一层。只染背景那一档不经过画布往返，比整幅省。 */
+    postScopeField(node: SceneNode): HTMLElement {
+        const select = choice({ all: t("ui.postScopeAll"), bg: t("ui.postScopeBg") }, postScopeOf(node.postScope));
+        select.onchange = () => this.actions.setPostScope(node.id, select.value as PostScope);
+        const box = document.createElement("div");
+        box.append(labeled(t("ui.postScope"), select));
+        return box;
     }
 
     facingField(node: SceneNode): HTMLElement {

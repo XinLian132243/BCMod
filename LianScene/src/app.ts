@@ -16,6 +16,7 @@ import { ShaderResolveCache } from "./document/shaders";
 import { ScriptPlay } from "./script/play";
 import { DownloadPipeline } from "./download/pipeline";
 import { clearRoomScene, forgetRoomBook, publishRoomBook, readRoomBook } from "./sync/roomStore";
+import { lineupSlots } from "./scene/lineupSlots";
 import { roomUpdateBytes } from "./sync/packet";
 import { loadZstdCodec, zstdReady } from "./sync/zstdCodec";
 import { syncDataReady } from "./sync/dataReady";
@@ -25,7 +26,7 @@ import { readPose, writeLocalPose } from "./sync/pose";
 import { requestWalk } from "./sync/walk";
 import type { SceneMessage } from "./sync/envelope";
 import { clearNet, pumpNet, receiveSceneMessage as enqueueIncoming } from "./sync/net";
-import { emptyBook, MAX_ROOM_PACKET_BYTES, type RoomBook, type SceneData } from "./types";
+import { emptyBook, MAX_ROOM_PACKET_BYTES, moveLimitOf, type MoveLimit, type RoomBook, type SceneData } from "./types";
 import { clearShareLayer, mergePlayScene, mergeRoomEditScene, mineNodeId, parseOwnedId, readSelfShare, shareNodeId } from "./document/mergeScene";
 import { clearLocalShare, clearShareMemory, cloneShareBag, incomingShareBag, writeLocalShare } from "./sync/ownedNodes";
 import { shareNodesAllowed } from "./sync/sharePerm";
@@ -456,6 +457,10 @@ export class SceneApp {
         const roomName = ChatRoomData?.Name ?? "";
         if (roomName !== this.roomName) this.openedHash = "";
         const roomHash = this.busyEdit() ? "" : (readRoomBook()?.hash ?? "");
+        // 缓慢时自己走得慢一半。别人「移动TA」走的也是这条路，一样受影响。
+        const limit = this.moveLimit();
+        this.world.walkScale = limit === "slow" ? 0.5 : 1;
+        this.world.walkBlocked = limit === "stuck";
         this.world.sync(scene, this.busyEdit());
         if (this.busyEdit()) this.panel.syncAssets(this.downloads.report());
         if (roomHash) this.openedHash = roomHash;
@@ -467,14 +472,18 @@ export class SceneApp {
         this.world.showEditorCanvas(this.busyEdit(), this.panel.stage);
         const spawn = scene.spawn ?? this.world.groundEntrance();
         const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
+        // 没写位置的人按会员号依次占空位。名单顺序变了也不会让人跟着挪。
+        const slots = lineupSlots(roster.map((character) => ({
+            member: character.MemberNumber as number,
+            placed: Boolean(character.IsPlayer() ? this.world.local : readPose(character.MapData)),
+        })));
         const entries = roster.flatMap((character) => {
             const source = portraitSource(character);
             if (!source || character.MemberNumber == null) return [];
             const mine = character.IsPlayer();
-            const index = roster.findIndex((item) => item.MemberNumber === character.MemberNumber);
             const saved = mine ? this.world.local : readPose(character.MapData);
             const pose = saved ?? (spawn
-                ? { ...this.world.lineupPoint(spawn, index, roster.length), y: 0, yaw: spawn.rotation.y }
+                ? { ...this.world.lineupPoint(spawn, slots.get(character.MemberNumber) ?? 0), y: 0, yaw: spawn.rotation.y }
                 : null);
             if (!pose) return [];
             return [{
@@ -622,9 +631,16 @@ export class SceneApp {
         if (!ndc) return false;
         this.placing = null;
         this.personMenu.hide();
+        // 房间开了按拘束限制时，完全走不动就只能靠别人「移动TA」。地上的叉已经说明了，不再提示。
+        if (this.moveLimit() === "stuck") return true;
         const spot = this.world.moveSpot(ndc.x, ndc.y, undefined, undefined, true);
         if (spot) this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
         return true;
+    }
+
+    /** 这个房间按拘束限制走动时，自己现在是哪一档。 */
+    private moveLimit(): MoveLimit {
+        return moveLimitOf(readRoomBook()?.bindMove === true);
     }
 
     /** 对方点了移动TA，这里按自己的走路走向那个点。 */
@@ -1173,9 +1189,14 @@ export class SceneApp {
         const spawn = scene.spawn ?? this.world.groundEntrance();
         if (!pose || !this.world.walkableAt(pose.x, pose.z)) {
             if (!spawn) return;
-            const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
-            const index = Math.max(0, roster.findIndex((character) => character.IsPlayer()));
-            const spot = this.world.lineupPoint(spawn, index, roster.length);
+            // 自己落在哪一格，和别人看到的算法一致：按会员号占空位。
+            const slots = lineupSlots(ChatRoomCharacter
+                .filter((character) => character.MemberNumber != null)
+                .map((character) => ({
+                    member: character.MemberNumber as number,
+                    placed: !character.IsPlayer() && Boolean(readPose(character.MapData)),
+                })));
+            const spot = this.world.lineupPoint(spawn, slots.get(Player.MemberNumber as number) ?? 0);
             this.world.local = { x: spot.x, y: 0, z: spot.z, yaw: spawn.rotation.y };
             writeLocalPose(this.world.local);
         } else {

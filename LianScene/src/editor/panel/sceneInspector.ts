@@ -33,20 +33,25 @@ export class SceneInspector {
         return section(t("ui.chooseMode"), hint(t("ui.chooseModeHint")), this.newSceneForm(), ...cards);
     }
 
-    bookSettings(): HTMLElement {
+    /** 房间设置窗口的一页。场景、分享、规则各自一页，不再堆在一起。 */
+    bookPage(tab: "scenes" | "share" | "rules"): HTMLElement {
         const wrap = document.createElement("div");
         wrap.style.display = "contents";
+        if (tab === "share") wrap.append(this.shareSettings());
+        else if (tab === "rules") wrap.append(this.roomRules());
+        else wrap.append(this.sceneList(), this.newSceneForm());
+        return wrap;
+    }
+
+    private sceneList(): HTMLElement {
         const fields: HTMLElement[] = [hint(t("ui.bookHint"))];
         const book = this.host.book();
-        if (book) {
-            for (const slot of book.scenes) {
-                const name = slot.name?.trim() || t("ui.scene");
-                const mark = slot.id === book.main ? t("ui.mainScene") : t("ui.switchScene");
-                fields.push(button(`${name} · ${mark}`, () => this.host.actions().selectScene(slot.id), slot.id === this.host.currentId() ? "primary" : "ghost"));
-            }
+        for (const slot of book?.scenes ?? []) {
+            const name = slot.name?.trim() || t("ui.scene");
+            const mark = slot.id === book?.main ? t("ui.mainScene") : t("ui.switchScene");
+            fields.push(button(`${name} · ${mark}`, () => this.host.actions().selectScene(slot.id), slot.id === this.host.currentId() ? "primary" : "ghost"));
         }
-        wrap.append(section(t("ui.roomScenes"), ...fields), this.shareSettings(), this.newSceneForm());
-        return wrap;
+        return section(t("ui.roomScenes"), ...fields);
     }
 
     private shareSettings(): HTMLElement {
@@ -85,6 +90,16 @@ export class SceneInspector {
             labeled(t("ui.shareLibrary"), library),
             labeled(t("ui.shareScripts"), scripts),
         );
+    }
+
+    /** 房间规则。现在只有按拘束限制移动。 */
+    private roomRules(): HTMLElement {
+        const bind = document.createElement("input");
+        bind.type = "checkbox";
+        bind.checked = this.host.book()?.bindMove === true;
+        bind.classList.add("lse-keep");
+        bind.onchange = () => this.host.actions().setBindMove(bind.checked);
+        return section(t("ui.bookTabRules"), labeled(t("ui.bindMove"), bind));
     }
 
     private newSceneForm(): HTMLElement {

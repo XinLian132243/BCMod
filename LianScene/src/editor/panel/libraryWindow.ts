@@ -44,6 +44,7 @@ export class LibraryWindow {
     private selected: string | null = null;
     private key = "";
     private detailKey = "";
+    private readonly close: HTMLButtonElement;
 
     constructor(private readonly host: LibraryHost) {
         this.root.className = "lse-lib";
@@ -57,7 +58,9 @@ export class LibraryWindow {
             this.tabs.set(kind, tab);
             this.tabBar.append(tab);
         }
-        this.bar.append(this.tabBar, this.title);
+        this.close = button("✕", () => { if (this.open) this.toggle(); });
+        this.close.classList.add("lse-win-x");
+        this.bar.append(this.tabBar, this.title, this.close);
         this.root.append(this.bar, this.body, this.detail, host.resizeHandle(this.root, 320, 280));
         host.bindDrag(this.bar, this.root);
         document.body.append(this.root);
@@ -67,6 +70,7 @@ export class LibraryWindow {
     /** 按当前语言重写标题和页签。 */
     paintText(): void {
         this.title.textContent = t("ui.assetLibrary");
+        this.close.title = t("fav.close");
         this.tabs.get("all")!.textContent = t("ui.assetAll");
         for (const kind of ["image", "model", "shader", "script"] as const) this.tabs.get(kind)!.textContent = t(ASSET_TAB[kind]);
     }

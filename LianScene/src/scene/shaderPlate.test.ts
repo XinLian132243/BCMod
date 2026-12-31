@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyShaderParams, defaultColor, defaultNum, shaderDecls } from "./shaderPlate";
+import { applyShaderParams, bindingKey, defaultColor, defaultNum, hasSampler, shaderDecls } from "./shaderPlate";
 import type { Texture } from "three";
 
 const NONE = new Set<string>();
@@ -58,10 +58,31 @@ describe("着色器参数初始值", () => {
         expect(tint.g).toBeCloseTo(0);
     });
 
+    it("同一份源码复用上次的扫描结果，不再按行重跑正则", () => {
+        const source = "uniform float uAmount; // 浓度 [0, 1] = 0.3";
+        expect(shaderDecls(source, NONE)).toBe(shaderDecls(source, NONE));
+    });
+
+    it("源码改了要重新扫", () => {
+        expect(declOf("uniform float uA;").name).toBe("uA");
+        expect(declOf("uniform float uB;").name).toBe("uB");
+    });
+
     it("存过的取值优先于初始值", () => {
         const source = "uniform float uAmount; // 浓度 [0, 1] = 0.65";
         const uniforms: Record<string, { value: unknown }> = {};
         applyShaderParams(uniforms, source, [{ name: "uAmount", value: [0.1] }], NONE, () => ({} as Texture));
         expect(uniforms.uAmount?.value).toBeCloseTo(0.1);
+    });
+
+    it("有没有贴图参数", () => {
+        expect(hasSampler("uniform sampler2D uNight; // 夜景", NONE)).toBe(true);
+        expect(hasSampler("uniform float uA;", NONE)).toBe(false);
+    });
+
+    it("取值变了绑定键跟着变", () => {
+        expect(bindingKey("uniform float uA;", [{ name: "uA", value: [1] }], NONE)).not.toBe(
+            bindingKey("uniform float uA;", [{ name: "uA", value: [2] }], NONE),
+        );
     });
 });

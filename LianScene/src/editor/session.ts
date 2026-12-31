@@ -14,6 +14,7 @@ import { editBlocks, editCorners, editFarWall } from "./corners";
 import { type RoomMark } from "../scene/roomBox";
 import { modeOf, keepsKind, sceneModeOf } from "../scene/modes";
 import { SceneWorld } from "../scene/world";
+import { lineupSlots } from "../scene/lineupSlots";
 import { sameAsset } from "../assetUrl";
 import { DEFAULT_FIXED_PITCH, DEFAULT_FOV, emptyScene, emptySlot, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SCENE_NAME, MAX_SCENE_URL, MAX_SCENES, MAX_SHADER_URL, clampRoomScale, defaultCorners, isLockedBackdrop, isRoomKind, type AssetKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeRole, type RoomBook, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSlot, type SceneSpawn, type ScriptParam, type ShaderParam, type TextLook, type WrapMode } from "../types";
 import { normalizeTextLook } from "../scene/textPlate";
@@ -273,6 +274,7 @@ export class SceneEditSession {
             },
             setEnvMaps: edit((maps) => this.setEnvMaps(maps)),
             setMaterialType: edit((id, type) => this.setMaterialType(id, type)),
+            setPostScope: edit((id, scope) => this.apply(null, (scene) => assetOps.setPostScope(scene, id, scope))),
             setShader: edit((id, source) => this.setShader(id, source)),
             setShaderUrl: edit((id, url) => this.setShaderUrl(id, url)),
             bindNodeShader: edit((id, url, source, name) => this.bindNodeShader(id, url, source, name)),
@@ -289,6 +291,7 @@ export class SceneEditSession {
             setShareKind: (kind, on) => this.setShareKind(kind, on),
             setShareLibrary: (on) => this.setShareLibrary(on),
             setShareScripts: (on) => this.setShareScripts(on),
+            setBindMove: (on) => this.setBindMove(on),
             undo: () => this.undo(),
             redo: () => this.redo(),
             retryAsset: () => undefined,
@@ -547,6 +550,14 @@ export class SceneEditSession {
         if (!this.book) return;
         this.checkpoint(null);
         this.book.shareScripts = on;
+        this.syncUi();
+    }
+
+    private setBindMove(on: boolean): void {
+        if (!this.book || (this.book.bindMove === true) === on) return;
+        this.checkpoint(null);
+        if (on) this.book.bindMove = true;
+        else delete this.book.bindMove;
         this.syncUi();
     }
 
@@ -1400,13 +1411,20 @@ export class SceneEditSession {
             return;
         }
         const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
+        // 站得下的人留在原地，只给站不下的按会员号补空位。
+        const slots = lineupSlots(roster.map((character) => {
+            const saved = character.IsPlayer() ? readPose(Player.MapData) : readPose(character.MapData);
+            return {
+                member: character.MemberNumber as number,
+                placed: Boolean(saved && this.world.walkableAt(saved.x, saved.z)),
+            };
+        }));
         let moved = 0;
         for (const character of roster) {
             if (character.MemberNumber == null) continue;
             const saved = character.IsPlayer() ? readPose(Player.MapData) : readPose(character.MapData);
             if (saved && this.world.walkableAt(saved.x, saved.z)) continue;
-            const index = roster.findIndex((item) => item.MemberNumber === character.MemberNumber);
-            const spot = this.world.lineupPoint(spawn, index, roster.length);
+            const spot = this.world.lineupPoint(spawn, slots.get(character.MemberNumber) ?? 0);
             const pose = { x: spot.x, y: 0, z: spot.z, yaw: spawn.rotation.y };
             if (character.IsPlayer()) {
                 this.poses.setLocal(pose);

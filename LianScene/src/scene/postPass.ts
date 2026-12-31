@@ -1,6 +1,7 @@
 import {
     CanvasTexture,
     Color,
+    FramebufferTexture,
     LinearFilter,
     Mesh,
     NoColorSpace,
@@ -16,11 +17,11 @@ import {
     type Texture,
     type WebGLRenderer,
 } from "three";
-import type { SceneData, SceneNode } from "../types";
+import { postScopeOf, type PostScope, type SceneData, type SceneNode } from "../types";
 import type { ImageLibrary } from "./imageAssets";
 import type { ShaderParam } from "../types";
 import { t } from "../locale";
-import { applyShaderParams, ensureUv, PLATE_VERTEX, POST_RESERVED, writeTime } from "./shaderPlate";
+import { applyShaderParams, bindingKey, ensureUv, hasSampler, PLATE_VERTEX, POST_RESERVED, writeTime } from "./shaderPlate";
 
 const POST_BODY = `uniform sampler2D uScene;
 uniform vec3 uTint;
@@ -60,22 +61,26 @@ export const POST_DEFAULTS: ShaderParam[] = [
     { name: "uAmount", value: [0.65] },
 ];
 
-/** 按列表从上往下。空着色器不参与。 */
-export function postChain(nodes: SceneNode[]): SceneNode[] {
+/** 按列表从上往下。空着色器不参与。scope 只收这一层的节点，不传则全收。 */
+export function postChain(nodes: SceneNode[], scope?: PostScope): SceneNode[] {
     const posts: SceneNode[] = [];
     const seen = new Set<string>();
+    const take = (node: SceneNode): boolean => {
+        if (node.kind !== "post" || !node.shader?.trim()) return false;
+        return scope === undefined || postScopeOf(node.postScope) === scope;
+    };
     const walk = (parent: string | null) => {
         for (const node of nodes) {
             if ((node.parent ?? null) !== parent || seen.has(node.id)) continue;
             seen.add(node.id);
-            if (node.kind === "post" && node.shader?.trim()) posts.push(node);
+            if (take(node)) posts.push(node);
             walk(node.id);
         }
     };
     walk(null);
     for (const node of nodes) {
         if (seen.has(node.id)) continue;
-        if (node.kind === "post" && node.shader?.trim()) posts.push(node);
+        if (take(node)) posts.push(node);
     }
     return posts;
 }
@@ -94,13 +99,16 @@ export class PostPass {
     private readonly targets = [makeTarget(), makeTarget()];
     private readonly input = document.createElement("canvas");
     private readonly inputCtx = this.input.getContext("2d");
-    private readonly output = document.createElement("canvas");
-    private readonly outputCtx = this.output.getContext("2d");
+    /** 只有 gradeSource 要一张能留着的位图，别的路径直接贴 WebGL 画布。 */
+    private readonly out = document.createElement("canvas");
+    private readonly outCtx = this.out.getContext("2d");
     private readonly clear = new Color();
+    /** 只染背景时用它从画面直接取一份，不经过 2D 画布。 */
+    private frame: FramebufferTexture | null = null;
     private inputTexture: CanvasTextureType | null = null;
     private width = 0;
     private height = 0;
-    private readonly cache = new Map<string, { source: string; material: ShaderMaterial }>();
+    private readonly cache = new Map<string, { source: string; material: ShaderMaterial; mapKey: string }>();
 
     constructor() {
         this.camera.position.set(0, 0, 5);
@@ -122,10 +130,13 @@ export class PostPass {
         note: (source: string, label: string) => void,
         time: number,
     ): void {
-        const nodes = postChain(scene.nodes);
+        // 画面上角色已经画好，这一档染整幅。只染背景那一档在贴回画面之前就做完了。
+        const nodes = postChain(scene.nodes, "all");
         if (!nodes.length || w < 1 || h < 1) return;
-        const out = this.run(renderer, target.canvas, x, y, w, h, nodes, images, note, time);
-        if (out) target.drawImage(out, x, y);
+        // 最后一遍就画在 WebGL 画布上，直接贴回去，不再经过中间画布。
+        if (this.run(renderer, target.canvas, x, y, w, h, nodes, images, note, time)) {
+            target.drawImage(renderer.domElement, 0, 0, w, h, x, y, w, h);
+        }
     }
 
     /** 染一张整图，给背景模式的编辑框用。没有后处理时返回空，调用方继续用原图。 */
@@ -137,14 +148,18 @@ export class PostPass {
         note: (source: string, label: string) => void,
         time: number,
     ): HTMLCanvasElement | null {
+        // 编辑框里看的是整张图，两档都要算上。
         const nodes = postChain(scene.nodes);
         if (!nodes.length) return null;
         const size = sourceSize(source);
         if (!size) return null;
-        return this.run(renderer, source, 0, 0, size.w, size.h, nodes, images, note, time);
+        if (!this.run(renderer, source, 0, 0, size.w, size.h, nodes, images, note, time)) return null;
+        this.ensureOut(size.w, size.h);
+        this.outCtx?.drawImage(renderer.domElement, 0, 0, size.w, size.h, 0, 0, size.w, size.h);
+        return this.outCtx ? this.out : null;
     }
 
-    /** 编辑时画布上已经是场景。染完再画回这块 WebGL 画布。 */
+    /** 编辑时画布上已经是场景。染完再画回这块 WebGL 画布。两档都算上。 */
     gradeFramebuffer(
         renderer: WebGLRenderer,
         scene: SceneData | null,
@@ -160,6 +175,34 @@ export class PostPass {
         this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time);
     }
 
+    /**
+     * 只染背景那一档。角色还没画上去，画面就在这块画布上。
+     * 取画面用显存到显存的拷贝，整幅那一档的四次像素搬运这里一次都不需要。
+     */
+    gradeBackground(
+        renderer: WebGLRenderer,
+        scene: SceneData | null,
+        images: ImageLibrary,
+        note: (source: string, label: string) => void,
+        time: number,
+    ): void {
+        if (!scene) return;
+        const nodes = postChain(scene.nodes, "bg");
+        if (!nodes.length) return;
+        const el = renderer.domElement;
+        this.ensureFrame(el.width, el.height);
+        if (!this.frame) return;
+        renderer.copyFramebufferToTexture(this.frame);
+        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time, this.frame);
+    }
+
+    private ensureFrame(width: number, height: number): void {
+        if (this.frame && this.frame.image.width === width && this.frame.image.height === height) return;
+        this.frame?.dispose();
+        this.frame = new FramebufferTexture(width, height);
+        this.frame.colorSpace = SRGBColorSpace;
+    }
+
     private run(
         renderer: WebGLRenderer,
         source: CanvasImageSource,
@@ -171,12 +214,17 @@ export class PostPass {
         images: ImageLibrary,
         note: (source: string, label: string) => void,
         time: number,
-    ): HTMLCanvasElement | null {
-        if (!this.inputCtx || !this.outputCtx) return null;
-        this.ensure(width, height);
-        if (!this.inputTexture) return null;
-        this.inputCtx.drawImage(source, sx, sy, width, height, 0, 0, width, height);
-        this.inputTexture.needsUpdate = true;
+        ready?: Texture,
+    ): boolean {
+        // 画面已经在显存里时不碰那张 2D 输入画布，省掉两次整幅搬运。
+        this.ensure(width, height, !ready);
+        const input = ready ?? this.inputTexture;
+        if (!input) return false;
+        if (!ready) {
+            if (!this.inputCtx || !this.inputTexture) return false;
+            this.inputCtx.drawImage(source, sx, sy, width, height, 0, 0, width, height);
+            this.inputTexture.needsUpdate = true;
+        }
         const clear = renderer.getClearColor(this.clear);
         const alpha = renderer.getClearAlpha();
         const previous = renderer.getRenderTarget();
@@ -185,7 +233,7 @@ export class PostPass {
         const keepH = canvas.height;
         renderer.initTexture(images.white);
         renderer.setClearColor(0x000000, 1);
-        let current: Texture = this.inputTexture;
+        let current: Texture = input;
         let written = 0;
         try {
             for (let index = 0; index < nodes.length; index += 1) {
@@ -207,7 +255,6 @@ export class PostPass {
                     written += 1;
                 }
             }
-            this.outputCtx.drawImage(canvas, 0, 0, width, height, 0, 0, width, height);
         } finally {
             if (canvas.width !== keepW || canvas.height !== keepH) renderer.setSize(keepW, keepH, false);
             renderer.setRenderTarget(previous);
@@ -219,7 +266,13 @@ export class PostPass {
             item.material.dispose();
             this.cache.delete(id);
         }
-        return this.output;
+        return true;
+    }
+
+    private ensureOut(width: number, height: number): void {
+        if (this.out.width === width && this.out.height === height) return;
+        this.out.width = width;
+        this.out.height = height;
     }
 
     private materialFor(node: SceneNode, note: (source: string, label: string) => void): ShaderMaterial {
@@ -242,7 +295,7 @@ export class PostPass {
             depthTest: false,
             depthWrite: false,
         });
-        this.cache.set(node.id, { source, material });
+        this.cache.set(node.id, { source, material, mapKey: "" });
         return material;
     }
 
@@ -251,22 +304,30 @@ export class PostPass {
         writeTime(material.uniforms, time);
         const resolution = material.uniforms.uResolution.value as Vector2;
         resolution.set(width, height);
-        const source = this.cache.get(node.id)?.source ?? "";
+        const entry = this.cache.get(node.id);
+        const source = entry?.source ?? "";
+        // 取值和声明都没变就不再重绑。有贴图时每帧还要看一眼，下载完成后得换上真图。
+        const key = bindingKey(source, node.maps, POST_RESERVED);
+        if (entry && entry.mapKey === key && !hasSampler(source, POST_RESERVED)) return;
+        if (entry) entry.mapKey = key;
         applyShaderParams(material.uniforms, source, node.maps, POST_RESERVED, (name, url) => {
             if (!url) return images.white;
             return images.current(url, name) ?? images.white;
         });
     }
 
-    private ensure(width: number, height: number): void {
-        if (this.width === width && this.height === height && this.inputTexture) return;
-        this.width = width;
-        this.height = height;
+    /** withInput 为假时不建那张 2D 输入画布，只染背景那一档用不上。 */
+    private ensure(width: number, height: number, withInput: boolean): void {
+        const sized = this.width === width && this.height === height;
+        if (!sized) {
+            this.width = width;
+            this.height = height;
+            for (const target of this.targets) target.setSize(width, height);
+        }
+        if (!withInput) return;
+        if (sized && this.inputTexture) return;
         this.input.width = width;
         this.input.height = height;
-        this.output.width = width;
-        this.output.height = height;
-        for (const target of this.targets) target.setSize(width, height);
         this.inputTexture?.dispose();
         this.inputTexture = canvasTexture(this.input);
     }

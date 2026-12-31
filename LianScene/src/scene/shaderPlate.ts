@@ -97,7 +97,29 @@ export function reservedFor(kind: NodeKind): ReadonlySet<string> {
 }
 
 /** 按代码从上往下扫非内置 uniform。一行一个，注释就是别名。 */
+/**
+ * 扫描结果按源码缓存。同一份源码每帧都要扫，不缓存的话整段正文每帧都要按行跑一遍正则。
+ * 保留名单是模块级常量，按它分桶。
+ */
+const declCache = new WeakMap<ReadonlySet<string>, Map<string, ShaderDecl[]>>();
+/** 场景里的着色器远到不了这个数。只为挡住反复编辑正文时的无限增长。 */
+const DECL_CACHE_MAX = 64;
+
 export function shaderDecls(source: string, reserved: ReadonlySet<string>): ShaderDecl[] {
+    let bucket = declCache.get(reserved);
+    if (!bucket) {
+        bucket = new Map();
+        declCache.set(reserved, bucket);
+    }
+    const hit = bucket.get(source);
+    if (hit) return hit;
+    const built = scanDecls(source, reserved);
+    if (bucket.size >= DECL_CACHE_MAX) bucket.clear();
+    bucket.set(source, built);
+    return built;
+}
+
+function scanDecls(source: string, reserved: ReadonlySet<string>): ShaderDecl[] {
     const decls: ShaderDecl[] = [];
     const seen = new Set<string>();
     for (const line of source.split(/\r?\n/)) {
@@ -121,6 +143,11 @@ export function keptParams(source: string, params: ShaderParam[] | undefined, re
     return (params ?? []).filter((item) => names.has(item.name));
 }
 
+/** 这段源码有没有贴图参数。有的话每帧都要重绑，等下载完成后换上真图。 */
+export function hasSampler(source: string, reserved: ReadonlySet<string>): boolean {
+    return shaderDecls(source, reserved).some((decl) => decl.kind === "sampler2D");
+}
+
 /** 取值或声明变了才需要重新绑。别名不影响着色器。 */
 export function bindingKey(source: string, params: ShaderParam[] | undefined, reserved: ReadonlySet<string>): string {
     const decls = shaderDecls(source, reserved).map((decl) => `${decl.kind}:${decl.name}`).join(",");
@@ -141,9 +168,12 @@ export function applyShaderParams(
 ): string[] {
     const names: string[] = [];
     let textures = 0;
+    // 参数条数乘以声明条数会很快，先按名字摊平。
+    const saved = new Map<string, ShaderParam>();
+    for (const item of params ?? []) saved.set(item.name, item);
     for (const decl of shaderDecls(source, reserved)) {
         names.push(decl.name);
-        const param = params?.find((item) => item.name === decl.name);
+        const param = saved.get(decl.name);
         if (decl.kind === "sampler2D") {
             textures += 1;
             const url = textures <= MAX_SHADER_TEXTURES ? param?.url?.trim() ?? "" : "";
