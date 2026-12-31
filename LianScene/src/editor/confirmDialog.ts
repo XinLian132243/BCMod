@@ -4,6 +4,8 @@ const STYLE = `
 .lse-ask-back{position:fixed;inset:0;z-index:120000;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.55);font:13px/1.45 "Segoe UI",sans-serif;color:#ece8e1}
 .lse-ask-back *{box-sizing:border-box;font-family:inherit}
 .lse-ask{width:min(420px,100%);display:flex;flex-direction:column;gap:12px;padding:16px;background:#16161a;border:1px solid rgba(255,255,255,.08);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.45);font-size:13px;line-height:1.45}
+.lse-ask-wide{width:min(560px,100%)}
+.lse-ask-log{margin:0;max-height:240px;overflow:auto;padding:8px;background:#0e0e11;border-radius:7px;color:#ffb4b4;font:11px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
 .lse-ask h2{margin:0;font-size:14px;font-weight:650;line-height:1.4}
 .lse-ask p{margin:0;color:#c8c2b8;font-size:13px;line-height:1.45}
 .lse-ask-list{margin:0;padding:0 0 0 18px;max-height:220px;overflow:auto;color:#c8c2b8;font-size:13px;line-height:1.45}
@@ -122,6 +124,44 @@ export function askChoice(options: { title: string; body: string; choices: Choic
         document.body.append(back);
         open = { close };
         first?.focus();
+    });
+}
+
+/** 只提醒、不分支。点确定、空白或 Escape 都关掉。 */
+export function askNotice(options: { title: string; body: string; detail?: string }): Promise<void> {
+    dismissConfirm();
+    ensureStyle();
+    return new Promise((resolve) => {
+        const { back, box, title, note } = frame(options.title, options.body);
+        box.classList.add("lse-ask-wide");
+        const log = document.createElement("pre");
+        log.className = "lse-ask-log";
+        log.textContent = options.detail ?? "";
+        const row = document.createElement("div");
+        row.className = "lse-ask-row";
+        const finish = (): void => {
+            if (open?.close !== close) return;
+            open = null;
+            back.remove();
+            document.removeEventListener("keydown", onKey);
+            resolve();
+        };
+        const close = (): void => finish();
+        const onKey = (event: KeyboardEvent): void => {
+            if (event.key === "Escape") finish();
+        };
+        const ok = askButton(t("ui.ok"), "ok", finish);
+        row.append(ok);
+        box.append(title, note);
+        if (options.detail?.trim()) box.append(log);
+        box.append(row);
+        back.addEventListener("pointerdown", (event) => {
+            if (event.target === back) finish();
+        });
+        document.addEventListener("keydown", onKey);
+        document.body.append(back);
+        open = { close };
+        ok.focus();
     });
 }
 

@@ -3,6 +3,7 @@ import countSource from "../../../docs/samples/scripts/计数-count.js";
 import tttSource from "../../../docs/samples/scripts/井字棋-tictactoe.js";
 import drawSource from "../../../docs/samples/scripts/你画我猜-drawguess.js";
 import ddzSource from "../../../docs/samples/scripts/斗地主-doudizhu.js";
+import ucSource from "../../../docs/samples/scripts/谁是卧底-undercover.js";
 import { emptyEvent, emptySnapshot, type ScriptCharacter, type ScriptRunHost } from "../host/types";
 import { pumpScriptCrypto } from "../host/crypto";
 import { scanForbidden } from "./guard";
@@ -207,12 +208,12 @@ function tickAll(source: string, frames = 1): void {
     }
 }
 
-function runUi(member: number, source: string, id: string): void {
+function runUi(member: number, source: string, id: string, value: string | number | boolean = true): void {
     SOURCE = source;
     room.current = member;
     const host = hostFor(member);
     host.snapshot.event = { ...host.snapshot.event, hook: "onUi", time: room.now, node: "node", entity: "node" };
-    const result = runScript(`n${member}`, source, undefined, "onUi", host, undefined, { id, value: true });
+    const result = runScript(`n${member}`, source, undefined, "onUi", host, undefined, { id, value });
     if (!result.ok) throw new Error(`${member} onUi ${result.error}`);
     flush();
 }
@@ -1441,4 +1442,333 @@ describe("你画我猜倒计时", () => {
     });
 });
 
+describe("谁是卧底", () => {
+    interface UcBox {
+        rl?: Record<string, string>;
+        sp?: number;
+        od?: number[];
+        out?: number[];
+        said?: string[];
+        vt?: Record<string, number>;
+        rd?: number;
+        rb?: number;
+        rg?: number;
+        win?: string;
+        dead?: number;
+        pk?: number[] | null;
+        idle?: Record<string, number>;
+    }
+    interface UcGame {
+        s: string;
+        ph: string;
+        p: number[];
+        x?: UcBox;
+    }
+    const ucHost = () => room.clients.get(1)!.data.uch as UcGame | undefined;
 
+    /** 开一局并让所有人准备。倒计时结束才发词，发词分帧进行。 */
+    function startGame(members: number[]): void {
+        resetRoom(members.map((m) => [m, "P" + m] as [number, string]));
+        for (const m of members) runUi(m, ucSource, "enter");
+        tickAll(ucSource, 2);
+        for (const m of members) runUi(m, ucSource, "ready");
+        tickAll(ucSource, 3);
+        room.now += 11000;
+        tickAll(ucSource, 12);
+    }
+
+    it("按比例分角色，平民始终多于卧底", () => {
+        for (const total of [3, 5, 8, 12, 20]) {
+            const members = [];
+            for (let i = 1; i <= total; i++) members.push(i);
+            startGame(members);
+            // 身份表只在房主本机，公开数据里查不到。
+            const map = room.clients.get(1)!.local.ucRoles as Record<string, string>;
+            const roles = Object.values(map ?? {});
+            expect(roles, `${total} 人`).toHaveLength(total);
+            const spy = roles.filter((r) => r === "spy").length;
+            const civ = roles.filter((r) => r === "civ").length;
+            expect(spy, `${total} 人卧底数`).toBe(Math.max(1, Math.floor(total / 4)));
+            expect(civ, `${total} 人平民数`).toBeGreaterThan(spy);
+        }
+    }, 60000);
+
+    it("词只存在本人本机，公开数据里没有词", () => {
+        startGame([1, 2, 3, 4, 5]);
+        const words = new Set<string>();
+        for (const m of [1, 2, 3, 4, 5]) {
+            const word = room.clients.get(m)!.local.ucWord;
+            if (typeof word === "string" && word) words.add(word);
+        }
+        expect(words.size).toBeGreaterThan(0);
+        const open = JSON.stringify(room.clients.get(1)!.data);
+        for (const word of words) expect(open).not.toContain(word);
+    }, 30000);
+
+    it("开局第一个发言的人不是白板", () => {
+        for (let run = 0; run < 6; run++) {
+            startGame([1, 2, 3, 4, 5, 6]);
+            const box = ucHost()?.x ?? {};
+            const first = (box.od ?? [])[0];
+            expect(first).toBeTruthy();
+            const map = room.clients.get(1)!.local.ucRoles as Record<string, string>;
+            expect((map ?? {})[String(first)]).not.toBe("blank");
+        }
+    }, 60000);
+
+    it("非发言人提交被丢弃，轮到的人能发言并转播公屏", () => {
+        startGame([1, 2, 3, 4, 5]);
+        const speaker = ucHost()!.x!.sp!;
+        const other = [1, 2, 3, 4, 5].find((m) => m !== speaker)!;
+        runUi(other, ucSource, "draft", "我先说");
+        runUi(other, ucSource, "send");
+        tickAll(ucSource, 2);
+        expect(ucHost()!.x!.said ?? []).toHaveLength(0);
+        expect(ucHost()!.x!.sp).toBe(speaker);
+        runUi(speaker, ucSource, "draft", "是一种饮料");
+        runUi(speaker, ucSource, "send");
+        tickAll(ucSource, 3);
+        expect(ucHost()!.x!.said ?? []).toHaveLength(1);
+        expect(said.some((t) => t.includes("是一种饮料"))).toBe(true);
+    }, 30000);
+
+    it("发言里带自己的词会被退回，不进发言册也不上公屏", () => {
+        startGame([1, 2, 3, 4, 5]);
+        const speaker = ucHost()!.x!.sp!;
+        const word = String(room.clients.get(speaker)!.local.ucWord ?? "");
+        expect(word).toBeTruthy();
+        const before = said.length;
+        runUi(speaker, ucSource, "draft", "我的词就是" + word);
+        runUi(speaker, ucSource, "send");
+        tickAll(ucSource, 2);
+        console.info("note:", room.clients.get(speaker)!.local.ucNote, "draft:", room.clients.get(speaker)!.local.ucDraft, "said:", ucHost()?.x?.said);
+        expect(ucHost()!.x!.said ?? []).toHaveLength(0);
+        expect(said.length).toBe(before);
+        expect(String(room.clients.get(speaker)!.local.ucNote ?? "")).toContain("自己的词");
+    }, 30000);
+
+    /** 房主本机的身份表。公开数据里没有它。 */
+    const roleMap = () => (room.clients.get(1)!.local.ucRoles ?? {}) as Record<string, string>;
+
+    /** 让前 n 位依次说完，把麦交到第 n+1 位手上。 */
+    function speakUntil(n: number): void {
+        for (let i = 0; i < n; i++) {
+            const speaker = ucHost()?.x?.sp;
+            if (!speaker) return;
+            runUi(speaker, ucSource, "draft", "描述" + i);
+            runUi(speaker, ucSource, "send");
+            tickAll(ucSource, 2);
+        }
+    }
+
+    /** 轮流说完一圈，让局面进入投票阶段。 */
+    function speakAll(members: number[]): void {
+        for (let i = 0; i < members.length + 2; i++) {
+            const host = ucHost();
+            if (!host || host.ph !== "d") break;
+            const speaker = host.x?.sp;
+            if (!speaker) break;
+            runUi(speaker, ucSource, "draft", "描述" + i);
+            runUi(speaker, ucSource, "send");
+            tickAll(ucSource, 3);
+        }
+    }
+
+    it("全员投同一人则该人出局并公屏播报", () => {
+        startGame([1, 2, 3, 4, 5]);
+        speakAll([1, 2, 3, 4, 5]);
+        expect(ucHost()!.ph).toBe("v");
+        const target = 2;
+        for (const m of [1, 2, 3, 4, 5]) {
+            const pick = m === target ? 3 : target;
+            runUi(m, ucSource, "vt" + pick);
+            tickAll(ucSource, 1);
+        }
+        tickAll(ucSource, 4);
+        expect(ucHost()!.x!.out ?? []).toContain(target);
+        expect(said.some((t) => t.includes("出局"))).toBe(true);
+    }, 30000);
+
+    // 还没轮到的人也能先打草稿，但点发送不算数。
+    it("未轮到的人可以预输入，发送不生效", () => {
+        startGame([1, 2, 3, 4, 5]);
+        const order = ucHost()!.x!.od!;
+        const later = order[2]!;
+        expect(later).not.toBe(ucHost()!.x!.sp);
+        runUi(later, ucSource, "draft", "先想好的描述");
+        expect(room.clients.get(later)!.local.ucDraft).toBe("先想好的描述");
+        const before = (ucHost()!.x!.said ?? []).length;
+        runUi(later, ucSource, "send");
+        tickAll(ucSource, 3);
+        // 发言册没变，草稿也还留着，轮到他时可以直接发。
+        expect(ucHost()!.x!.said ?? []).toHaveLength(before);
+        expect(room.clients.get(later)!.local.ucDraft).toBe("先想好的描述");
+    }, 30000);
+
+    // 正在发言的人离房：轮次要让给下一位，不能卡在他身上。
+    it("发言人离房后轮次让给下一位", () => {
+        startGame([1, 2, 3, 4, 5]);
+        // 让一个不是房主的人去发言，再把他断线。房主自己掉线是另一回事。
+        speakUntil(ucHost()!.x!.od![0] !== 1 ? 0 : 1);
+        const speaker = ucHost()!.x!.sp!;
+        expect(speaker).not.toBe(1);
+        room.clients.get(speaker)!.online = false;
+        tickAll(ucSource, 6);
+        const box = ucHost()!.x!;
+        expect(box.od ?? []).not.toContain(speaker);
+        if (ucHost()!.s === "p") {
+            expect(box.sp).not.toBe(speaker);
+            expect(box.sp).toBeTruthy();
+        }
+    }, 30000);
+
+    // 投票阶段有人离房后，剩下的人其实已投齐，应立刻唱票而不是空等超时。
+    it("投票中有人离房，余下已投齐则立刻唱票", () => {
+        startGame([1, 2, 3, 4, 5]);
+        speakAll([1, 2, 3, 4, 5]);
+        expect(ucHost()!.ph).toBe("v");
+        // 1、2、5 投 3 号，3 号投 1 号（不能投自己）。只剩 4 号没投。
+        for (const m of [1, 2, 5]) {
+            runUi(m, ucSource, "vt3");
+            tickAll(ucSource, 1);
+        }
+        runUi(3, ucSource, "vt1");
+        tickAll(ucSource, 1);
+        expect(ucHost()!.ph).toBe("v");
+        // 4 号离房后，剩下四人其实已投齐，应当立刻唱票。
+        room.clients.get(4)!.online = false;
+        tickAll(ucSource, 6);
+        expect(ucHost()!.ph).not.toBe("v");
+        expect(ucHost()!.x!.out ?? []).toContain(3);
+    }, 30000);
+
+    // 第二轮不能重新发词：重发会把所有人的身份和词换掉。
+    it("进入第二轮后词和身份不变", () => {
+        startGame([1, 2, 3, 4, 5, 6]);
+        const before = roleMap();
+        const words = new Map<number, unknown>();
+        for (const m of [1, 2, 3, 4, 5, 6]) words.set(m, room.clients.get(m)!.local.ucWord);
+        // 说完一圈、投票出局一人，进入第二轮。
+        speakAll([1, 2, 3, 4, 5, 6]);
+        const target = ucHost()!.x!.od![0]!;
+        for (const m of [1, 2, 3, 4, 5, 6]) {
+            if (m === target) continue;
+            runUi(m, ucSource, "vt" + target);
+            tickAll(ucSource, 1);
+        }
+        runUi(target, ucSource, "vt" + (target === 1 ? 2 : 1));
+        tickAll(ucSource, 4);
+        expect(roleMap()).toEqual(before);
+        for (const m of [1, 2, 3, 4, 5, 6]) {
+            expect(room.clients.get(m)!.local.ucWord, `成员 ${m}`).toBe(words.get(m));
+        }
+    }, 30000);
+
+    /** 进大厅但不准备，方便先投房规。 */
+    function enterLobby(members: number[]): void {
+        resetRoom(members.map((m) => [m, "P" + m] as [number, string]));
+        for (const m of members) runUi(m, ucSource, "enter");
+        tickAll(ucSource, 2);
+    }
+
+    /** 全员准备并等到发词结束。 */
+    function readyAndDeal(members: number[]): void {
+        for (const m of members) runUi(m, ucSource, "ready");
+        tickAll(ucSource, 3);
+        room.now += 11000;
+        tickAll(ucSource, 12);
+    }
+
+    function ucTree(member: number): unknown {
+        SOURCE = ucSource;
+        room.current = member;
+        const host = hostFor(member);
+        host.snapshot.event = { ...host.snapshot.event, hook: "uiTree", time: room.now };
+        const drawn = runScript(`n${member}`, ucSource, undefined, "uiTree", host);
+        if (!drawn.ok) throw new Error(drawn.error);
+        return drawn.value;
+    }
+
+    function findNode(tree: unknown, id: string): { label?: string; disabled?: boolean; hidden?: boolean } | null {
+        const walk = (node: unknown): { label?: string; disabled?: boolean; hidden?: boolean } | null => {
+            const item = node as { id?: string; label?: string; disabled?: boolean; hidden?: boolean; children?: unknown[] };
+            if (!item || typeof item !== "object") return null;
+            if (item.id === id) return item;
+            for (const child of item.children ?? []) {
+                const hit = walk(child);
+                if (hit) return hit;
+            }
+            return null;
+        };
+        return walk(tree);
+    }
+
+    it("非房主也能投房规，票写在自己的成员记录里", () => {
+        enterLobby([1, 2, 3, 4]);
+        runUi(2, ucSource, "blank");
+        tickAll(ucSource, 2);
+        expect((room.clients.get(2)!.data.uc as { rb?: number }).rb).toBe(1);
+        expect((room.clients.get(1)!.data.uc as { rb?: number }).rb ?? 0).toBe(0);
+        runUi(2, ucSource, "blank");
+        tickAll(ucSource, 2);
+        expect((room.clients.get(2)!.data.uc as { rb?: number }).rb).toBe(0);
+    }, 30000);
+
+    it("半数票不够，开局白板关闭", () => {
+        const members = [1, 2, 3, 4];
+        enterLobby(members);
+        runUi(1, ucSource, "blank");
+        runUi(2, ucSource, "blank");
+        tickAll(ucSource, 2);
+        readyAndDeal(members);
+        expect(ucHost()!.x!.rb).toBe(0);
+        const roles = Object.values(roleMap());
+        expect(roles).toHaveLength(4);
+        expect(roles).not.toContain("blank");
+    }, 30000);
+
+    it("过半票开局启用白板", () => {
+        const members = [1, 2, 3, 4];
+        enterLobby(members);
+        runUi(1, ucSource, "blank");
+        runUi(2, ucSource, "blank");
+        runUi(3, ucSource, "blank");
+        tickAll(ucSource, 2);
+        readyAndDeal(members);
+        expect(ucHost()!.x!.rb).toBe(1);
+        expect(Object.values(roleMap())).toContain("blank");
+    }, 30000);
+
+    it("白板过半但翻盘未过半，开局关掉猜词", () => {
+        const members = [1, 2, 3, 4];
+        enterLobby(members);
+        for (const m of [1, 2, 3]) runUi(m, ucSource, "blank");
+        runUi(1, ucSource, "guessRule");
+        runUi(2, ucSource, "guessRule");
+        tickAll(ucSource, 2);
+        readyAndDeal(members);
+        expect(ucHost()!.x!.rb).toBe(1);
+        expect(ucHost()!.x!.rg).toBe(0);
+    }, 30000);
+
+    it("大厅房规按钮显示票数，观战不能投", () => {
+        enterLobby([1, 2, 3, 4]);
+        runUi(1, ucSource, "blank");
+        runUi(2, ucSource, "blank");
+        tickAll(ucSource, 2);
+        const hostBtn = findNode(ucTree(1), "blank");
+        expect(hostBtn?.label).toBe("白板 已投 2/4");
+        expect(hostBtn?.disabled).toBe(false);
+        const guestBtn = findNode(ucTree(3), "blank");
+        expect(guestBtn?.label).toBe("白板 2/4");
+        // 5 号还没加入，只能看票，不能投。
+        addClient(5, "P5");
+        tickAll(ucSource, 2);
+        const watchBtn = findNode(ucTree(5), "blank");
+        expect(watchBtn?.disabled).toBe(true);
+        runUi(5, ucSource, "blank");
+        tickAll(ucSource, 2);
+        expect((room.clients.get(5)!.data.uc as { rb?: number } | undefined)?.rb ?? 0).toBe(0);
+        expect(findNode(ucTree(1), "blank")?.label).toBe("白板 已投 2/4");
+    }, 30000);
+});

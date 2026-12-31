@@ -331,6 +331,7 @@ export class LibraryWindow {
                 undefined,
                 asset.url ?? "",
                 (url) => this.host.actions().setAssetShaderUrl(asset.id, url),
+                this.host.inspector().shaderLooks(asset.id),
             ));
         }
         if (asset.kind === "script") {

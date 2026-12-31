@@ -11,7 +11,7 @@ import { assetCaption, assetSlot, findAsset, libraryScripts, libraryShaders, nex
 import type { EditorActions } from "../panel";
 import { imageCaption, pickImage, type ImageRef } from "../picker";
 import { scriptParamPanel, scriptSig } from "../scriptFields";
-import type { ShaderProfile } from "../shaderCheck";
+import { checkShaderLooks, reportShaderCheck, type ShaderLook, type ShaderProfile } from "../shaderCheck";
 import { openShaderGuide } from "../shaderGuide";
 import { askTrust } from "../trustDialog";
 import { alphaHex, alphaOf, button, checkLabel, choice, colorInput, declSig, formatNum, hint, urlSig, input, labeled, liveNumber, numberRow, OBJECT_SAMPLE, rangeInput, roleSelect, section, storedParam } from "./widgets";
@@ -83,7 +83,7 @@ export class NodeInspector {
         return this.scene?.nodes.find((node) => node.script === asset.id)?.scriptSource ?? "";
     }
 
-    shaderCode(value: string, onCommit: (text: string) => void, fill?: { label: string; text: string }, url = "", onUrl?: (url: string) => void): HTMLElement {
+    shaderCode(value: string, onCommit: (text: string) => void, fill?: { label: string; text: string }, url = "", onUrl?: (url: string) => void, looks: readonly ShaderLook[] = []): HTMLElement {
         const remote = Boolean(url.trim());
         const area = document.createElement("textarea");
         area.className = "lse-code";
@@ -93,14 +93,25 @@ export class NodeInspector {
         area.value = value;
         area.readOnly = remote;
         const count = hint(`${area.value.length} / ${MAX_ENV_SHADER}`);
+        let applying = false;
         const commit = (): void => {
             if (remote) {
                 this.message(t("msg.shaderUrlReadonly"));
                 return;
             }
+            if (applying) return;
             if (area.value.length > MAX_ENV_SHADER) area.value = area.value.slice(0, MAX_ENV_SHADER);
             count.textContent = `${area.value.length} / ${MAX_ENV_SHADER}`;
-            onCommit(area.value);
+            applying = true;
+            void checkShaderLooks(area.value, looks).then(async (result) => {
+                if (result && (!result.syntaxOk || !result.fieldsOk)) {
+                    await reportShaderCheck(result);
+                    return;
+                }
+                onCommit(area.value);
+            }).finally(() => {
+                applying = false;
+            });
         };
         area.oninput = () => {
             count.textContent = `${area.value.length} / ${MAX_ENV_SHADER}`;
@@ -273,6 +284,25 @@ export class NodeInspector {
         if (kind === "post") return { profile: "post", reserved: reservedFor("post") };
         if (kind === "fixedRoom" || kind === "sheet") return { profile: "plate", reserved: reservedFor(kind) };
         return { profile: "object", reserved: reservedFor(kind) };
+    }
+
+    /** 这条着色器此刻被哪些节点和环境用着。没人用时按物体着色器检查。 */
+    shaderLooks(assetId: string): ShaderLook[] {
+        const looks: ShaderLook[] = [];
+        const seen = new Set<string>();
+        const add = (kind: SceneNode["kind"] | "env"): void => {
+            const look = this.shaderProfile(kind);
+            const key = `${look.profile}:${[...look.reserved].sort().join(",")}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            looks.push(look);
+        };
+        if (this.scene?.envRef === assetId) add("env");
+        for (const node of this.scene?.nodes ?? []) {
+            if (node.shaderRef === assetId) add(node.kind);
+        }
+        if (!looks.length) add("mesh");
+        return looks;
     }
 
     imageSlot(url: string, onChange: (url: string, name?: string) => void, emptyTitle: string, emptyNote: string, allowClear = true): HTMLElement {

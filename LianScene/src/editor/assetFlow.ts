@@ -9,7 +9,7 @@ import { SCRIPT_SAMPLE } from "../document/scripts";
 import { SCRIPT_SAMPLES, type ScriptSample } from "../document/scriptSamples";
 import { openShaderGuide } from "./shaderGuide";
 import { openScriptGuide } from "./scriptGuide";
-import { checkShader, type ShaderProfile } from "./shaderCheck";
+import { checkShader, reportShaderCheck, type ShaderCheck, type ShaderProfile } from "./shaderCheck";
 import { checkScriptSource } from "./scriptCheck";
 
 export interface AssetKindFlow {
@@ -421,10 +421,11 @@ export function pickShader(options: ShaderPickOptions): Promise<PickedShader | n
         urlInput.oninput = () => paintFoot();
         nameInput.input.oninput = () => paintFoot();
         checkBtn.onclick = () => {
-            runCheck();
-            paintFoot();
+            void runCheck().then(() => paintFoot());
         };
-        use.onclick = () => confirm();
+        use.onclick = () => {
+            void confirm();
+        };
         edit.onclick = () => {
             if (tab !== "library" || !selected?.id || !options.onEdit) return;
             finish(null);
@@ -435,8 +436,11 @@ export function pickShader(options: ShaderPickOptions): Promise<PickedShader | n
             return readAssetName(nameInput.input.value) || nextAssetName(shaders, "shader");
         }
 
-        function runCheck(): boolean {
-            const result = checkShader(area.value, options.profile, options.reserved);
+        let lastCheck: ShaderCheck | null = null;
+
+        async function runCheck(): Promise<boolean> {
+            const result = await checkShader(area.value, options.profile, options.reserved);
+            lastCheck = result;
             syntaxLine.textContent = result.syntax;
             syntaxLine.className = result.syntaxOk ? "ok" : "bad";
             fieldLine.textContent = result.fields;
@@ -459,7 +463,7 @@ export function pickShader(options: ShaderPickOptions): Promise<PickedShader | n
             }
         };
 
-        function confirm(): void {
+        async function confirm(): Promise<void> {
             if (tab === "library") {
                 if (!selected) return;
                 finish({
@@ -478,8 +482,9 @@ export function pickShader(options: ShaderPickOptions): Promise<PickedShader | n
                 finish({ url, name, created: true });
                 return;
             }
-            if (checked !== area.value && !runCheck()) {
+            if (checked !== area.value && !(await runCheck())) {
                 paintFoot();
+                if (lastCheck) await reportShaderCheck(lastCheck);
                 return;
             }
             finish({ source: area.value, name, created: true });

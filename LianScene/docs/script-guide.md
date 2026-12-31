@@ -1,6 +1,6 @@
 # 脚本编写指南
 
-脚本是资产库里的一段 JavaScript，挂到图片、模型、基本体或文字上。编辑模式不执行，游玩时宿主按入口函数调用。范例在 `docs/samples/scripts`：`计数-count.js`（最小单机）、`井字棋-tictactoe.js`（双人回合制）、`你画我猜-drawguess.js`（多人、画布、大数据）、`斗地主-doudizhu.js`（三人、随机发牌人、筹码）。
+脚本是资产库里的一段 JavaScript，挂到图片、模型、基本体或文字上。编辑模式不执行，游玩时宿主按入口函数调用。范例在 `docs/samples/scripts`：`计数-count.js`（最小单机）、`井字棋-tictactoe.js`（双人回合制）、`你画我猜-drawguess.js`（多人、画布、大数据）、`斗地主-doudizhu.js`（三人、随机发牌人、筹码）、`谁是卧底-undercover.js`（3 到 20 人、私信发词、面板内发言转播公屏）。
 
 本文是写脚本的唯一依据。文中写明的行为都由插件保证，没写的不要假设。
 

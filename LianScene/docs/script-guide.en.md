@@ -1,6 +1,6 @@
 # Script Guide
 
-A script is a piece of JavaScript in the asset library, attached to an image, model, primitive or text. It does not run in edit mode; in play mode the host calls its entry functions. Samples live in `docs/samples/scripts`: `计数-count.js` (minimal, single player), `井字棋-tictactoe.js` (two-player turns), `你画我猜-drawguess.js` (multiplayer, canvas, big data), `斗地主-doudizhu.js` (three players, random dealer, chips).
+A script is a piece of JavaScript in the asset library, attached to an image, model, primitive or text. It does not run in edit mode; in play mode the host calls its entry functions. Samples live in `docs/samples/scripts`: `计数-count.js` (minimal, single player), `井字棋-tictactoe.js` (two-player turns), `你画我猜-drawguess.js` (multiplayer, canvas, big data), `斗地主-doudizhu.js` (three players, random dealer, chips), `谁是卧底-undercover.js` (3 to 20 players, words sent by private message, panel speech relayed to public chat).
 
 This guide is the only reference you need. Behavior stated here is guaranteed by the plugin; do not assume anything that is not written.
 
