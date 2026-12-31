@@ -1,7 +1,6 @@
 import {
     BufferGeometry,
     CanvasTexture,
-    Color,
     Float32BufferAttribute,
     LinearFilter,
     Mesh,
@@ -10,8 +9,8 @@ import {
     ShaderMaterial,
     SRGBColorSpace,
     Vector3,
+    WebGLRenderer,
     type Texture,
-    type WebGLRenderer,
 } from "three";
 import { t } from "../locale";
 import type { SceneData, SceneNode, ShaderParam } from "../types";
@@ -23,27 +22,53 @@ import { worldNodes } from "../document/transform";
 
 const MAX_EDGE = 1024;
 
+interface Plate {
+    id: string;
+    mesh: Mesh;
+    material: ShaderMaterial;
+    source: string;
+    label: string;
+    mapKey: string;
+    textKey: string;
+}
+
 /** 横排 2D：一张背景图，图片按背景坐标叠在上面。着色器和房间背景同一套，只采 vUv。 */
 export class FlatLayer {
     private readonly scene = new Scene();
     private readonly camera = new OrthographicCamera(0, 1, 0, 1, 0.1, 20);
     private readonly geometry = sheetGeometry();
     private readonly canvas = document.createElement("canvas");
-    private readonly ctx = this.canvas.getContext("2d");
-    private key = "";
+    private readonly renderer: WebGLRenderer;
+    private readonly plates: Plate[] = [];
+    private layoutKey = "";
+    private frameKey = "";
+    private revision = -1;
     private started = performance.now();
 
     constructor() {
         this.camera.position.set(0, 0, 5);
+        this.renderer = new WebGLRenderer({
+            canvas: this.canvas,
+            antialias: false,
+            alpha: false,
+            preserveDrawingBuffer: true,
+        });
+        this.renderer.outputColorSpace = SRGBColorSpace;
+        this.renderer.debug.checkShaderErrors = true;
+    }
+
+    /** 编译失败时走和主场景同一套提示。 */
+    setShaderError(handler: WebGLRenderer["debug"]["onShaderError"]): void {
+        this.renderer.debug.onShaderError = handler;
     }
 
     /**
      * 画好整张背景（含叠上去的图片）并返回。还没下到背景图时返回 null。
      * 同一帧里多次铺背景时复用这一张。
      */
-    paint(data: SceneData, images: ImageLibrary, renderer: WebGLRenderer, noteShader: (source: string, label: string) => void): HTMLCanvasElement | HTMLImageElement | null {
+    paint(data: SceneData, images: ImageLibrary, noteShader: (source: string, label: string) => void): HTMLCanvasElement | HTMLImageElement | null {
         const sheet = data.nodes.find((node) => node.kind === "sheet" && node.url.trim());
-        if (!sheet || !this.ctx) return null;
+        if (!sheet || !this.canvas) return null;
         const map = images.current(sheet.url, "背景图");
         if (!map) return null;
         const sourceImage = map.image as (HTMLImageElement | undefined);
@@ -52,46 +77,36 @@ export class FlatLayer {
         const placed = worldNodes(data.nodes, { flat: true, aspect: size.w / size.h });
         const overlays = placed.filter((node) => node.kind === "image" || node.kind === "text");
         const plain = sheet.materialType !== "shader" && overlays.length === 0;
-        if (plain && sourceImage && sourceImage.width > 1 && sourceImage.height > 1) return sourceImage;
+        if (plain && sourceImage && sourceImage.width > 1 && sourceImage.height > 1) {
+            this.dropPlates();
+            return sourceImage;
+        }
         const time = (performance.now() - this.started) / 1000;
         const animated = [sheet, ...overlays].some((node) => /uTime|uClock/.test(node.shader ?? ""));
-        const key = `${size.w}x${size.h}\n${images.revision}\n${stamp(sheet, overlays)}${animated ? `\n${Math.floor(time * 30)}` : ""}`;
-        if (key === this.key && this.canvas.width === size.w && this.canvas.height === size.h) return this.canvas;
+        const layout = `${size.w}x${size.h}\n${stamp(sheet, overlays)}`;
+        if (layout !== this.layoutKey) {
+            this.rebuild(sheet, map, overlays, images, size, noteShader);
+            this.layoutKey = layout;
+            this.revision = -1;
+        } else {
+            this.syncMaps(sheet, map, overlays, images, size);
+        }
+        const frame = `${layout}\n${images.revision}\n${animated ? Math.floor(performance.now() / 16) : ""}`;
+        for (const plate of this.plates) {
+            if (plate.label) noteShader(plate.source, plate.label);
+        }
+        if (frame === this.frameKey && this.canvas.width === size.w && this.canvas.height === size.h) return this.canvas;
 
-        this.wipe();
-        this.scene.add(this.plate(sheet, map, images, 0, size, noteShader));
-        overlays.forEach((node, index) => {
-            const texture = node.kind === "text"
-                ? this.textMap(node, size)
-                : node.url.trim() ? images.current(node.url, node.name?.trim() || "图片") ?? images.white : images.white;
-            this.scene.add(this.plate(node, texture, images, index + 1, size, noteShader));
-        });
+        for (const plate of this.plates) writeTime(plate.material.uniforms, time);
+        if (this.canvas.width !== size.w || this.canvas.height !== size.h) this.renderer.setSize(size.w, size.h, false);
         this.camera.left = 0;
         this.camera.right = size.w;
         this.camera.top = 0;
         this.camera.bottom = size.h;
         this.camera.updateProjectionMatrix();
-        renderer.initTexture(images.white);
-        const previous = renderer.getRenderTarget();
-        const clear = renderer.getClearColor(new Color());
-        const alpha = renderer.getClearAlpha();
-        // 直接画到画布，由显卡做 sRGB 输出。不要把像素读回内存再逐个换算。
-        const el = renderer.domElement;
-        const keepW = el.width;
-        const keepH = el.height;
-        if (keepW !== size.w || keepH !== size.h) renderer.setSize(size.w, size.h, false);
-        renderer.setRenderTarget(null);
-        renderer.setClearColor(0x000000, 1);
-        renderer.render(this.scene, this.camera);
-        if (this.canvas.width !== size.w || this.canvas.height !== size.h) {
-            this.canvas.width = size.w;
-            this.canvas.height = size.h;
-        }
-        this.ctx.drawImage(el, 0, 0, size.w, size.h, 0, 0, size.w, size.h);
-        if (el.width !== keepW || el.height !== keepH) renderer.setSize(keepW, keepH, false);
-        renderer.setRenderTarget(previous);
-        renderer.setClearColor(clear, alpha);
-        this.key = key;
+        this.renderer.setRenderTarget(null);
+        this.renderer.render(this.scene, this.camera);
+        this.frameKey = frame;
         return this.canvas;
     }
 
@@ -107,9 +122,57 @@ export class FlatLayer {
         return texture;
     }
 
-    private plate(node: SceneNode, map: Texture, images: ImageLibrary, order: number, frame: { w: number; h: number }, noteShader: (source: string, label: string) => void): Mesh {
+    private rebuild(
+        sheet: SceneNode,
+        map: Texture,
+        overlays: SceneNode[],
+        images: ImageLibrary,
+        size: { w: number; h: number },
+        noteShader: (source: string, label: string) => void,
+    ): void {
+        this.dropPlates();
+        this.addPlate(sheet, map, images, 0, size, noteShader);
+        overlays.forEach((node, index) => {
+            this.addPlate(node, this.overlayMap(node, images, size), images, index + 1, size, noteShader);
+        });
+        this.revision = images.revision;
+    }
+
+    private syncMaps(sheet: SceneNode, map: Texture, overlays: SceneNode[], images: ImageLibrary, size: { w: number; h: number }): void {
+        const sheetPlate = this.plates[0];
+        if (sheetPlate) {
+            if (sheetPlate.material.uniforms.uMap) sheetPlate.material.uniforms.uMap.value = map;
+            this.bindMaps(sheetPlate, sheet, images);
+        }
+        overlays.forEach((node, index) => {
+            const plate = this.plates[index + 1];
+            if (!plate) return;
+            if (node.kind !== "text" && plate.material.uniforms.uMap) {
+                plate.material.uniforms.uMap.value = this.overlayMap(node, images, size);
+            }
+            this.bindMaps(plate, node, images);
+        });
+        this.revision = images.revision;
+    }
+
+    private overlayMap(node: SceneNode, images: ImageLibrary, size: { w: number; h: number }): Texture {
+        if (node.kind === "text") return this.textMap(node, size);
+        return node.url.trim() ? images.current(node.url, node.name?.trim() || "图片") ?? images.white : images.white;
+    }
+
+    private addPlate(
+        node: SceneNode,
+        map: Texture,
+        images: ImageLibrary,
+        order: number,
+        frame: { w: number; h: number },
+        noteShader: (source: string, label: string) => void,
+    ): void {
         const source = fragmentOf(node);
-        if (node.kind !== "text" && node.materialType === "shader" && node.shader?.trim()) noteShader(source, node.kind === "sheet" ? t("kind.sheet") : node.name?.trim() || t("kind.image"));
+        const label = node.kind !== "text" && node.materialType === "shader" && node.shader?.trim()
+            ? (node.kind === "sheet" ? t("kind.sheet") : node.name?.trim() || t("kind.image"))
+            : "";
+        if (label) noteShader(source, label);
         const uniforms: Record<string, { value: unknown }> = {
             uMap: { value: map },
             uTime: { value: 0 },
@@ -117,10 +180,7 @@ export class FlatLayer {
             uDate: { value: new Vector3() },
         };
         writeTime(uniforms, (performance.now() - this.started) / 1000);
-        applyShaderParams(uniforms, source, node.maps, reservedFor(node.kind), (name, url) => {
-            if (!url) return images.white;
-            return images.current(url, name) ?? images.white;
-        });
+        applyShaderParams(uniforms, source, node.maps, reservedFor(node.kind), (name, url) => this.textureFor(images, name, url));
         const material = new ShaderMaterial({
             uniforms,
             vertexShader: PLATE_VERTEX,
@@ -132,32 +192,56 @@ export class FlatLayer {
         const mesh = new Mesh(this.geometry, material);
         mesh.frustumCulled = false;
         mesh.renderOrder = order;
+        this.place(mesh, node, frame);
+        this.scene.add(mesh);
+        this.plates.push({
+            id: node.id,
+            mesh,
+            material,
+            source,
+            label,
+            mapKey: bindingKey(source, node.maps, reservedFor(node.kind)),
+            textKey: textStamp(node),
+        });
+    }
+
+    private bindMaps(plate: Plate, node: SceneNode, images: ImageLibrary): void {
+        const key = bindingKey(plate.source, node.maps, reservedFor(node.kind));
+        if (plate.mapKey === key && this.revision === images.revision) return;
+        plate.mapKey = key;
+        applyShaderParams(plate.material.uniforms, plate.source, node.maps, reservedFor(node.kind), (name, url) => this.textureFor(images, name, url));
+    }
+
+    private textureFor(images: ImageLibrary, name: string, url: string): Texture {
+        if (!url) return images.white;
+        return images.current(url, name) ?? images.white;
+    }
+
+    private place(mesh: Mesh, node: SceneNode, frame: { w: number; h: number }): void {
         if (node.kind === "sheet") {
             mesh.position.set(frame.w / 2, frame.h / 2, 0);
             mesh.scale.set(frame.w, frame.h, 1);
-        } else {
-            const w = (Number.isFinite(node.scale.x) ? node.scale.x : 0.25) * frame.w;
-            const h = (Number.isFinite(node.scale.y) ? node.scale.y : 0.25) * frame.h;
-            mesh.position.set(node.position.x * frame.w, node.position.y * frame.h, 0);
-            mesh.scale.set(w, h, 1);
-            // 相机的 Y 向下，正角度在画面上是顺时针，和编辑框一致。
-            mesh.rotation.z = Number.isFinite(node.rotation.z) ? node.rotation.z : 0;
+            mesh.rotation.z = 0;
+            return;
         }
-        return mesh;
+        const w = (Number.isFinite(node.scale.x) ? node.scale.x : 0.25) * frame.w;
+        const h = (Number.isFinite(node.scale.y) ? node.scale.y : 0.25) * frame.h;
+        mesh.position.set(node.position.x * frame.w, node.position.y * frame.h, 0);
+        mesh.scale.set(w, h, 1);
+        // 相机的 Y 向下，正角度在画面上是顺时针，和编辑框一致。
+        mesh.rotation.z = Number.isFinite(node.rotation.z) ? node.rotation.z : 0;
     }
 
-    private wipe(): void {
-        for (const child of this.scene.children) {
-            const material = (child as Mesh).material;
-            if (material instanceof ShaderMaterial) {
-                const map = material.uniforms.uMap?.value;
-                if (map instanceof CanvasTexture) map.dispose();
-                material.dispose();
-            }
+    private dropPlates(): void {
+        for (const plate of this.plates) {
+            const map = plate.material.uniforms.uMap?.value;
+            if (map instanceof CanvasTexture) map.dispose();
+            plate.material.dispose();
         }
+        this.plates.length = 0;
         this.scene.clear();
+        this.frameKey = "";
     }
-
 }
 
 function sheetGeometry(): BufferGeometry {
@@ -187,8 +271,14 @@ function stamp(sheet: SceneNode, overlays: SceneNode[]): string {
     const one = (node: SceneNode) => [
         node.id, node.url, node.materialType ?? "", node.shader ?? "", bindingKey(node.shader ?? "", node.maps, reservedFor(node.kind)),
         node.position.x, node.position.y, node.scale.x, node.scale.y, node.rotation.z,
+        textStamp(node),
+    ].join("|");
+    return [one(sheet), ...overlays.map(one)].join("\n");
+}
+
+function textStamp(node: SceneNode): string {
+    return [
         node.textStyle?.text ?? "", node.textStyle?.font ?? "", node.textStyle?.color ?? "",
         node.textStyle?.align ?? "", node.textStyle?.bold ? 1 : 0, node.textStyle?.italic ? 1 : 0, node.textStyle?.stroke ?? "",
     ].join("|");
-    return [one(sheet), ...overlays.map(one)].join("\n");
 }

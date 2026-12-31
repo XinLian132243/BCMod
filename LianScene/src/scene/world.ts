@@ -487,6 +487,9 @@ export class SceneWorld {
         el.style.pointerEvents = "none";
         el.style.visibility = "hidden";
         document.body.appendChild(el);
+        this.flat.setShaderError((gl, program, vertex, fragment) => {
+            this.renderer.debug.onShaderError?.(gl, program, vertex, fragment);
+        });
         this.renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
             const source = gl.getShaderSource(fragment) ?? "";
             const log = [gl.getShaderInfoLog(fragment), gl.getShaderInfoLog(vertex), gl.getProgramInfoLog(program as unknown as WebGLProgram)]
@@ -635,7 +638,7 @@ export class SceneWorld {
     /** 按原图比例画出 2D 背景。背景图还没下到时返回 null。 */
     paintFlat(data: SceneData): HTMLCanvasElement | HTMLImageElement | null {
         this.shaderLabels.clear();
-        return this.flat.paint(data, this.images, this.renderer, (source, label) => {
+        return this.flat.paint(data, this.images, (source, label) => {
             if (source) this.shaderLabels.set(source, label);
         });
     }
