@@ -34,6 +34,17 @@ export function placeWindow(live: LiveBox, view: ViewBox | null, bounds: ViewBox
     live.root.style.width = `${boxW}px`;
     live.root.style.height = `${boxH}px`;
     live.root.style.zIndex = String(100000 + live.order);
+    // 窄面板（手机竖屏、窗口拖小）下让多列退化成单列、整行自动换行。
+    // 脚本不用自己判断宽度，照常写两列布局即可。
+    markNarrow(live.root, boxW);
+}
+
+/** 内容区窄到放不下两列时打标记。阈值按常见的「侧栏 + 主区」估，留出内边距。 */
+export const NARROW_PANEL_PX = 360;
+
+export function markNarrow(root: HTMLElement, width: number): void {
+    if (width > 0 && width < NARROW_PANEL_PX) root.dataset.narrow = "1";
+    else delete root.dataset.narrow;
 }
 
 export function clampPanel(left: number, top: number, width: number, height: number, view: ViewBox | null): { x: number; y: number } {

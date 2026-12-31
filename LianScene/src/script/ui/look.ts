@@ -11,6 +11,7 @@ export function resetLook(el: HTMLElement): void {
     delete el.dataset.wrap;
     delete el.dataset.fit;
     delete el.dataset.clip;
+    delete el.dataset.fixed;
     for (const name of Array.from(el.classList)) {
         if (!name.startsWith("lsu-")) el.classList.remove(name);
     }
@@ -29,6 +30,9 @@ export function resetLook(el: HTMLElement): void {
     }
     el.style.minWidth = "";
     el.style.maxWidth = "";
+    el.style.maxHeight = "";
+    el.style.flexShrink = "";
+    el.style.aspectRatio = "";
     el.style.gap = "";
     el.style.gridTemplateColumns = "";
 }
@@ -50,6 +54,9 @@ export function applyLook(el: HTMLElement, node: UiNode): void {
     if (node.gap != null) el.style.gap = `${node.gap}px`;
     if (node.type === "grid") {
         el.style.gridTemplateColumns = node.tracks || `repeat(${node.cols ?? 2}, minmax(0, 1fr))`;
+        // 用固定像素轨道的网格（侧栏 + 主区）在窄面板上退化成单列。
+        // cols 那种等分列不动，否则九宫格会被压成一条。
+        if (node.tracks && /\d\s*(px|rem|em|ch)/i.test(node.tracks)) el.dataset.fixed = "1";
     }
     if (node.place) el.dataset.place = node.place;
     if (node.pack) el.dataset.pack = node.pack;
@@ -67,10 +74,17 @@ export function applyLook(el: HTMLElement, node: UiNode): void {
         if (node.w != null) el.style.width = `${clamp01(node.w) * 100}%`;
         if (node.h != null) el.style.height = `${clamp01(node.h) * 100}%`;
     }
+    // wide 和 high 是想要的尺寸，不是死值。容器更窄时让元素自己缩，
+    // 否则窄屏上固定宽度会撑破容器，把同一行的其他内容挤没。
     if (node.wide != null) {
         el.style.width = `${node.wide}px`;
-        el.style.minWidth = `${node.wide}px`;
-        el.style.maxWidth = `${node.wide}px`;
+        el.style.maxWidth = "100%";
+        el.style.flexShrink = "1";
     }
-    if (node.high != null && node.type !== "canvas") el.style.height = `${node.high}px`;
+    if (node.high != null && node.type !== "canvas") {
+        el.style.height = `${node.high}px`;
+        el.style.maxHeight = "100%";
+    }
+    // 写了 ratio 就按宽度算高度，元素随容器一起缩放，形状不变。
+    if (node.ratio != null && node.type !== "canvas") el.style.aspectRatio = String(node.ratio);
 }

@@ -145,7 +145,9 @@ const Content = {
                 color: look.color,
                 background: look.background,
                 fontSize: look.fontSize,
-                high: 92,
+                // 不写死高度：窄屏上格子会被压窄，高度不变就成了细长条。
+                // 用 ratio 让宿主按宽度保持正方形。
+                ratio: 1,
             });
         }
         return { type: "grid", cols: 3, gap: 8, children: cells };

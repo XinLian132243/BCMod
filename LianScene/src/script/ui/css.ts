@@ -49,6 +49,9 @@ export function ensureStyle(): void {
 .lsu-col{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;flex:1}
 .lsu-grid{display:grid;gap:8px;min-width:0;min-height:0;justify-items:stretch;align-items:stretch}
 .lsu-row[data-wrap="1"],.lsu-col[data-wrap="1"]{flex-wrap:wrap}
+.lsu-win[data-narrow="1"] .lsu-grid[data-fixed="1"]{grid-template-columns:minmax(0,1fr) !important}
+.lsu-win[data-narrow="1"] .lsu-row{flex-wrap:wrap}
+.lsu-win[data-narrow="1"] .lsu-body{padding:6px;gap:6px}
 .lsu-row[hidden],.lsu-col[hidden],.lsu-grid[hidden],.lsu-check[hidden],.lsu-image[hidden],.lsu-canvas-frame[hidden]{display:none}
 .lsu-row[data-pack="center"],.lsu-col[data-pack="center"],.lsu-grid[data-pack="center"]{justify-content:center}
 .lsu-row[data-pack="end"],.lsu-col[data-pack="end"],.lsu-grid[data-pack="end"]{justify-content:flex-end}
@@ -64,9 +67,9 @@ export function ensureStyle(): void {
 [data-clip="hidden"]{overflow:hidden}
 [data-clip="auto"]{overflow:auto}
 .lsu-text{white-space:pre-wrap;word-break:break-word}
-.lsu-btn{min-height:${tap}px;font:inherit;cursor:pointer}
+.lsu-btn{min-height:${tap}px;font:inherit;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 :where(.lsu-btn){padding:6px 10px;border:1px solid rgba(255,255,255,.18);border-radius:7px;background:transparent;color:inherit}
-:where(.lsu-btn:hover){background:rgba(255,255,255,.06)}
+@media (hover:hover){:where(.lsu-btn:hover){background:rgba(255,255,255,.06)}}
 .lsu-btn:disabled{opacity:.55;cursor:default;color:#9a958c}
 .lsu-input,.lsu-slider{width:100%;min-height:${tap}px}
 .lsu-row>.lsu-input{width:auto;flex:1 1 120px;min-width:0}

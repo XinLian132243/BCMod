@@ -248,7 +248,9 @@ export class ScriptUi {
         this.layer.style.display = "block";
         const left = rect.left;
         const top = rect.top;
-        const width = rect.width / 2;
+        // 面板按整个画布算宽度。以前只算一半，手机竖屏下内容区只剩一百多像素，
+        // 固定宽度的列会把旁边的内容挤没。
+        const width = rect.width;
         const height = rect.height;
         this.view = { left, top, width, height };
         this.bounds = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };

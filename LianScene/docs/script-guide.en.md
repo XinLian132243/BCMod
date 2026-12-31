@@ -213,7 +213,13 @@ Node types:
 - Display: `text` (`text`), `image` (`asset` = scene image asset id, or `url`), `spacer`.
 - Controls: `button` (`label`), `input` (`value`; `submit: "buttonId"` makes Enter trigger that button), `slider` (`value`, `min`, `max`), `check` (`label`, `value`), `canvas` (`draw: true` to receive pointer input). Controls must have an `id`; controls without one are dropped.
 
-Common fields: `id` (up to 32 characters), `hidden`, `disabled`, `color`, `background`, `font`, `fontSize` (12 to 32), `align`, `gap` (0 to 40), `grow` (0 to 8, share of leftover space), `wide`, `high` (pixels 8 to 800), `place` (`start` `center` `end` `stretch`), `pack` (`start` `center` `end` `between`), `wrap`, `fit` (`contain` `cover` `fill`), `clip` (`hidden` `auto`).
+Common fields: `id` (up to 32 characters), `hidden`, `disabled`, `color`, `background`, `font`, `fontSize` (12 to 32), `align`, `gap` (0 to 40), `grow` (0 to 8, share of leftover space), `wide`, `high` (pixels 8 to 800), `ratio` (width ÷ height, 0.1 to 10), `place` (`start` `center` `end` `stretch`), `pack` (`start` `center` `end` `between`), `wrap`, `fit` (`contain` `cover` `fill`), `clip` (`hidden` `auto`).
+
+The host handles narrow screens, so scripts can just write the desktop layout:
+
+- `wide` and `high` are desired sizes, not fixed ones. In a narrower container the element shrinks instead of overflowing its row.
+- For squares that must keep their shape (board cells, cards) use `ratio` instead of `high`; the height follows the width, so nothing collapses into a thin strip.
+- When the panel body is narrower than 360 pixels, a `grid` with fixed pixel tracks (sidebar plus main area) becomes a single column and `row` wraps. Even `cols` tracks are left alone, so a 3×3 board stays three wide.
 
 Limits: at most 320 nodes and 6 levels per window; text up to 200 characters; panel `css` up to 4000 characters, limited to colors, fonts, radii, borders and shadows, scoped to this window.
 

@@ -31,6 +31,8 @@ export interface UiNode {
     clip?: string;
     wide?: number;
     high?: number;
+    /** 宽高比（宽 ÷ 高）。写了它就按宽度自己算高度，窄屏上不会被压成细条。 */
+    ratio?: number;
     x?: number;
     y?: number;
     w?: number;
@@ -170,6 +172,7 @@ function readNode(raw: unknown, depth: number, bag: { count: number }): UiNode |
     if (record.clip === "hidden" || record.clip === "auto") node.clip = record.clip;
     if (typeof record.wide === "number" && Number.isFinite(record.wide)) node.wide = Math.max(8, Math.min(800, record.wide));
     if (typeof record.high === "number" && Number.isFinite(record.high)) node.high = Math.max(8, Math.min(800, record.high));
+    if (typeof record.ratio === "number" && Number.isFinite(record.ratio)) node.ratio = Math.max(0.1, Math.min(10, record.ratio));
     if (typeof record.x === "number") node.x = record.x;
     if (typeof record.y === "number") node.y = record.y;
     if (typeof record.w === "number") node.w = record.w;

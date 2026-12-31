@@ -213,7 +213,13 @@ function onMenu(entry) {
 - 显示：`text`（`text`）、`image`（`asset` 场景图片资产 id 或 `url`）、`spacer`。
 - 操作：`button`（`label`）、`input`（`value`，可写 `submit: "按钮id"` 让回车触发该按钮）、`slider`（`value`、`min`、`max`）、`check`（`label`、`value`）、`canvas`（`draw: true` 接收指针）。操作类节点必须有 `id`，没有 `id` 的会被丢掉。
 
-通用字段：`id`（最长 32 字）、`hidden`、`disabled`、`color`、`background`、`font`、`fontSize`（12 到 32）、`align`、`gap`（0 到 40）、`grow`（0 到 8，分配剩余空间）、`wide`、`high`（像素 8 到 800）、`place`（`start` `center` `end` `stretch`）、`pack`（`start` `center` `end` `between`）、`wrap`、`fit`（`contain` `cover` `fill`）、`clip`（`hidden` `auto`）。
+通用字段：`id`（最长 32 字）、`hidden`、`disabled`、`color`、`background`、`font`、`fontSize`（12 到 32）、`align`、`gap`（0 到 40）、`grow`（0 到 8，分配剩余空间）、`wide`、`high`（像素 8 到 800）、`ratio`（宽高比 0.1 到 10）、`place`（`start` `center` `end` `stretch`）、`pack`（`start` `center` `end` `between`）、`wrap`、`fit`（`contain` `cover` `fill`）、`clip`（`hidden` `auto`）。
+
+窄屏适配由宿主负责，脚本照常写桌面布局即可：
+
+- `wide` 和 `high` 是想要的尺寸而不是死值。容器更窄时元素会自己缩，不会撑破同一行。
+- 要保持形状的方格（棋盘格、牌面）写 `ratio` 而不是 `high`，高度按宽度算，窄屏上不会被压成细条。
+- 面板内容区窄于 360 像素时，用固定像素轨道的 `grid`（侧栏加主区）自动变成单列，`row` 自动换行。`cols` 那种等分列不变，九宫格仍是三列。
 
 限制：每个窗口最多 320 个节点、6 层；文字最长 200 字；面板 `css` 最长 4000 字，只能改颜色、字体、圆角、边框、阴影，作用域限定在本窗口。
 
