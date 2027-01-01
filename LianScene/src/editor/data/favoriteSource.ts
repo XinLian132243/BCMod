@@ -167,7 +167,7 @@ export function noopActions(): EditorActions {
         closeFront: noop, setFrontColor: noop, setMode: noop, setSceneMode: noop, setFixedPitch: noop, setFov: noop,
         setRoomScale: noop, setFar: noop, setFarDistance: noop, finishSetup: noop, placeSetupFixed: noop, placeSetupBox: noop, remove: noop, moveNode: noop,
         placeSpawn: noop, clearSpawn: noop, resetLineup: noop, setFacing: noop, replaceScene: noop, deleteScene: noop,
-        selectScene: noop, addScene: noop, setMainScene: noop, setSceneName: noop, setSceneUrl: noop, removeSceneSlot: noop,
+        selectScene: noop, addScene: noop, addSampleScene: () => false, setMainScene: noop, setSceneName: noop, setSceneUrl: noop, removeSceneSlot: noop,
         setEnv: noop, setEnvUrl: noop, setTexture: noop,
         setAssetUrl: noop, setAssetWrap: noop, setAssetShader: noop, setAssetShaderUrl: noop, setAssetName: noop,
         libraryAssetRefs: () => [], dropLibraryAsset: noop, namePickedAsset: noop, addLibraryAsset: () => "",

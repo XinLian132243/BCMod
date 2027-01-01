@@ -1,56 +1,54 @@
 import { describe, expect, it } from "vitest";
 import { lineupSlots } from "./lineupSlots";
 
+const pointOf = (slot: number) => ({ x: slot, z: 0 });
+
 describe("入口排位", () => {
-    it("按会员号从小到大依次占格", () => {
+    it("没人占格时按名单顺序站上空位", () => {
         const slots = lineupSlots([
-            { member: 70, placed: false },
-            { member: 12, placed: false },
-            { member: 40, placed: false },
-        ]);
-        expect(slots.get(12)).toBe(0);
-        expect(slots.get(40)).toBe(1);
-        expect(slots.get(70)).toBe(2);
+            { member: 70, pose: null },
+            { member: 12, pose: null },
+            { member: 40, pose: null },
+        ], pointOf);
+        expect(slots.get(70)).toBe(0);
+        expect(slots.get(12)).toBe(1);
+        expect(slots.get(40)).toBe(2);
     });
 
-    it("名单顺序变了，格子不变", () => {
-        const rows = [
-            { member: 12, placed: false },
-            { member: 40, placed: false },
-            { member: 70, placed: false },
-        ];
-        const before = lineupSlots(rows);
-        const after = lineupSlots([...rows].reverse());
-        for (const row of rows) expect(after.get(row.member)).toBe(before.get(row.member));
-    });
-
-    it("自己写了位置的人不占格，也不排进来", () => {
+    it("预定位置空着就站上去，不排到末尾", () => {
         const slots = lineupSlots([
-            { member: 12, placed: true },
-            { member: 40, placed: false },
-            { member: 70, placed: false },
-        ]);
+            { member: 12, pose: { x: 0, z: 0 } },
+            { member: 70, pose: { x: 2, z: 0 } },
+            { member: 5, pose: null },
+        ], pointOf);
         expect(slots.has(12)).toBe(false);
-        expect(slots.get(40)).toBe(0);
-        expect(slots.get(70)).toBe(1);
+        expect(slots.has(70)).toBe(false);
+        expect(slots.get(5)).toBe(1);
     });
 
-    it("前面的人走了，后面的人补上空位", () => {
-        const slots = lineupSlots([
-            { member: 40, placed: false },
-            { member: 70, placed: false },
-        ]);
-        expect(slots.get(40)).toBe(0);
-        expect(slots.get(70)).toBe(1);
+    it("新来的人补上空位，已有的人不动", () => {
+        const before = lineupSlots([
+            { member: 70, pose: null },
+            { member: 12, pose: null },
+            { member: 40, pose: { x: 3, z: 0 } },
+        ], pointOf);
+        const after = lineupSlots([
+            { member: 70, pose: null },
+            { member: 12, pose: null },
+            { member: 40, pose: { x: 3, z: 0 } },
+            { member: 5, pose: null },
+        ], pointOf);
+        expect(after.get(70)).toBe(before.get(70));
+        expect(after.get(12)).toBe(before.get(12));
+        expect(after.get(5)).toBe(2);
     });
 
-    it("新来的会员号最大，排在最后", () => {
+    it("人走开后，空出来的预定位置可以再站人", () => {
         const slots = lineupSlots([
-            { member: 12, placed: false },
-            { member: 70, placed: false },
-            { member: 99, placed: false },
-        ]);
-        expect(slots.get(12)).toBe(0);
-        expect(slots.get(99)).toBe(2);
+            { member: 12, pose: { x: 8, z: 4 } },
+            { member: 40, pose: { x: 1, z: 0 } },
+            { member: 5, pose: null },
+        ], pointOf);
+        expect(slots.get(5)).toBe(0);
     });
 });

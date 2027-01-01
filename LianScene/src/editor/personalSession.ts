@@ -179,6 +179,7 @@ export class PersonalEditSession {
             deleteScene: noop,
             selectScene: noop,
             addScene: noop,
+            addSampleScene: () => false,
             setMainScene: noop,
             setSceneName: noop,
             setSceneUrl: noop,

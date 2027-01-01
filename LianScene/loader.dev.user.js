@@ -38,6 +38,7 @@ function pluginUrl(file) {
 }
 
 const MAIN_URL = pluginUrl("assets/main.js");
+if (MAIN_URL) globalThis.LianSceneRoot = new URL("../", MAIN_URL).href;
 
 function mount(src) {
     const script = document.createElement("script");

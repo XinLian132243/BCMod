@@ -1,4 +1,31 @@
+/** 发布到 GitHub Pages 后的插件根目录。范例资源按这个地址写进场景。 */
+export const PAGES_PLUGIN_ROOT = "https://xinlian132243.github.io/BCMod/LianScene/";
+
 let rootCache = "";
+
+/** 当前这份插件自己的根目录。本地服务和 GitHub Pages 都从加载地址推出来。 */
+export function pluginRoot(): string {
+    const hosted = (globalThis as { LianSceneRoot?: unknown }).LianSceneRoot;
+    if (typeof hosted === "string" && /^https?:/i.test(hosted)) return hosted.endsWith("/") ? hosted : `${hosted}/`;
+    try {
+        const meta = import.meta.url;
+        if (/^https?:/i.test(meta)) {
+            if (meta.includes("/assets/main.js")) return new URL("../", meta).href;
+            if (/\/main\.js(?:[?#]|$)/.test(meta)) return new URL("./", meta).href;
+        }
+    } catch {
+        /* 测试环境没有模块地址 */
+    }
+    return PAGES_PLUGIN_ROOT;
+}
+
+/** 范例资源在场景里记发布地址。插件跑在本地时，下载改到同一份本地目录。 */
+export function livePluginUrl(url: string): string {
+    const clean = url.trim();
+    const root = pluginRoot();
+    if (!clean.startsWith(PAGES_PLUGIN_ROOT) || root === PAGES_PLUGIN_ROOT) return clean;
+    return new URL(clean.slice(PAGES_PLUGIN_ROOT.length), root).href;
+}
 
 /** 游戏页面所在目录。跟这次打开的站点走。 */
 function gameRoot(): string {
@@ -41,11 +68,12 @@ export function gamePath(url: string): string | null {
 
 /** 相对路径补成当前站点上的完整地址。原作资源的完整地址也改到当前站点，其余网址保持原样。 */
 export function onlineAsset(path: string): string {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(path)) {
-        const game = gamePath(path);
-        return game ? new URL(game, gameRoot()).href : path;
+    const live = livePluginUrl(path);
+    if (/^[a-z][a-z0-9+.-]*:/i.test(live)) {
+        const game = gamePath(live);
+        return game ? new URL(game, gameRoot()).href : live;
     }
-    return new URL(path.replace(/^\.\//, ""), gameRoot()).href;
+    return new URL(live.replace(/^\.\//, ""), gameRoot()).href;
 }
 
 function assetPath(url: string): string {

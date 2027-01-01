@@ -136,9 +136,7 @@ export interface SceneNode {
     /** 地面四角：左上、右上、右下、左下。 */
     corners?: ImagePoint[];
     /**
-     * 固定视角房间相对主角的大小。1 是默认身高。
-     * 越大，房间越大，人在画面里越矮。
-     * 配过最近和最远身高之后，播放按那两个身高的透视走，这个数只留作旧档。
+     * 旧档房间缩放。读入后会换成近远画面身高，播放不再使用这个数。
      */
     roomScale?: number;
     /** 固定视角里，最近那个角上的立绘占背景图高度的比例。 */
@@ -275,7 +273,7 @@ export const DEFAULT_FIXED_PITCH = 35 * Math.PI / 180;
 export const FOV_MIN = 18;
 export const FOV_MAX = 64;
 export const DEFAULT_FOV = 50;
-/** 旧档房间缩放（无 nearHeight/farHeight 时用作世界尺度兼容）。 */
+/** 旧档房间缩放。只用于把缺少近远身高的场景量成画面身高。 */
 export const ROOM_SCALE_MIN = 0.25;
 export const ROOM_SCALE_MAX = 4;
 export const DEFAULT_ROOM_SCALE = 1;

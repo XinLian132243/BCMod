@@ -22,10 +22,11 @@ export interface RoomMark {
     pitch: number;
     fov: number;
     corners: ImagePoint[];
+    /** 旧档房间缩放。只在缺少近远身高时，用来量出画面身高。 */
     roomScale: number;
     /** 固定视角下由近/远视野身高反推的世界与相机缩放因子（相对基准机位）。 */
     worldScale?: number;
-    /** 最近角上的标准立绘窗口（1000px = PORTRAIT_H）占背景图高度的比例。没写时按房间大小推算。 */
+    /** 最近角上的标准立绘窗口（1000px = PORTRAIT_H）占背景图高度的比例。 */
     nearHeight?: number;
     /** 最远角上的标准立绘窗口（1000px = PORTRAIT_H）占背景图高度的比例。不能高于最近处。 */
     farHeight?: number;
@@ -46,12 +47,12 @@ function clamp(value: number, min: number, max: number): number {
     return Math.min(max, Math.max(min, value));
 }
 
-export function cameraScaleOf(mark: Pick<RoomMark, "worldScale" | "roomScale"> | undefined): number {
+export function cameraScaleOf(mark: Pick<RoomMark, "worldScale"> | undefined): number {
     if (!mark) return 1;
     if (typeof mark.worldScale === "number" && Number.isFinite(mark.worldScale) && mark.worldScale > 0) {
         return clamp(mark.worldScale, WORLD_SCALE_MIN, WORLD_SCALE_MAX);
     }
-    return clampRoomScale(mark.roomScale);
+    return 1;
 }
 
 export function cameraNearFor(scale: number): number {
@@ -115,15 +116,12 @@ export function roomMarkOf(node: SceneNode, pitch: number, fov: number): RoomMar
  *    世界/相机缩放因子 worldScale（进而决定地面真实米制尺寸与相机矩阵），并对 BODY_Y 做精修。
  */
 export function fitPerspective(mark: RoomMark, aspect: number): void {
-    if (typeof mark.nearHeight !== "number" || typeof mark.farHeight !== "number") {
-        mark.worldScale = clampRoomScale(mark.roomScale);
-        return;
-    }
-    const ordered = orderBodyHeights(mark.nearHeight, mark.farHeight);
-    mark.nearHeight = ordered.near;
-    mark.farHeight = ordered.far;
+    const heights = resolvedHeights(mark, aspect);
+    mark.nearHeight = heights.near;
+    mark.farHeight = heights.far;
+    const ordered = heights;
     if (mark.corners.length < 4) {
-        mark.worldScale = clampRoomScale(mark.roomScale);
+        mark.worldScale = 1;
         return;
     }
     const fit = imageFit(aspect);
@@ -526,17 +524,27 @@ function projectedImageHeight(mark: RoomMark, aspect: number, x: number, z: numb
     return PORTRAIT_H * span / (2 * fit.h);
 }
 
-/** 最近、最远两处的画面身高。没单独保存时，按固定角色身高与旧版 roomScale 对应的世界尺度推算。 */
+/** 旧档没有近远身高时，按保存的俯角、视野和 roomScale 量出当时的画面身高。 */
+function legacyHeights(mark: RoomMark, aspect: number): { near: number; far: number } {
+    const probe: RoomMark = {
+        ...mark,
+        worldScale: clampRoomScale(mark.roomScale),
+        corners: mark.corners.map((point) => ({ ...point })),
+    };
+    const ends = heightEnds(probe, aspect);
+    if (!ends) return orderBodyHeights(0.42, 0.28);
+    return orderBodyHeights(
+        projectedImageHeight(probe, aspect, ends.near.x, ends.near.z),
+        projectedImageHeight(probe, aspect, ends.far.x, ends.far.z),
+    );
+}
+
+/** 最近、最远两处的画面身高。没写时，先按旧档 roomScale 量成同一套画面约束。 */
 export function resolvedHeights(mark: RoomMark, aspect: number): { near: number; far: number } {
-    const ends = heightEnds(mark, aspect);
     if (typeof mark.nearHeight === "number" && typeof mark.farHeight === "number") {
         return orderBodyHeights(mark.nearHeight, mark.farHeight);
     }
-    if (!ends) return orderBodyHeights(0.42, 0.28);
-    return orderBodyHeights(
-        projectedImageHeight(mark, aspect, ends.near.x, ends.near.z),
-        projectedImageHeight(mark, aspect, ends.far.x, ends.far.z),
-    );
+    return legacyHeights(mark, aspect);
 }
 
 /** 固定视角里立绘窗口的世界高度。始终恒定为 PORTRAIT_H（1.75m），远近大小与房间尺度全部由相机矩阵和世界大小承担。 */

@@ -137,7 +137,7 @@ describe("固定视角透视与固定角色世界高度", () => {
         expect(new Vector3(ends.far.x, 0, ends.far.z).project(cam).z).toBeLessThan(1);
     });
 
-    it("旧档仅有 roomScale 时，按 worldScale = roomScale 兼容缩放世界并保持角色世界高度不变", () => {
+    it("旧档仅有 roomScale 时，先量成近远画面身高，再走同一套固定身高透视", () => {
         const legacy: RoomMark = {
             pitch: 35 * Math.PI / 180,
             fov: 50,
@@ -150,13 +150,20 @@ describe("固定视角透视与固定角色世界高度", () => {
             roomScale: 1,
             corners: fairyHouse.corners.map((p) => ({ ...p })),
         };
+        const legacySeed = resolvedHeights(legacy, 1);
+        const baseSeed = resolvedHeights(base, 1);
+        expect(legacySeed.near / baseSeed.near).toBeCloseTo(0.5, 2);
+        expect(legacySeed.far / baseSeed.far).toBeCloseTo(0.5, 2);
         fitPerspective(legacy, 1);
         fitPerspective(base, 1);
-        expect(cameraScaleOf(legacy)).toBe(2);
-        const legacyH = resolvedHeights(legacy, 1);
-        const baseH = resolvedHeights(base, 1);
-        expect(legacyH.near / baseH.near).toBeCloseTo(0.5, 2);
-        expect(legacyH.far / baseH.far).toBeCloseTo(0.5, 2);
+        expect(legacy.nearHeight).toBeCloseTo(legacySeed.near, 5);
+        expect(legacy.farHeight).toBeCloseTo(legacySeed.far, 5);
+        const legacyEnds = heightEnds(legacy, 1)!;
+        const baseEnds = heightEnds(base, 1)!;
+        expect(shownHeight(legacy, legacyEnds.near.x, legacyEnds.near.z)).toBeCloseTo(legacy.nearHeight!, 3);
+        expect(shownHeight(legacy, legacyEnds.far.x, legacyEnds.far.z)).toBeCloseTo(legacy.farHeight!, 3);
+        expect(shownHeight(base, baseEnds.near.x, baseEnds.near.z)).toBeCloseTo(base.nearHeight!, 3);
+        expect(cameraScaleOf(legacy)).toBeGreaterThan(cameraScaleOf(base));
     });
 
     it("第三方插件修改画布宽度或高度时，像素到米的物理比例尺保持恒定", () => {

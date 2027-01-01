@@ -261,6 +261,7 @@ export class SceneEditSession {
             deleteScene: () => undefined,
             selectScene: (id) => this.selectScene(id),
             addScene: (name, url) => this.addScene(name, url),
+            addSampleScene: (name, scene) => this.addSampleScene(name, scene),
             setMainScene: (id) => this.setMainScene(id),
             setSceneName: (id, name) => this.setSceneName(id, name),
             setSceneUrl: (id, url) => this.setSceneUrl(id, url),
@@ -532,6 +533,37 @@ export class SceneEditSession {
             this.ui.showModeStep();
             this.syncUi();
         } else this.ui.finishSetup();
+    }
+
+    /** 范例场景直接作为新场景放进房间，不再走选模式。 */
+    private addSampleScene(name: string, scene: SceneData): boolean {
+        if (!this.book) return false;
+        const current = this.currentSlot();
+        const replaceEmpty = this.settingUp && Boolean(current) && !current?.url && (this.draft?.nodes.length ?? 0) === 0;
+        if (!replaceEmpty && this.book.scenes.length >= MAX_SCENES) {
+            this.ui.message(t("msg.sceneLimit", { max: MAX_SCENES }));
+            return false;
+        }
+        this.checkpoint(null);
+        const next = cloneScene(scene);
+        bindSceneAssets(next);
+        const slot = replaceEmpty && current ? current : emptySlot(name);
+        slot.scene = next;
+        delete slot.url;
+        delete slot.pack;
+        const clean = name.trim().slice(0, MAX_SCENE_NAME);
+        if (clean) slot.name = clean;
+        if (!replaceEmpty) this.book.scenes.push(slot);
+        this.currentId = slot.id;
+        this.selected = slot.id;
+        this.settingUp = false;
+        this.assetsDirty = true;
+        this.applyDownloads();
+        this.showCurrent();
+        this.ui.finishSetup();
+        this.syncUi();
+        this.ui.message(t("fav.sceneImported", { name: slotTitle(slot) }));
+        return true;
     }
 
     private setSharePerm(perm: import("../types").SharePerm): void {
@@ -1444,11 +1476,11 @@ export class SceneEditSession {
             return;
         }
         const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
-        // 所有人都按会员号重新占入口空位。
+        // 重排时先清空站位，再按预定格从头补上。
         const slots = lineupSlots(roster.map((character) => ({
             member: character.MemberNumber as number,
-            placed: false,
-        })));
+            pose: null,
+        })), (slot) => this.world.lineupPoint(spawn, slot));
         let moved = 0;
         for (const character of roster) {
             if (character.MemberNumber == null) continue;

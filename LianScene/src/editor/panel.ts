@@ -4,6 +4,8 @@ import { DEFAULT_FIXED_PITCH, DEFAULT_FOV, isEntityKind, isRoomKind, MAX_ROOM_PA
 import { dismissConfirm } from "./confirmDialog";
 import { dismissPicker, pickImage } from "./picker";
 import { closeSceneWizard, paintSceneWizard, type WizardStep } from "./sceneWizard";
+import { readSceneSamples, sceneSampleFor, sceneSamplesFor } from "./sceneSamples";
+import { previewUrl } from "../sync/hostTrust";
 import { editCorners, editFarWall, type MarkMount } from "./corners";
 import type { RoomMark } from "../scene/roomBox";
 import { nextAssetName } from "./assetPicker";
@@ -73,6 +75,8 @@ export interface EditorActions {
     deleteScene(): void;
     selectScene(id: string): void;
     addScene(name: string, url: string): void;
+    /** 把一份场景范例加进房间，并切到这个新场景。成功返回 true。 */
+    addSampleScene(name: string, scene: SceneData): boolean;
     setMainScene(id: string): void;
     setSceneName(id: string, name: string): void;
     setSceneUrl(id: string, url: string): void;
@@ -168,6 +172,8 @@ export class EditorPanel {
     private anchorReady = false;
     private anchorSelection: string | null = null;
     private setupStep: WizardStep | "sheet" | null = null;
+    private samplesReturn: WizardStep | "sheet" | null = null;
+    private sampleMode: SceneMode = "fixed";
     private wizardKey = "";
     private setupUrl = "";
     private setupName = "";
@@ -204,6 +210,7 @@ export class EditorPanel {
                 this.anchorReady = false;
                 return this.actions.addGroup(group);
             },
+            importScene: (name, scene) => this.actions.addSampleScene(name, scene),
             bindDrag: (handle, target) => this.bindWindowDrag(handle, target),
             resizeHandle: (target, minW, minH) => this.resizeHandle(target, minW, minH),
             anchor: () => this.root.getBoundingClientRect(),
@@ -478,8 +485,17 @@ export class EditorPanel {
         this.classic.style.display = this.editing ? "none" : "";
     }
 
+    openSamples(mode: SceneMode): void {
+        if (this.setupStep !== "samples") this.samplesReturn = this.setupStep;
+        this.sampleMode = mode;
+        this.setupStep = "samples";
+        this.wizardKey = "";
+        this.paintWizard();
+    }
+
     beginSetup(): void {
         this.setupStep = "mode";
+        this.samplesReturn = null;
         this.setupUrl = "";
         this.setupName = "";
         this.markMount = null;
@@ -510,6 +526,7 @@ export class EditorPanel {
 
     finishSetup(): void {
         this.setupStep = null;
+        this.samplesReturn = null;
         this.setupUrl = "";
         this.setupName = "";
         this.markMount = null;
@@ -877,6 +894,29 @@ export class EditorPanel {
                 this.paintWizard();
             }, t("ui.addBackdrop"), t("ui.pickImage"), true)),
             mountMark: (host) => this.mountSetupMark(host),
+            openSamples: (mode) => this.openSamples(mode),
+            hasSamples: (mode) => sceneSamplesFor(mode).length > 0,
+            backToMode: () => {
+                if (this.samplesReturn) {
+                    this.setupStep = this.samplesReturn === "sheet" ? "background" : this.samplesReturn;
+                    this.samplesReturn = null;
+                    this.wizardKey = "";
+                    this.paintWizard();
+                    return;
+                }
+                this.finishSetup();
+            },
+            sceneSamples: () => sceneSamplesFor(this.sampleMode).map((sample) => ({
+                id: sample.id,
+                name: sample.name,
+                note: sample.note,
+                preview: sample.preview ? previewUrl(sample.preview) ?? "" : "",
+            })),
+            chooseSample: (id) => {
+                const sample = readSceneSamples().find((item) => item.id === id);
+                const scene = sample ? sceneSampleFor(sample, this.sampleMode) : null;
+                if (sample && scene) this.actions.addSampleScene(sample.name, scene);
+            },
         });
     }
 

@@ -15,7 +15,7 @@ export interface SceneInspectorHost {
     book(): RoomBook | null;
     scene(): SceneData | null;
     currentId(): string | null;
-    setupStep(): "mode" | "background" | "mark" | "done" | "sheet" | null;
+    setupStep(): "mode" | "samples" | "background" | "mark" | "done" | "sheet" | null;
     actions(): EditorActions;
     message(text: string): void;
     inspector(): NodeInspector;

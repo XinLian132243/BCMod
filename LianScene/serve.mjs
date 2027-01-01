@@ -12,6 +12,10 @@ const types = {
     ".js": "text/javascript; charset=utf-8",
     ".map": "application/json; charset=utf-8",
     ".json": "application/json; charset=utf-8",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
 };
 
 function headers(res) {
@@ -23,6 +27,12 @@ function headers(res) {
 function resolveFile(urlPath) {
     const pathname = decodeURIComponent(urlPath.split("?")[0]);
     if (pathname === "/loader.dev.user.js" || pathname === "/loader.user.js") return path.join(root, "loader.dev.user.js");
+    if (pathname === "/docs/samples" || pathname.startsWith("/docs/samples/")) {
+        const sample = path.resolve(root, `.${pathname}`);
+        const sampleRoot = path.join(root, "docs", "samples");
+        if (sample !== sampleRoot && !sample.startsWith(sampleRoot + path.sep)) return null;
+        return sample;
+    }
     const abs = path.resolve(dist, `.${pathname}`);
     if (abs !== dist && !abs.startsWith(dist + path.sep)) return null;
     return abs;

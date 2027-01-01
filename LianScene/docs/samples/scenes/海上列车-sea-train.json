@@ -1,0 +1,294 @@
+{
+  "v": 1,
+  "nodes": [
+    {
+      "id": "cbbea73f-1ae7-4976-9d8b-57ba97160895",
+      "kind": "fixedRoom",
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "facing": "plane",
+      "role": "ground",
+      "name": "背景图1",
+      "corners": [
+        {
+          "u": 0.03590909090909091,
+          "v": 0.828030303030303
+        },
+        {
+          "u": 0.9731818181818181,
+          "v": 0.8231818181818182
+        },
+        {
+          "u": 0.9913636363636363,
+          "v": 0.9751010101010101
+        },
+        {
+          "u": 0.020454545454545454,
+          "v": 0.9799494949494949
+        }
+      ],
+      "roomScale": 1,
+      "nearHeight": 0.7404816937990721,
+      "farHeight": 0.6181349047856164,
+      "frontClosed": false,
+      "frontColor": "#d9d3c7",
+      "materialType": "shader",
+      "shaderRef": "182159c4-377f-433e-97a9-1cafdf7fd929",
+      "asset": "45a90e35-9c24-4ece-8982-cfecc0b43f4d",
+      "maps": [
+        {
+          "name": "uRingMap",
+          "tex": "ebc567f3-8067-487a-aaf3-d55d33eeb33e"
+        },
+        {
+          "name": "uSunSpotMap",
+          "tex": "8e76bcc8-eb19-4ab1-89e2-5928394cc684"
+        },
+        {
+          "name": "uTrainShakeAmp",
+          "value": [
+            0.00036
+          ]
+        },
+        {
+          "name": "uInterval",
+          "value": [
+            10
+          ]
+        },
+        {
+          "name": "uShadowSpeed",
+          "value": [
+            4
+          ]
+        },
+        {
+          "name": "uShadowWidth",
+          "value": [
+            0.1
+          ]
+        },
+        {
+          "name": "uShadowSoftness",
+          "value": [
+            0.5
+          ]
+        },
+        {
+          "name": "uShadowSlant",
+          "value": [
+            -1
+          ]
+        },
+        {
+          "name": "uSunIntensity",
+          "value": [
+            1.186
+          ]
+        },
+        {
+          "name": "uMinShadowLight",
+          "value": [
+            0.15
+          ]
+        },
+        {
+          "name": "uRingSwayAmp",
+          "value": [
+            0.00544
+          ]
+        },
+        {
+          "name": "uRingSwaySpeed",
+          "value": [
+            2.4
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2e73aa32-600a-4633-a531-d171cf0d6664",
+      "kind": "post",
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "facing": "plane",
+      "role": "prop",
+      "name": "泛光",
+      "materialType": "shader",
+      "shaderRef": "9461e49b-9826-4954-930b-60a8d65fe00a",
+      "maps": [
+        {
+          "name": "uThreshold",
+          "value": [
+            0.95
+          ]
+        },
+        {
+          "name": "uRadius",
+          "value": [
+            3
+          ]
+        },
+        {
+          "name": "uInterval",
+          "value": [
+            10
+          ]
+        },
+        {
+          "name": "uDimDuration",
+          "value": [
+            0.4
+          ]
+        },
+        {
+          "name": "uMinBloom",
+          "value": [
+            0.029
+          ]
+        }
+      ]
+    }
+  ],
+  "mode": "fixed",
+  "assets": [
+    {
+      "id": "45a90e35-9c24-4ece-8982-cfecc0b43f4d",
+      "kind": "image",
+      "name": "车厢",
+      "url": "assets/train-car.png",
+      "wrap": "repeat"
+    },
+    {
+      "id": "182159c4-377f-433e-97a9-1cafdf7fd929",
+      "kind": "shader",
+      "name": "列车效果",
+      "source": "uniform sampler2D uMap;         // 车厢主体 (带透明窗户)\nuniform sampler2D uRingMap;     // 顶层：吊环 (透明背景)\nuniform sampler2D uSunSpotMap;  // 光斑层：阳光光斑 (透明背景)\nuniform float uClock;            // 时间 (秒)\n\nuniform float uTrainShakeAmp;   // 列车行驶轻微震动幅度 [0.0, 0.01]\nuniform float uInterval;        // 两次遮挡之间的时间间隔 [0.5, 10.0]\nuniform float uShadowSpeed;     // 遮挡物从左到右扫过的速度 [0.2, 8.0]\nuniform float uShadowWidth;     // 遮挡物阴影宽度 [0.01, 0.5]\nuniform float uShadowSoftness;  // 阴影边缘柔和度 [0.001, 0.2]\nuniform float uShadowSlant;     // 遮挡阴影倾角 [-1.0, 1.0]\nuniform float uSunIntensity;    // 光斑基础强度 [0.0, 2.0]\nuniform float uMinShadowLight;  // 被遮挡时残留的微弱光斑比例 [0.0, 1.0]\nuniform float uRingSwayAmp;     // 吊环左右晃动幅度 [0.0, 0.02]\nuniform float uRingSwaySpeed;   // 吊环晃动速度 [0.0, 5.0]\n\nvarying vec2 vUv;\n\nvoid main() {\n    float shakeAmp = uTrainShakeAmp > 0.0 ? uTrainShakeAmp : 0.001;\n    float shakeY = (sin(uClock * 14.0) * 0.6 + sin(uClock * 27.0) * 0.4) * shakeAmp;\n    vec2 carUv = clamp(vec2(vUv.x, vUv.y + shakeY), 0.0, 1.0);\n\n    float swayAmp   = uRingSwayAmp > 0.0 ? uRingSwayAmp : 0.003;\n    float swaySpeed = uRingSwaySpeed > 0.0 ? uRingSwaySpeed : 1.5;\n    float pivotWeight = clamp((1.0 - carUv.y) * 5.0, 0.0, 1.0);\n    float ringOffsetX = sin(uClock * swaySpeed) * swayAmp * pivotWeight;\n    vec2 ringUv = clamp(vec2(carUv.x + ringOffsetX, carUv.y), 0.0, 1.0);\n\n    vec4 car  = texture2D(uMap, carUv);\n    vec4 ring = texture2D(uRingMap, ringUv);\n    vec4 spot = texture2D(uSunSpotMap, carUv);\n\n    float interval = uInterval > 0.0 ? uInterval : 3.5;\n    float speed    = uShadowSpeed > 0.0 ? uShadowSpeed : 2.2;\n    float width    = uShadowWidth > 0.0 ? uShadowWidth : 0.12;\n    float soft     = uShadowSoftness > 0.0 ? uShadowSoftness : 0.04;\n    float t = mod(uClock, interval);\n    float shadowCenter = -0.3 + t * speed;\n    float slantX = carUv.x + (carUv.y - 0.5) * uShadowSlant;\n    float dist = abs(slantX - shadowCenter);\n    float occluder = smoothstep(width, width + soft, dist);\n    float lightMask = mix(uMinShadowLight, 1.0, occluder);\n\n    vec3 col = car.rgb;\n    float alpha = car.a;\n    float spotLight = spot.a * uSunIntensity * lightMask;\n    col += spot.rgb * spotLight;\n    alpha = max(alpha, clamp(spotLight, 0.0, 1.0));\n    col = mix(col, ring.rgb, ring.a);\n    alpha = max(alpha, ring.a);\n\n    gl_FragColor = linearToOutputTexel(vec4(col, alpha));\n}"
+    },
+    {
+      "id": "ebc567f3-8067-487a-aaf3-d55d33eeb33e",
+      "kind": "image",
+      "name": "吊环",
+      "url": "assets/train-rings.png",
+      "wrap": "repeat"
+    },
+    {
+      "id": "8e76bcc8-eb19-4ab1-89e2-5928394cc684",
+      "kind": "image",
+      "name": "光斑",
+      "url": "assets/train-spots.png",
+      "wrap": "repeat"
+    },
+    {
+      "id": "3a4d2982-45db-42a1-bcad-77633db7945a",
+      "kind": "image",
+      "name": "远景海面",
+      "url": "assets/train-sea.png",
+      "wrap": "repeat"
+    },
+    {
+      "id": "9461e49b-9826-4954-930b-60a8d65fe00a",
+      "kind": "shader",
+      "name": "Bloom",
+      "source": "uniform sampler2D uScene;\nuniform vec2 uResolution;\nuniform float uClock ;            // 时间 (秒)\n\n// Bloom 参数\nuniform float uThreshold;       // 泛光阈值 [0.0, 2.0] = 0.85\nuniform float uSoftKnee;        // 阈值柔化 [0.0, 1.0] = 0.25\nuniform float uRadius;          // 扩散半径 [1.0, 16.0] = 6.0\nuniform float uIntensity;       // 泛光强度 [0.0, 3.0] = 0.8\nuniform vec3 uTint;             // 光晕染色 = (1.0, 0.92, 0.8)\n\n// 整体明暗脉冲参数\nuniform float uInterval;        // 两次变暗之间的时间间隔 [0.5, 10.0] = 3.5\nuniform float uDimDuration;     // 单次变暗持续时间 [0.1, 3.0] = 0.6\nuniform float uMinBloom;        // 最暗时残留的泛光比例 [0.0, 1.0] = 0.1\nuniform float uShadowDim;       // 最暗时整体画面的压暗程度 [0.0, 0.5] = 0.15\n\nvarying vec2 vUv;\n\n// 提取超过亮度阈值的部分，带平滑过渡避免边缘发硬\nvec3 extractBright(vec3 color, float threshold, float knee) {\n    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));\n    float soft = clamp(knee, 0.001, 1.0);\n    float contrib = smoothstep(threshold - soft, threshold + soft, luma);\n    return color * contrib;\n}\n\nvoid main() {\n    vec4 base = texture2D(uScene, vUv);\n    vec2 texel = 1.0 / max(uResolution, vec2(1.0));\n    float r = max(uRadius, 0.5);\n\n    // 1. 计算整体同步变弱的脉冲因子（无空间划过，全屏统一变化）\n    float interval = uInterval > 0.0 ? uInterval : 3.5;\n    float duration = uDimDuration > 0.0 ? min(uDimDuration, interval) : 0.6;\n    float t = mod(uClock, interval);\n    // 在每个周期的 [0, duration] 内平滑地从 1 -> 0 -> 1\n    float halfDur = duration * 0.5;\n    float pulse = smoothstep(0.0, halfDur, abs(t - halfDur));\n    // 如果当前时间已超过 duration，保持全亮 1.0\n    float dimFactor = t < duration ? pulse : 1.0;\n\n    float bloomMask = mix(uMinBloom, 1.0, dimFactor);\n    float baseDim   = mix(1.0 - clamp(uShadowDim, 0.0, 1.0), 1.0, dimFactor);\n\n    // 2. 17-tap 径向 Bloom 采样\n    vec3 bloom = extractBright(base.rgb, uThreshold, uSoftKnee) * 0.16;\n\n    // 内环 8 方向采样（半径 0.5 * r）\n    float innerW = 0.065;\n    bloom += extractBright(texture2D(uScene, vUv + vec2( 1.0,  0.0) * texel * r * 0.5).rgb, uThreshold, uSoftKnee) * innerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2(-1.0,  0.0) * texel * r * 0.5).rgb, uThreshold, uSoftKnee) * innerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2( 0.0,  1.0) * texel * r * 0.5).rgb, uThreshold, uSoftKnee) * innerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2( 0.0, -1.0) * texel * r * 0.5).rgb, uThreshold, uSoftKnee) * innerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2( 0.707,  0.707) * texel * r * 0.5).rgb, uThreshold, uSoftKnee) * innerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2(-0.707,  0.707) * texel * r * 0.5).rgb, uThreshold, uSoftKnee) * innerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2( 0.707, -0.707) * texel * r * 0.5).rgb, uThreshold, uSoftKnee) * innerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2(-0.707, -0.707) * texel * r * 0.5).rgb, uThreshold, uSoftKnee) * innerW;\n\n    // 外环 8 方向采样（半径 1.0 * r，错开半个角度减少锯齿/条纹）\n    float outerW = 0.040;\n    bloom += extractBright(texture2D(uScene, vUv + vec2( 0.924,  0.383) * texel * r).rgb, uThreshold, uSoftKnee) * outerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2(-0.924,  0.383) * texel * r).rgb, uThreshold, uSoftKnee) * outerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2( 0.924, -0.383) * texel * r).rgb, uThreshold, uSoftKnee) * outerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2(-0.924, -0.383) * texel * r).rgb, uThreshold, uSoftKnee) * outerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2( 0.383,  0.924) * texel * r).rgb, uThreshold, uSoftKnee) * outerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2(-0.383,  0.924) * texel * r).rgb, uThreshold, uSoftKnee) * outerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2( 0.383, -0.924) * texel * r).rgb, uThreshold, uSoftKnee) * outerW;\n    bloom += extractBright(texture2D(uScene, vUv + vec2(-0.383, -0.924) * texel * r).rgb, uThreshold, uSoftKnee) * outerW;\n\n    // 3. 合成：整体轻微压暗 + 同步减弱的泛光\n    vec3 finalColor = base.rgb * baseDim + bloom * uTint * max(uIntensity, 0.0) * bloomMask;\n\n    gl_FragColor = linearToOutputTexel(vec4(finalColor, base.a));\n}"
+    },
+    {
+      "id": "7c2e1a90-4b6d-4f18-9a3e-2d8c5f0b1a77",
+      "kind": "shader",
+      "name": "海面远景",
+      "source": "uniform sampler2D uBgMap;       // 远景云海与海面\nuniform float uClock;            // 时间 (秒)\nuniform vec2 uResolution;\nuniform float uZoom;\nuniform vec2 uCenter;\nuniform float uHorizon;         // 水平面高度 [0.0, 1.0]\nuniform float uWaveAmp;         // 海浪扭曲幅度 [0.0, 0.04]\nuniform float uWaveFreq;        // 海浪波纹密度 [5.0, 80.0]\nuniform float uWaveSpeed;       // 海浪流逝速度 [0.0, 10.0]\nuniform float uBgDriftAmp;      // 远景轻微呼吸/漂移幅度 [0.0, 0.02]\nuniform float uParallax;        // 海面水平跟随比例 [0.0, 1.0] = 0.38\nuniform float uBgAspect;        // 远景图宽高比 = 1.778\n\nvoid main() {\n    vec2 screen = gl_FragCoord.xy / uResolution.xy;\n    float follow = uParallax > 0.0 ? uParallax : 0.38;\n    float zoom = max(uZoom, 0.001);\n    vec2 ndc = screen * 2.0 - 1.0;\n    vec2 framed = ndc * zoom + vec2(uCenter.x * follow, uCenter.y);\n    vec2 screenFit = framed * 0.5 + 0.5;\n\n    float viewAspect = uResolution.x / max(uResolution.y, 1.0);\n    float imageAspect = uBgAspect > 0.1 ? uBgAspect : 1.778;\n    vec2 fitSize;\n    vec2 fitOrigin;\n    if (imageAspect >= viewAspect) {\n        fitSize = vec2(imageAspect / viewAspect, 1.0);\n        fitOrigin = vec2((1.0 - fitSize.x) * 0.5, 0.0);\n    } else {\n        fitSize = vec2(1.0, viewAspect / imageAspect);\n        fitOrigin = vec2(0.0, (1.0 - fitSize.y) * 0.5);\n    }\n    vec2 vUv = (screenFit - fitOrigin) / fitSize;\n\n    float horizon   = uHorizon > 0.0 ? uHorizon : 0.48;\n    float waveAmp   = uWaveAmp > 0.0 ? uWaveAmp : 0.008;\n    float waveFreq  = uWaveFreq > 0.0 ? uWaveFreq : 30.0;\n    float waveSpeed = uWaveSpeed > 0.0 ? uWaveSpeed : 3.5;\n    float driftAmp  = uBgDriftAmp > 0.0 ? uBgDriftAmp : 0.004;\n\n    vec2 bgUv = (vUv - 0.5) * 0.96 + 0.5;\n    bgUv.x += sin(uClock * 0.35) * driftAmp;\n\n    float waterMask = smoothstep(horizon, horizon - 0.02, bgUv.y);\n    float depth = clamp((horizon - bgUv.y) / max(horizon, 0.001), 0.0, 1.0);\n    if (waterMask > 0.0) {\n        float flow1 = sin(bgUv.x * waveFreq + uClock * waveSpeed + bgUv.y * 18.0);\n        float flow2 = sin(bgUv.y * (waveFreq * 1.4) - uClock * (waveSpeed * 0.8));\n        float ripple = (flow1 * 0.6 + flow2 * 0.4) * waveAmp * depth * waterMask;\n        bgUv.x += ripple;\n        bgUv.y += ripple * 0.28;\n    }\n\n    vec4 bg = texture2D(uBgMap, clamp(bgUv, 0.0, 1.0));\n    gl_FragColor = linearToOutputTexel(vec4(bg.rgb, 1.0));\n}"
+    }
+  ],
+  "pitch": 0.4122127510634257,
+  "fov": 50,
+  "spawn": {
+    "x": 0.022583129068460044,
+    "y": 0,
+    "z": 0.8441443231318995,
+    "rotation": {
+      "x": 0,
+      "y": 3.141592653589793,
+      "z": 0
+    },
+    "scale": {
+      "x": 4.3549223708413045,
+      "y": 1,
+      "z": 0.5236881520582645
+    }
+  },
+  "envRef": "7c2e1a90-4b6d-4f18-9a3e-2d8c5f0b1a77",
+  "envMaps": [
+    {
+      "name": "uBgMap",
+      "tex": "3a4d2982-45db-42a1-bcad-77633db7945a"
+    },
+    {
+      "name": "uHorizon",
+      "value": [
+        0.586
+      ]
+    },
+    {
+      "name": "uWaveAmp",
+      "value": [
+        0.00396
+      ]
+    },
+    {
+      "name": "uWaveFreq",
+      "value": [
+        80
+      ]
+    },
+    {
+      "name": "uWaveSpeed",
+      "value": [
+        7.39
+      ]
+    },
+    {
+      "name": "uBgDriftAmp",
+      "value": [
+        0.00072
+      ]
+    },
+    {
+      "name": "uParallax",
+      "value": [
+        0.38
+      ]
+    },
+    {
+      "name": "uBgAspect",
+      "value": [
+        1.7777777777777777
+      ]
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import { onlineAsset } from "../assetUrl";
+import { onlineAsset, pluginRoot } from "../assetUrl";
 
 /** 和聊天图片同一批默认图床。用户改过之后以服务器上的名单为准。 */
 export const DEFAULT_TRUST_HOSTS = [
@@ -228,6 +228,11 @@ function gameHosts(): Set<string> {
         hosts.add(cleanHost(new URL(onlineAsset(".")).hostname));
     } catch {
         /* 游戏根地址还没解析出来时，只认当前页面 */
+    }
+    try {
+        hosts.add(cleanHost(new URL(pluginRoot()).hostname));
+    } catch {
+        /* 插件根地址还没定时，只认游戏站点 */
     }
     return hosts;
 }

@@ -194,6 +194,8 @@ export const STYLE = `
 .lse-fav-detail .lse-field{display:grid;grid-template-columns:52px minmax(0,1fr);gap:6px;align-items:center}
 .lse-fav-top{display:flex;gap:8px;align-items:stretch}
 .lse-fav-thumb{width:96px;flex:0 0 96px;cursor:zoom-in}
+.lse-fav-thumb img,.lse-fav-card-preview img{width:100%;height:100%;object-fit:cover;display:block}
+.lse-fav-card-preview{height:72px;border-radius:6px;overflow:hidden;background:#0c0c10}
 .lse-fav-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;justify-content:center}
 .lse-fav-info small{color:#a8a39a;font-size:11px}
 .lse-fav-text{padding:4px;font-size:13px;white-space:pre-wrap;overflow:hidden;max-height:100%}

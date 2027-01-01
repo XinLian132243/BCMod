@@ -137,6 +137,33 @@ export function footNameHidden(text: string): boolean {
     return hiddenFootName != null && text === hiddenFootName;
 }
 
+/** 跟原版角色视图一样：图标没藏到兴奋条时才画。 */
+function arousalMeterShown(): boolean {
+    return ChatRoomHideIconState <= ChatRoomHideIconStateType.NO_ICONS;
+}
+
+function arousalMeterVisible(character: Character): boolean {
+    if (!arousalMeterShown()) return false;
+    if (typeof ActivityAllowed === "function" && !ActivityAllowed()) return false;
+    if (typeof PreferenceArousalAtLeast === "function" && !PreferenceArousalAtLeast(character, "Manual")) return false;
+    if (!character.IsPlayer() && !Player.ArousalSettings?.ShowOtherMeter) return false;
+    if (!character.IsPlayer() && (character.ArousalSettings?.Visible !== "Access" || !character.AllowItem) && character.ArousalSettings?.Visible !== "All") return false;
+    return true;
+}
+
+/** 原版兴奋条画在角色左侧。未放大时是小条，点开放大后才能拖。 */
+function drawArousalMeter(character: Character, rect: { x: number; y: number; zoom: number }): void {
+    if (!arousalMeterVisible(character) || typeof DrawArousalMeter !== "function") return;
+    DrawArousalMeter(character, rect.x, rect.y, rect.zoom);
+}
+
+function arousalMeterHit(character: Character, rect: { x: number; y: number; zoom: number }): boolean {
+    if (!arousalMeterVisible(character)) return false;
+    const zoom = rect.zoom;
+    if (character.ArousalZoom) return MouseIn(rect.x + 50 * zoom, rect.y + 200 * zoom, 100 * zoom, 500 * zoom);
+    return MouseIn(rect.x + 60 * zoom, rect.y + 400 * zoom, 80 * zoom, 100 * zoom);
+}
+
 /** 跟原版一样：昵称、角色颜色、黑字往右下偏 1 像素。位置在头顶小图标下面。 */
 function drawHeadName(character: Character, world: SceneWorld, member: number): void {
     if (!character.Name) return;
@@ -174,6 +201,8 @@ export class SceneApp {
     private placing: number | null = null;
     private readonly leashSent = new Map<number, { x: number; z: number; at: number }>();
     private hovered: number | null = null;
+    /** 上一帧画出兴奋条的角色。光标移到条上时继续高亮。 */
+    private meterMember: number | null = null;
     /** 进入个人编辑后，等节点建好再把镜头对准它。 */
     private pendingNodeFocus: string | null = null;
     private editing = false;
@@ -490,11 +519,13 @@ export class SceneApp {
         }
         const spawn = scene.spawn ?? this.world.groundEntrance();
         const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
-        // 没写位置的人按会员号依次占空位。名单顺序变了也不会让人跟着挪。
-        const slots = lineupSlots(roster.map((character) => ({
-            member: character.MemberNumber as number,
-            placed: Boolean(character.IsPlayer() ? this.world.local : readPose(character.MapData)),
-        })));
+        // 没写位置的人站到空着的预定格上。有人站着的格子留下。
+        const slots = spawn
+            ? lineupSlots(roster.map((character) => ({
+                member: character.MemberNumber as number,
+                pose: character.IsPlayer() ? this.world.local : readPose(character.MapData),
+            })), (slot) => this.world.lineupPoint(spawn, slot))
+            : new Map<number, number>();
         const entries = roster.flatMap((character) => {
             const source = portraitSource(character);
             if (!source || character.MemberNumber == null) return [];
@@ -520,11 +551,14 @@ export class SceneApp {
         else {
             const ndc = ndcFromGame();
             this.world.showHover(ndc && !this.world.dragged ? ndc : null, this.placingLead(), scene);
+            this.holdArousalHover();
         }
         this.world.render(!this.busyEdit());
         this.sendMotion();
         this.maybeAskRoomScripts(scene);
         this.play.tick(scene);
+        const hoverMember = this.busyEdit() ? null : this.world.hoveredPerson();
+        this.meterMember = hoverMember;
         for (const entry of entries) {
             const rect = this.world.portraitRect(entry.member);
             if (!rect) continue;
@@ -532,6 +566,7 @@ export class SceneApp {
             if (!character) continue;
             ChatRoomCharacterViewDrawOverlay(character, rect.x, rect.y - 40 * rect.zoom, rect.zoom);
             DrawStatus(character, rect.x + 220 * rect.zoom, rect.y - 960 * rect.zoom, rect.zoom);
+            if (hoverMember === entry.member) drawArousalMeter(character, rect);
         }
         for (const entry of entries) {
             const character = ChatRoomCharacter.find((item) => item.MemberNumber === entry.member);
@@ -574,6 +609,45 @@ export class SceneApp {
         ChatRoomSetTarget(ChatRoomTargetMemberNumber === member ? -1 : member);
     }
 
+    /** 兴奋条画在角色透明边上时，光标离开身体也继续高亮，条才不会闪掉。 */
+    private holdArousalHover(): void {
+        if (this.world.hoveredPerson() != null) return;
+        const member = this.meterMember;
+        if (member == null) return;
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        const rect = character ? this.world.portraitRect(member) : null;
+        if (character && rect && arousalMeterHit(character, rect)) this.world.holdPersonFocus(member);
+    }
+
+    /** 原版点兴奋条：小条放大，大条可收起，自己的手动条可改数值。 */
+    private clickArousalMeter(): boolean {
+        const member = this.world.hoveredPerson() ?? this.meterMember;
+        if (member == null) return false;
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        const rect = character ? this.world.portraitRect(member) : null;
+        if (!character || !rect || !arousalMeterVisible(character)) return false;
+        const zoom = rect.zoom;
+        if (MouseIn(rect.x + 60 * zoom, rect.y + 400 * zoom, 80 * zoom, 100 * zoom) && !character.ArousalZoom) {
+            character.ArousalZoom = true;
+            return true;
+        }
+        if (MouseIn(rect.x + 50 * zoom, rect.y + 615 * zoom, 100 * zoom, 85 * zoom) && character.ArousalZoom) {
+            character.ArousalZoom = false;
+            return true;
+        }
+        if (character.IsPlayer() && MouseIn(rect.x + 50 * zoom, rect.y + 200 * zoom, 100 * zoom, 500 * zoom) && character.ArousalZoom) {
+            if (PreferenceArousalAtLeast(Player, "Manual") && !PreferenceArousalAtLeast(Player, "Automatic")) {
+                const arousal = Math.round((rect.y + 625 * zoom - MouseY) / (4 * zoom));
+                ActivitySetArousal(Player, arousal);
+                ActivityExpression(Player, Player.ArousalSettings.Progress);
+                if (Player.ArousalSettings.Progress === 100) ActivityOrgasmPrepare(Player);
+            }
+            return true;
+        }
+        if (MouseIn(rect.x + 50 * zoom, rect.y + 200 * zoom, 100 * zoom, 415 * zoom) && character.ArousalZoom) return true;
+        return false;
+    }
+
     click(): void {
         if (this.busyEdit() || this.world.dragged) return;
         if (this.play.holdsClick()) return;
@@ -584,6 +658,7 @@ export class SceneApp {
         if (!this.active()) return;
         const ndc = ndcFromGame();
         if (!ndc) return;
+        if (this.clickArousalMeter()) return;
         const people = this.world.pickPeople(ndc.x, ndc.y);
         if (people.length) {
             this.placing = null;
@@ -1264,13 +1339,13 @@ export class SceneApp {
         const spawn = scene.spawn ?? this.world.groundEntrance();
         if (!pose || !this.world.walkableAt(pose.x, pose.z)) {
             if (!spawn) return;
-            // 自己落在哪一格，和别人看到的算法一致：按会员号占空位。
+            // 自己落在哪一格，和别人看到的算法一致：站到空着的预定格上。
             const slots = lineupSlots(ChatRoomCharacter
                 .filter((character) => character.MemberNumber != null)
                 .map((character) => ({
                     member: character.MemberNumber as number,
-                    placed: !character.IsPlayer() && Boolean(readPose(character.MapData)),
-                })));
+                    pose: character.IsPlayer() ? null : readPose(character.MapData),
+                })), (slot) => this.world.lineupPoint(spawn, slot));
             const spot = this.world.lineupPoint(spawn, slots.get(Player.MemberNumber as number) ?? 0);
             this.world.local = { x: spot.x, y: 0, z: spot.z, yaw: spawn.rotation.y };
             writeLocalPose(this.world.local);

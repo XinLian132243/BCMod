@@ -336,6 +336,7 @@ export class SceneWorld {
     /** 固定视角滚轮。1 是整幅画面，更小是放大。 */
     private viewZoom = 1;
     private focusMember: number | null = null;
+    private hoverPerson: number | null = null;
     private focusNodeId: string | null = null;
     private listFocus: { member: number; x: number; z: number; height: number } | null = null;
     private editing = false;
@@ -1682,6 +1683,7 @@ export class SceneWorld {
         this.focusOutline.visible = false;
         this.entityOutline.visible = false;
         this.focusSolid = null;
+        this.hoverPerson = null;
         if (lead && ndc) {
             const aimed = this.moveSpot(ndc.x, ndc.y, lead.x, lead.z, true);
             const held = aimed ? this.keepLeash(lead.x, lead.z, aimed, this.placeAnchor) : null;
@@ -1691,7 +1693,7 @@ export class SceneWorld {
         const goal = this.localGoal;
         const hit = !goal && ndc ? this.pick(ndc.x, ndc.y) : null;
         if (hit?.kind === "person" && hit.member != null) {
-            this.showFocus(hit.member);
+            this.holdPersonFocus(hit.member);
             return;
         }
         if (!goal && ndc && scene) {
@@ -1737,6 +1739,20 @@ export class SceneWorld {
         texture.userData.outlineVersion = version;
         texture.userData.outlineSize = sizeKey;
         texture.needsUpdate = true;
+    }
+
+    /** 当前光标悬浮高亮的角色。 */
+    hoveredPerson(): number | null {
+        return this.hoverPerson;
+    }
+
+    /** 光标落在兴奋条上时，继续高亮这个角色。 */
+    holdPersonFocus(member: number): void {
+        this.hoverPerson = member;
+        this.moveLine.visible = false;
+        this.goalRing.visible = false;
+        this.goalCross.visible = false;
+        this.showFocus(member);
     }
 
     private showFocus(member: number): void {

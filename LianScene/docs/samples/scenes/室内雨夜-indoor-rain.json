@@ -1,0 +1,110 @@
+{
+  "v": 1,
+  "nodes": [
+    {
+      "id": "303b5088-279c-4e3c-8ec5-5b4eb709cda4",
+      "kind": "fixedRoom",
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "scale": {
+        "x": 1,
+        "y": 1,
+        "z": 1
+      },
+      "facing": "plane",
+      "role": "ground",
+      "corners": [
+        {
+          "u": 0.19545454545454546,
+          "v": 0.7643434836647728
+        },
+        {
+          "u": 0.8154545454545454,
+          "v": 0.7664983329387626
+        },
+        {
+          "u": 1.1504134932079966,
+          "v": 1.000367500228253
+        },
+        {
+          "u": -0.10014145858968894,
+          "v": 1.000367500228253
+        }
+      ],
+      "roomScale": 1.05,
+      "nearHeight": 0.6387508630517652,
+      "farHeight": 0.3625852590864648,
+      "frontClosed": false,
+      "frontColor": "#d9d3c7",
+      "farDistance": 30,
+      "materialType": "image",
+      "asset": "86e473d7-262f-4a47-a48f-086804cea237"
+    }
+  ],
+  "mode": "fixed",
+  "assets": [
+    {
+      "id": "5f5afd23-35bd-4247-8e07-948a8628fc90",
+      "kind": "shader",
+      "name": "室内玻璃雨夜",
+      "source": "#define BEAD_SKIP 0.22\n#define BEAD_SCALE_A 48.0\n#define BEAD_SCALE_B 86.0\n#define DROP_COLUMNS 42.0\n#define DROP_ROWS 24.0\n#define DROP_SKIP 0.0\n#define DROP_RADIUS 0.48\n#define DROP_BEND 0.085\n#define DROP_LAYER2 0.35\n#define DROP_LAYER3 0.2\n#define RAIN_SKIP_NEAR 0.12\n#define RAIN_SKIP_FAR 0.32\n#define RAIN_COLUMNS_A 72.0\n#define RAIN_COLUMNS_B 170.0\n#define RAIN_COLUMNS_C 120.0\n#define RAIN_GAIN 2.4\n\nuniform float uTime;\nuniform vec2 uResolution;\nuniform float uZoom;\nuniform vec2 uCenter;\nuniform vec3 uFocus;\nvarying vec2 vUv;\nvarying vec3 vDirection;\nuniform sampler2D uNight;\nuniform sampler2D uLightning;\n\nfloat hash(vec2 p) {\n    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);\n}\n\nfloat focusDepth() {\n    return max(-(viewMatrix * vec4(uFocus, 1.0)).z, 0.05);\n}\n\nvec2 layerUv(vec2 uv, float distance) {\n    float follow = clamp(focusDepth() / max(distance, 1.0), 0.0, 1.0);\n    vec2 ndc = uv * 2.0 - 1.0;\n    vec2 original = ndc * uZoom + uCenter * follow;\n    return original * 0.5 + 0.5;\n}\n\nfloat bead(vec2 uv, float scale, float slide, out vec2 normal) {\n    vec2 g = vec2(uv.x * scale, uv.y * scale * 1.45 + uTime * slide);\n    vec2 id = floor(g);\n    vec2 f = fract(g);\n    float n = hash(id);\n    normal = vec2(0.0);\n    if (n < BEAD_SKIP) return 0.0;\n    vec2 c = vec2(mix(0.18, 0.82, hash(id + 1.7)), mix(0.22, 0.78, hash(id + 4.2)));\n    float rad = mix(0.025, 0.11, hash(id + 8.1));\n    float thin = mix(2.6, 4.4, hash(id + 6.6));\n    vec2 d = (f - c) / rad;\n    float ny = d.y * mix(0.75, 1.15, hash(id + 3.3));\n    float span = pow(max(1.0 - ny * ny, 0.0), mix(1.15, 1.8, hash(id + 6.6)));\n    float along = abs(d.x) * thin / max(span, 0.03);\n    float body = (1.0 - smoothstep(0.15, 1.05, along)) * smoothstep(1.02, 0.82, abs(ny));\n    normal = vec2(d.x * thin, ny) * body;\n    return body * mix(0.25, 0.7, hash(id + 2.4));\n}\n\nfloat sawSlide(float t) {\n    return cos(t + cos(t)) + sin(2.0 * t) * 0.2 + sin(4.0 * t) * 0.02;\n}\n\nvec2 slidingDrops(vec2 uv, float seed) {\n    float t = uTime + seed * 30.0;\n    uv.y += t * 0.045;\n    uv *= vec2(DROP_COLUMNS, DROP_ROWS);\n    vec2 id = floor(uv);\n    float n1 = hash(id + seed);\n    float n2 = hash(id + seed + 4.2);\n    float n3 = hash(id + seed + 9.1);\n    float n4 = hash(id + seed + 2.8);\n    float n5 = hash(id + seed + 5.5);\n    if (n2 < DROP_SKIP) return vec2(0.0);\n    vec2 bd = fract(uv) - 0.5;\n    bd.x += (n1 - 0.5) * 0.78;\n    bd.y += (n5 - 0.5) * 0.36;\n    t += n3 * 6.28318;\n    float slide = sawSlide(t) * mix(0.55, 1.35, n1);\n    bd.y += slide * mix(0.45, 1.15, n5);\n    bd.y += bd.x * bd.x * (0.35 * cos(2.0 * t) - (1.0 - sin(t)) * sin(t + cos(t))) * mix(0.08, 0.28, n4);\n    float thin = mix(2.8, 4.8, n4);\n    float halfH = DROP_RADIUS * mix(1.05, 1.85, n3) * mix(0.7, 1.35, n2);\n    float ny = bd.y / halfH;\n    float span = pow(max(1.0 - ny * ny, 0.0), mix(1.2, 1.9, n5));\n    float along = abs(bd.x) * thin / max(DROP_RADIUS * 0.42 * span, 0.004);\n    float mainDrop = (1.0 - smoothstep(0.12, 1.02, along)) * smoothstep(1.02, 0.78, abs(ny));\n    vec2 lens = vec2(bd.x * thin, ny) * mainDrop;\n    vec2 trailPos = vec2(\n        (bd.x + (n4 - 0.5) * 0.02) * mix(0.8, 1.4, n4),\n        (fract(bd.y * mix(2.2, 4.1, n5) - t * mix(1.4, 2.6, n2)) - 0.5) * 0.28\n    );\n    float trailNy = trailPos.y / max(DROP_RADIUS * 0.55, 0.02);\n    float trailSpan = pow(max(1.0 - trailNy * trailNy, 0.0), 1.45);\n    float trailAlong = abs(trailPos.x) * thin / max(DROP_RADIUS * 0.16 * trailSpan, 0.003);\n    float trailMask = smoothstep(-0.08, 0.16, bd.y) * max(bd.y, 0.0);\n    float dropTrail = (1.0 - smoothstep(0.12, 1.02, trailAlong)) * trailMask * smoothstep(1.02, 0.75, abs(trailNy));\n    vec2 trailLens = vec2(trailPos.x * thin, trailNy) * dropTrail;\n    return mix(lens, trailLens, dropTrail);\n}\n\nvoid dropSample(float fx, float fy, float x, float width, float lengthDrop, float n3, float n4, out float light, out vec2 normal, out float highlight) {\n    float px = (fx - x) / width;\n    float py = (fy - 0.12) / lengthDrop;\n    float taper = mix(0.68, 1.0, smoothstep(-0.85, 0.25, py));\n    float bodyDist = length(vec2(px / taper, py));\n    float body = 1.0 - smoothstep(0.45, 1.45, bodyDist);\n    float rim = smoothstep(0.4, 1.2, bodyDist) * body;\n    float highlightShape = exp(-(pow((px + 0.32) * 1.7, 2.0) + pow((py + 0.28) * 1.3, 2.0)));\n    highlight = highlightShape * body * mix(0.35, 0.8, n4);\n    float edgeHighlight = smoothstep(0.45, 0.9, bodyDist) * (1.0 - smoothstep(0.9, 1.35, bodyDist)) * body;\n    highlight += edgeHighlight * 0.2;\n    vec2 grad = vec2(px / (taper * taper), py);\n    float gradLen = max(length(grad), 0.001);\n    normal = grad / gradLen * body * smoothstep(0.05, 1.1, bodyDist);\n    float tailEnd = 0.2 + lengthDrop * mix(0.8, 1.8, n3);\n    float tailMask = smoothstep(0.2, 0.32, fy) * (1.0 - smoothstep(tailEnd, tailEnd + 0.16, fy));\n    float tail = tailMask * (1.0 - smoothstep(0.05, 1.35, abs(fx - x) / (width * 0.55)));\n    tail *= 1.0 - smoothstep(0.2, tailEnd, fy);\n    light = max(body * 0.12 + highlight * 0.28 - rim * 0.12 + tail * 0.1, 0.0);\n}\n\nfloat streak(vec2 uv, float time, float columns, float slant, float depth, out vec2 normal, out float highlight) {\n    normal = vec2(0.0);\n    highlight = 0.0;\n    float lean = slant + (hash(vec2(floor(uv.x * columns), depth)) - 0.5) * 0.08;\n    vec2 st = vec2(uv.x + uv.y * lean, uv.y);\n    st.x *= columns;\n    float col = floor(st.x);\n    float fx = fract(st.x);\n    float colN = hash(vec2(col, 1.7 + depth * 5.0));\n    float speed = mix(2.0, 4.0, colN) * mix(0.65, 1.2, 1.0 - depth);\n    float travel = st.y * mix(1.6, 2.8, hash(vec2(col, 6.1))) + time * speed + colN * 23.0;\n    float row = floor(travel);\n    float fy = fract(travel);\n    float n = hash(vec2(col, row));\n    if (n < mix(RAIN_SKIP_NEAR, RAIN_SKIP_FAR, depth)) return 0.0;\n    float n2 = hash(vec2(col + 3.0, row + 1.0));\n    float n3 = hash(vec2(row, col + 9.0));\n    float n4 = hash(vec2(col + 7.0, row + 13.0));\n    float x = mix(0.22, 0.78, n2);\n    float width = mix(0.032, 0.07, n3);\n    float lengthDrop = mix(0.12, 0.28, n2);\n    float lightAcc = 0.0;\n    vec2 normalAcc = vec2(0.0);\n    float highlightAcc = 0.0;\n    float weight = 0.0;\n    for (int i = 0; i < 5; i++) {\n        float t = (float(i) - 2.0) * 0.035;\n        float w = 1.0 - abs(float(i) - 2.0) * 0.18;\n        float sampleLight;\n        vec2 sampleNormal;\n        float sampleHighlight;\n        dropSample(fx, clamp(fy + t, 0.0, 1.0), x, width, lengthDrop, n3, n4, sampleLight, sampleNormal, sampleHighlight);\n        lightAcc += sampleLight * w;\n        normalAcc += sampleNormal * w;\n        highlightAcc += sampleHighlight * w;\n        weight += w;\n    }\n    lightAcc /= weight;\n    normal = normalAcc / weight;\n    highlight = highlightAcc / weight;\n    return lightAcc * mix(0.55, 1.0, n2) * mix(0.1, 0.32, 1.0 - depth) * RAIN_GAIN;\n}\n\nvoid main() {\n    vec2 screen = gl_FragCoord.xy / uResolution.xy;\n    vec2 cityUv = layerUv(screen, 40.0);\n    vec2 glassUv = layerUv(screen, 4.5);\n    vec2 nearUv = layerUv(screen, 9.0);\n    vec2 farUv = layerUv(screen, 22.0);\n\n    vec2 nA;\n    vec2 nB;\n    float glass = bead(glassUv, BEAD_SCALE_A, 0.015, nA) + bead(glassUv + vec2(0.37, 0.13), BEAD_SCALE_B, 0.04, nB) * 0.65;\n    vec2 glassNormal = nA + nB;\n\n    vec2 dropOff = slidingDrops(glassUv, 1.0);\n    dropOff += slidingDrops(glassUv * 1.35, 8.0) * DROP_LAYER2;\n    dropOff += slidingDrops(glassUv * 2.15, 19.0) * DROP_LAYER3;\n    vec2 glassShift = glassNormal * 0.008 - dropOff * DROP_BEND;\n\n    vec2 rainNormalA;\n    vec2 rainNormalB;\n    vec2 rainNormalC;\n    float rainHighlightA;\n    float rainHighlightB;\n    float rainHighlightC;\n    float drops = streak(nearUv + glassShift, uTime, RAIN_COLUMNS_A, -0.28, 0.15, rainNormalA, rainHighlightA);\n    drops += streak(farUv + glassShift, uTime, RAIN_COLUMNS_B, -0.16, 0.72, rainNormalB, rainHighlightB);\n    drops += streak(farUv + vec2(0.2, 0.07) + glassShift, uTime * 1.05, RAIN_COLUMNS_C, -0.22, 0.45, rainNormalC, rainHighlightC) * 0.65;\n    vec2 rainNormal = rainNormalA + rainNormalB * 0.55 + rainNormalC * 0.45;\n    float rainHighlights = rainHighlightA + rainHighlightB * 0.55 + rainHighlightC * 0.45;\n\n    vec2 glassBent = clamp(cityUv + glassShift, 0.0, 1.0);\n    vec2 rainBent = clamp(glassBent + rainNormal * 0.012, 0.0, 1.0);\n    vec2 ghostUv = clamp(cityUv + vec2(0.0, -0.012), 0.0, 1.0);\n    float rainMask = clamp(length(rainNormal) * 0.22, 0.0, 0.22);\n\n    vec3 night = texture2D(uNight, glassBent).rgb;\n    night = mix(night, texture2D(uNight, rainBent).rgb, rainMask);\n    night += texture2D(uNight, ghostUv).rgb * 0.05;\n\n    vec3 lit = texture2D(uLightning, glassBent).rgb;\n    lit = mix(lit, texture2D(uLightning, rainBent).rgb, rainMask);\n    lit += texture2D(uLightning, ghostUv).rgb * 0.05;\n\n    float slot = floor(uTime / 6.5);\n    float gate = step(0.55, hash(vec2(slot, 3.1)));\n    float local = fract(uTime / 6.5);\n    float flash = gate * clamp(\n        exp(-abs(local - 0.035) * 120.0) + 0.4 * exp(-abs(local - 0.055) * 100.0),\n        0.0,\n        1.0\n    );\n\n    vec3 color = mix(night, lit, flash) * vec3(0.93, 0.95, 0.98);\n    color += vec3(0.75, 0.8, 0.85) * smoothstep(0.55, 1.0, glass) * 0.035;\n    color += vec3(0.45, 0.58, 0.72) * drops * (1.0 + flash * 0.8);\n    color += vec3(0.78, 0.88, 1.0) * rainHighlights * 0.16 * (1.0 + flash);\n\n    gl_FragColor = linearToOutputTexel(vec4(color, 1.0));\n}"
+    },
+    {
+      "id": "f37d9b31-73dc-4c85-9c6f-82666cd8fb5a",
+      "kind": "image",
+      "name": "室外",
+      "url": "assets/night.jpeg",
+      "wrap": "repeat"
+    },
+    {
+      "id": "ed23972d-60dd-477b-8d10-ba73e73b8697",
+      "kind": "image",
+      "name": "室外打雷",
+      "url": "assets/lightning.jpeg",
+      "wrap": "repeat"
+    },
+    {
+      "id": "86e473d7-262f-4a47-a48f-086804cea237",
+      "kind": "image",
+      "name": "室内",
+      "url": "assets/indoor.webp",
+      "wrap": "repeat"
+    }
+  ],
+  "pitch": 0.4363323129985824,
+  "fov": 50,
+  "spawn": {
+    "x": -0.027277350665974552,
+    "y": 0,
+    "z": 1.2428663718290234,
+    "rotation": {
+      "x": 0,
+      "y": 3.141592653589793,
+      "z": 0
+    },
+    "scale": {
+      "x": 5,
+      "y": 1,
+      "z": 1.5
+    }
+  },
+  "envRef": "5f5afd23-35bd-4247-8e07-948a8628fc90",
+  "envMaps": [
+    {
+      "name": "uNight",
+      "tex": "f37d9b31-73dc-4c85-9c6f-82666cd8fb5a"
+    },
+    {
+      "name": "uLightning",
+      "tex": "ed23972d-60dd-477b-8d10-ba73e73b8697"
+    }
+  ]
+}

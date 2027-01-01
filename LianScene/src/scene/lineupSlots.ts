@@ -1,25 +1,56 @@
 /** 没装插件的玩家不写位置，由本机按入口的位置表给他们安排。 */
 
 export interface SlotClaim {
-    /** 会员号。排位只看它，不看名单顺序。 */
     member: number;
-    /** 这个人自己写了位置，不用安排。 */
-    placed: boolean;
+    /** 已经写下的站位。没有站位的人按空着的预定格安排。 */
+    pose: { x: number; z: number } | null;
 }
+
+/** 站在格子附近多远还算占着这一格。入口间距是 0.72 米。 */
+const SLOT_RADIUS = 0.36;
+const SLOT_SCAN = 128;
 
 /**
  * 给没写位置的人分配入口里的第几格。
  *
- * 按会员号从小到大依次占格。会员号不随名单变动，所以原版调整顺序、
- * 或者有人进出，已经定下的格子都不会变。每个人本机算出的结果也一致。
+ * 先看每个预定位置上有没有人。有人站着的格子留下，没人的格子按名单顺序补给还没站位的人。
+ * 所以新来的人会站到空着的预定位置上，已经站好的人不动。
  */
-export function lineupSlots(roster: SlotClaim[]): Map<number, number> {
+export function lineupSlots(
+    roster: SlotClaim[],
+    pointOf: (slot: number) => { x: number; z: number },
+): Map<number, number> {
+    const taken = new Set<number>();
+    for (const row of roster) {
+        if (!row.pose) continue;
+        const slot = slotNear(row.pose, pointOf);
+        if (slot != null) taken.add(slot);
+    }
     const out = new Map<number, number>();
     let next = 0;
-    for (const row of [...roster].sort((a, b) => a.member - b.member)) {
-        if (row.placed) continue;
+    for (const row of roster) {
+        if (row.pose) continue;
+        while (taken.has(next)) next += 1;
         out.set(row.member, next);
+        taken.add(next);
         next += 1;
     }
     return out;
+}
+
+function slotNear(
+    pose: { x: number; z: number },
+    pointOf: (slot: number) => { x: number; z: number },
+): number | null {
+    let best: number | null = null;
+    let bestDist = SLOT_RADIUS;
+    for (let slot = 0; slot < SLOT_SCAN; slot += 1) {
+        const point = pointOf(slot);
+        const dist = Math.hypot(point.x - pose.x, point.z - pose.z);
+        if (dist <= bestDist) {
+            bestDist = dist;
+            best = slot;
+        }
+    }
+    return best;
 }

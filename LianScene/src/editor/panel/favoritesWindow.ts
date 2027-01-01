@@ -1,7 +1,7 @@
 import { kindLabel, t } from "../../locale";
 import { previewUrl } from "../../sync/hostTrust";
 import { normalizeTextLook } from "../../scene/textPlate";
-import type { SceneNode } from "../../types";
+import type { SceneData, SceneNode } from "../../types";
 import { askChoice, askConfirm, askText } from "../confirmDialog";
 import { FavoriteSource } from "../data/favoriteSource";
 import type { NodeGroup } from "../data/insertGroup";
@@ -9,6 +9,7 @@ import { addFolder, moveFavorite, readFavorites, removeFavorite, removeFolder, r
 import { exportNodes, importNodes, MAX_CLIP_ITEMS } from "../nodeClip";
 import { cleanFolder, folderName, folderPaths, folderTree, insideFolder, parentFolder, readFolders, type FolderNode } from "../favoriteFolders";
 import { readSamples, type NodeSample } from "../samples";
+import { readSceneSamples, type SceneSample } from "../sceneSamples";
 import { newGuid } from "../../types";
 import { NodeInspector } from "./nodeInspector";
 import { button, choice, hint, input, labeled } from "./widgets";
@@ -19,6 +20,8 @@ export interface FavoritesHost {
     /** 当前场景能不能放这一组。能放返回 null。 */
     problem(group: NodeGroup): string | null;
     insert(group: NodeGroup): boolean;
+    /** 把范例场景作为新场景导入。成功返回 true。 */
+    importScene(name: string, scene: SceneData): boolean;
     bindDrag(handle: HTMLElement, target: HTMLElement): void;
     resizeHandle(target: HTMLElement, minW: number, minH: number): HTMLElement;
     /** 窗口第一次打开时放在哪里。 */
@@ -48,6 +51,8 @@ export class FavoritesWindow {
     private items: Favorite[] = [];
     /** 范例随扩展打包，第一次切到范例页签时读。 */
     private samples: NodeSample[] | null = null;
+    private sceneSamples: SceneSample[] | null = null;
+    private pickedScene: SceneSample | null = null;
     private tab: "mine" | "samples" = "mine";
     private readonly tabButtons = new Map<"mine" | "samples", HTMLButtonElement>();
     /** 本地登记过的文件夹，包括还没放东西的。 */
@@ -187,13 +192,17 @@ export class FavoritesWindow {
     reload(): void {
         this.items = this.tab === "samples" ? this.sampleList() : readFavorites();
         this.folders = this.tab === "samples" ? [] : readFolders();
+        if (this.tab !== "samples") this.pickedScene = null;
         const current = this.source.saved?.id;
         if (current && !this.source.dirty) {
             const fresh = this.items.find((item) => item.id === current);
             if (fresh) this.source.open(fresh);
             else this.source.close();
         }
-        if (!this.source.saved && this.items[0]) this.source.open(this.items[0]);
+        if (this.tab === "samples" && !this.source.saved && !this.pickedScene && this.sceneSampleList()[0]) {
+            this.pickedScene = this.sceneSampleList()[0]!;
+        }
+        if (!this.source.saved && !this.pickedScene && this.items[0]) this.source.open(this.items[0]);
         this.shownRevision = -1;
         this.inspectorKey = "";
         this.paint();
@@ -202,6 +211,11 @@ export class FavoritesWindow {
     private sampleList(): NodeSample[] {
         this.samples ??= readSamples();
         return this.samples;
+    }
+
+    private sceneSampleList(): SceneSample[] {
+        this.sceneSamples ??= readSceneSamples();
+        return this.sceneSamples;
     }
 
     private get onSamples(): boolean {
@@ -214,6 +228,7 @@ export class FavoritesWindow {
         if (!(await this.settle())) return;
         this.tab = tab;
         this.source.close();
+        this.pickedScene = null;
         this.paintTabs();
         this.reload();
     }
@@ -377,10 +392,24 @@ export class FavoritesWindow {
             );
             this.list.append(tools);
         }
+        const scenes = this.onSamples ? this.sceneSampleList() : [];
+        if (scenes.length) {
+            const title = document.createElement("div");
+            title.className = "lse-kicker";
+            title.textContent = t("fav.sceneSamples");
+            this.list.append(title);
+            for (const sample of scenes) this.list.append(this.sceneSampleCard(sample));
+        }
         const tree = folderTree(this.items, (item) => item.folder, this.folders, !this.onSamples);
         if (!tree.total && !tree.folders.length) {
-            this.list.append(hint(this.onSamples ? t("fav.noSamples") : t("fav.none")));
+            if (!scenes.length) this.list.append(hint(this.onSamples ? t("fav.noSamples") : t("fav.none")));
             return;
+        }
+        if (this.onSamples) {
+            const title = document.createElement("div");
+            title.className = "lse-kicker";
+            title.textContent = t("fav.nodeSamples");
+            this.list.append(title);
         }
         this.paintFolder(tree, 0);
     }
@@ -478,7 +507,10 @@ export class FavoritesWindow {
             mark.textContent = t("fav.dirty");
             card.append(mark);
         }
-        card.onclick = () => void this.pick(item);
+        card.onclick = () => {
+            this.pickedScene = null;
+            void this.pick(item);
+        };
         if (!this.onSamples) this.makeDraggable(card, { kind: "item", id: item.id });
         return card;
     }
@@ -614,10 +646,15 @@ export class FavoritesWindow {
 
     private paintHead(): void {
         this.head.replaceChildren();
+        if (this.onSamples && this.pickedScene) {
+            this.paintSceneSampleHead(this.pickedScene);
+            return;
+        }
         const saved = this.source.saved;
         const scene = this.source.scene;
         if (!saved || !scene) {
-            this.head.append(hint(this.items.length ? t("fav.pick") : this.onSamples ? t("fav.noSamples") : t("fav.none")));
+            const any = this.items.length || (this.onSamples && this.sceneSampleList().length);
+            this.head.append(hint(any ? t("fav.pick") : this.onSamples ? t("fav.noSamples") : t("fav.none")));
             return;
         }
         if (this.onSamples) {
@@ -664,6 +701,60 @@ export class FavoritesWindow {
         if (problem) this.head.append(hint(problem));
     }
 
+    private sceneSampleCard(sample: SceneSample): HTMLElement {
+        const card = document.createElement("div");
+        card.className = sample.id === this.pickedScene?.id ? "lse-lib-card on" : "lse-lib-card";
+        const preview = sample.preview ? previewUrl(sample.preview) : null;
+        if (preview) {
+            const frame = document.createElement("div");
+            frame.className = "lse-fav-card-preview";
+            const image = document.createElement("img");
+            image.src = preview;
+            image.alt = sample.name;
+            frame.append(image);
+            card.append(frame);
+        }
+        const name = document.createElement("b");
+        name.textContent = sample.name;
+        const meta = document.createElement("small");
+        meta.textContent = t("fav.sceneSamples");
+        card.append(name, meta);
+        card.onclick = () => {
+            this.pickedScene = sample;
+            this.source.close();
+            this.shownRevision = -1;
+            this.paint();
+        };
+        return card;
+    }
+
+    private paintSceneSampleHead(sample: SceneSample): void {
+        const top = document.createElement("div");
+        top.className = "lse-fav-top";
+        const thumb = document.createElement("div");
+        thumb.className = "lse-fav-thumb lse-lib-frame";
+        const url = sample.preview ? previewUrl(sample.preview) : null;
+        if (url) {
+            const image = document.createElement("img");
+            image.src = url;
+            image.alt = sample.name;
+            thumb.append(image);
+            thumb.onclick = () => this.openPreview(url, sample.name);
+        }
+        const info = document.createElement("div");
+        info.className = "lse-fav-info";
+        const name = document.createElement("b");
+        name.textContent = sample.name;
+        const note = document.createElement("small");
+        note.textContent = sample.note;
+        info.append(name, note);
+        top.append(thumb, info);
+        const actions = document.createElement("div");
+        actions.className = "lse-lib-actions";
+        actions.append(button(t("fav.importScene"), () => this.host.importScene(sample.name, sample.scene), "primary"));
+        this.head.append(top, actions);
+    }
+
     private paintSampleHead(sample: NodeSample, root: SceneNode | null): void {
         const top = document.createElement("div");
         top.className = "lse-fav-top";
@@ -705,6 +796,7 @@ export class FavoritesWindow {
     /** 多个节点时列出组内节点树，点哪个编辑哪个。 */
     private paintTree(): void {
         this.tree.replaceChildren();
+        if (this.pickedScene) return;
         const scene = this.source.scene;
         if (!scene || scene.nodes.length < 2) return;
         const depth = (node: SceneNode): number => {
@@ -786,6 +878,27 @@ export class FavoritesWindow {
         }
         frame.textContent = node.name?.trim() ? `${kindLabel(node.kind)} · ${node.name.trim()}` : kindLabel(node.kind);
         return frame;
+    }
+
+    private openPreview(url: string, name: string): void {
+        this.closeZoom();
+        const back = document.createElement("div");
+        back.className = "lse-fav-zoom";
+        const frame = document.createElement("div");
+        frame.className = "lse-lib-frame lse-fav-zoom-frame";
+        const image = document.createElement("img");
+        image.src = url;
+        image.alt = name;
+        frame.append(image);
+        back.append(frame);
+        const onKey = (event: KeyboardEvent): void => {
+            if (event.key === "Escape") this.closeZoom();
+        };
+        back.onclick = () => this.closeZoom();
+        document.addEventListener("keydown", onKey);
+        document.body.append(back);
+        this.zoom = back;
+        this.zoomKey = onKey;
     }
 
     private openZoom(node: SceneNode | null): void {
