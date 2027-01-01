@@ -267,21 +267,21 @@ export interface SceneSpawn {
 /** 自由视角俯角范围（弧度）。最低 5°，再高会几乎垂直往下看。 */
 export const PITCH_MIN = 5 * Math.PI / 180;
 export const PITCH_MAX = 0.78;
-/** 固定视角俯角。对准房间用，比自由视角更斜。 */
-export const FIXED_PITCH_MIN = 25 * Math.PI / 180;
+/** 固定视角俯角范围（弧度）。允许低机位微仰(-20°)、平视(0°)到俯视(55°)，只要地面在地平线下方。 */
+export const FIXED_PITCH_MIN = -20 * Math.PI / 180;
 export const FIXED_PITCH_MAX = 55 * Math.PI / 180;
 /** 固定视角没写俯角时用这个值，大约 35°。 */
 export const DEFAULT_FIXED_PITCH = 35 * Math.PI / 180;
 export const FOV_MIN = 18;
 export const FOV_MAX = 64;
 export const DEFAULT_FOV = 50;
-/** 固定视角房间大小。1 时满身高按 1.75 米画在场景里。 */
+/** 旧档房间缩放（无 nearHeight/farHeight 时用作世界尺度兼容）。 */
 export const ROOM_SCALE_MIN = 0.25;
 export const ROOM_SCALE_MAX = 4;
 export const DEFAULT_ROOM_SCALE = 1;
-/** 配置时立绘身高占背景图高度的范围。 */
+/** 配置时标准立绘窗口（1000px = 1.75m）占背景图高度的范围。 */
 export const BODY_HEIGHT_MIN = 0.04;
-export const BODY_HEIGHT_MAX = 1.4;
+export const BODY_HEIGHT_MAX = 2.0;
 
 export function clampBodyHeight(value: number): number {
     if (!Number.isFinite(value)) return 0.2;
@@ -352,7 +352,7 @@ export interface RoomBook {
     shareRevoked?: ShareRevoke[];
     /**
      * 按拘束状态限制走动。缺省不限制。
-     * 开了之后：缓慢时自己走得慢一半，完全不能走时右键走不动。
+     * 开了之后：缓慢时降为 0.5 m/s，完全不能走时右键走不动。
      * 别人「移动TA」仍然有效，拖拽也照旧。
      */
     bindMove?: boolean;

@@ -1,21 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { PerspectiveCamera, Vector3 } from "three";
-import { BODY_Y, fitPerspective, heightEnds, referenceCamera, worldHeightAt, type RoomMark } from "./roomBox";
-import { FOV_MAX } from "../types";
+import { BODY_Y, cameraScaleOf, fitPerspective, heightEnds, PORTRAIT_H, referenceCamera, resolvedHeights, worldHeightAt, type RoomMark } from "./roomBox";
+import { PORTRAIT_CANVAS_H, PORTRAIT_CANVAS_W, portraitWorldSize } from "./portraitDraw";
+import { FOV_MAX, FOV_MIN } from "../types";
 
 function span(mark: RoomMark, x: number, z: number): number {
-    const camera: PerspectiveCamera = referenceCamera(mark.pitch, mark.fov);
+    const camera: PerspectiveCamera = referenceCamera(mark.pitch, mark.fov, cameraScaleOf(mark));
     const feet = new Vector3(x, BODY_Y, z);
     const top = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion).add(feet);
     return Math.abs(top.project(camera).y - feet.clone().project(camera).y);
 }
 
-function shownHeight(mark: RoomMark, x: number, z: number): number {
-    return worldHeightAt(mark, 1) * span(mark, x, z) / 2;
+function shownHeight(mark: RoomMark, x: number, z: number, aspect = 1): number {
+    const fitH = aspect >= 1 ? 1 : 1 / aspect;
+    return PORTRAIT_H * span(mark, x, z) / (2 * fitH);
 }
 
 function circleRatio(mark: RoomMark, x: number, z: number): number {
-    const camera = referenceCamera(mark.pitch, mark.fov);
+    const camera = referenceCamera(mark.pitch, mark.fov, cameraScaleOf(mark));
     const points: Vector3[] = [];
     for (let i = 0; i < 40; i++) {
         const angle = (i / 40) * Math.PI * 2;
@@ -40,14 +42,24 @@ const fairyHouse: RoomMark = {
     farHeight: 0.20544943505442992,
 };
 
-describe("固定视角透视", () => {
-    it("近处和远处身高都对上配置，地面圆保持压扁", () => {
-        const mark = { ...fairyHouse, corners: fairyHouse.corners.map((point) => ({ ...point })) };
+function cloneMark(source: RoomMark, patch?: Partial<RoomMark>): RoomMark {
+    return {
+        ...source,
+        ...patch,
+        corners: source.corners.map((point) => ({ ...point })),
+    };
+}
+
+describe("固定视角透视与固定角色世界高度", () => {
+    it("角色世界高度始终固定为 PORTRAIT_H，近处和远处视野身高都精确命中且地面圆保持压扁", () => {
+        const mark = cloneMark(fairyHouse);
         fitPerspective(mark, 1);
         const ends = heightEnds(mark, 1);
         expect(ends).not.toBeNull();
-        expect(shownHeight(mark, ends!.near.x, ends!.near.z)).toBeCloseTo(mark.nearHeight!, 2);
-        expect(shownHeight(mark, ends!.far.x, ends!.far.z)).toBeCloseTo(mark.farHeight!, 2);
+        expect(worldHeightAt()).toBe(PORTRAIT_H);
+        expect(shownHeight(mark, ends!.near.x, ends!.near.z)).toBeCloseTo(mark.nearHeight!, 3);
+        expect(shownHeight(mark, ends!.far.x, ends!.far.z)).toBeCloseTo(mark.farHeight!, 3);
+        expect(mark.fov).toBeGreaterThanOrEqual(FOV_MIN);
         expect(mark.fov).toBeLessThanOrEqual(FOV_MAX);
         const cx = (ends!.near.x + ends!.far.x) / 2;
         const cz = (ends!.near.z + ends!.far.z) / 2;
@@ -55,8 +67,8 @@ describe("固定视角透视", () => {
         expect(circleRatio(mark, ends!.near.x, ends!.near.z)).toBeLessThan(1);
     });
 
-    it("从近处走到远处时，画面身高只随透视变矮", () => {
-        const mark = { ...fairyHouse, corners: fairyHouse.corners.map((point) => ({ ...point })) };
+    it("从近处走到远处时，角色保持固定世界高度且画面身高严格按透视单调变矮", () => {
+        const mark = cloneMark(fairyHouse);
         fitPerspective(mark, 1);
         const ends = heightEnds(mark, 1);
         expect(ends).not.toBeNull();
@@ -69,5 +81,96 @@ describe("固定视角透视", () => {
             expect(shown).toBeLessThan(previous);
             previous = shown;
         }
+    });
+
+    it("不同视野身高只改变世界大小与相机尺度，不改变角色世界高度，且超大场景不被远裁面裁切", () => {
+        const smallRoom = cloneMark(fairyHouse, { nearHeight: 0.72, farHeight: 0.36 });
+        const mediumRoom = cloneMark(fairyHouse, { nearHeight: 0.36, farHeight: 0.18 });
+        const hugeHall = cloneMark(fairyHouse, { nearHeight: 0.10, farHeight: 0.05 });
+
+        fitPerspective(smallRoom, 1);
+        fitPerspective(mediumRoom, 1);
+        fitPerspective(hugeHall, 1);
+
+        const smallEnds = heightEnds(smallRoom, 1)!;
+        const mediumEnds = heightEnds(mediumRoom, 1)!;
+        const hugeEnds = heightEnds(hugeHall, 1)!;
+
+        // 角色世界高度恒定，视野身高减半则世界深度精确翻倍
+        const depthOf = (ends: NonNullable<ReturnType<typeof heightEnds>>) =>
+            Math.hypot(ends.far.x - ends.near.x, ends.far.z - ends.near.z);
+        expect(cameraScaleOf(mediumRoom) / cameraScaleOf(smallRoom)).toBeCloseTo(2, 1);
+        expect(depthOf(mediumEnds) / depthOf(smallEnds)).toBeCloseTo(2, 1);
+        expect(depthOf(hugeEnds)).toBeGreaterThan(depthOf(mediumEnds) * 3);
+
+        // 三种尺度下近远角都精确匹配配置身高
+        for (const [m, e] of [[smallRoom, smallEnds], [mediumRoom, mediumEnds], [hugeHall, hugeEnds]] as const) {
+            expect(shownHeight(m, e.near.x, e.near.z)).toBeCloseTo(m.nearHeight!, 3);
+            expect(shownHeight(m, e.far.x, e.far.z)).toBeCloseTo(m.farHeight!, 3);
+        }
+
+        // 超大广场远角必须在相机远裁面内（ndc.z < 1）
+        const hugeCam = referenceCamera(hugeHall.pitch, hugeHall.fov, cameraScaleOf(hugeHall));
+        const farProj = new Vector3(hugeEnds.far.x, 0, hugeEnds.far.z).project(hugeCam);
+        expect(farProj.z).toBeLessThan(1);
+        expect(farProj.z).toBeGreaterThan(-1);
+    });
+
+    it("非正方形宽屏背景图下近远视野身高依然精确匹配", () => {
+        const aspect = 16 / 9;
+        const mark = cloneMark(fairyHouse, { nearHeight: 0.44, farHeight: 0.22 });
+        fitPerspective(mark, aspect);
+        const ends = heightEnds(mark, aspect)!;
+        expect(shownHeight(mark, ends.near.x, ends.near.z, aspect)).toBeCloseTo(0.44, 3);
+        expect(shownHeight(mark, ends.far.x, ends.far.z, aspect)).toBeCloseTo(0.22, 3);
+    });
+
+    it("低机位微仰角场景（地平线在画面中线以下）相机仍离地为正且近远透视准确", () => {
+        const mark = cloneMark(fairyHouse, { nearHeight: 0.60, farHeight: 0.20 });
+        fitPerspective(mark, 1);
+        expect(mark.pitch).toBeLessThan(0);
+        const cam = referenceCamera(mark.pitch, mark.fov, cameraScaleOf(mark));
+        expect(cam.position.y).toBeGreaterThan(0);
+        const ends = heightEnds(mark, 1)!;
+        expect(shownHeight(mark, ends.near.x, ends.near.z)).toBeCloseTo(0.60, 3);
+        expect(shownHeight(mark, ends.far.x, ends.far.z)).toBeCloseTo(0.20, 3);
+        expect(new Vector3(ends.far.x, 0, ends.far.z).project(cam).z).toBeLessThan(1);
+    });
+
+    it("旧档仅有 roomScale 时，按 worldScale = roomScale 兼容缩放世界并保持角色世界高度不变", () => {
+        const legacy: RoomMark = {
+            pitch: 35 * Math.PI / 180,
+            fov: 50,
+            roomScale: 2,
+            corners: fairyHouse.corners.map((p) => ({ ...p })),
+        };
+        const base: RoomMark = {
+            pitch: 35 * Math.PI / 180,
+            fov: 50,
+            roomScale: 1,
+            corners: fairyHouse.corners.map((p) => ({ ...p })),
+        };
+        fitPerspective(legacy, 1);
+        fitPerspective(base, 1);
+        expect(cameraScaleOf(legacy)).toBe(2);
+        const legacyH = resolvedHeights(legacy, 1);
+        const baseH = resolvedHeights(base, 1);
+        expect(legacyH.near / baseH.near).toBeCloseTo(0.5, 2);
+        expect(legacyH.far / baseH.far).toBeCloseTo(0.5, 2);
+    });
+
+    it("第三方插件修改画布宽度或高度时，像素到米的物理比例尺保持恒定", () => {
+        const vanilla = portraitWorldSize(PORTRAIT_CANVAS_W, PORTRAIT_CANVAS_H, PORTRAIT_H);
+        // 例如 echo-clothing-ext 将画布扩宽为 1000x1000
+        const widened = portraitWorldSize(1000, PORTRAIT_CANVAS_H, PORTRAIT_H);
+        // 若有插件同时纵向扩展画布为 1000x1200
+        const taller = portraitWorldSize(1000, 1200, PORTRAIT_H);
+
+        expect(vanilla.height).toBeCloseTo(PORTRAIT_H, 6);
+        expect(vanilla.width).toBeCloseTo(PORTRAIT_H * 0.5, 6);
+        expect(widened.height).toBeCloseTo(PORTRAIT_H, 6);
+        expect(widened.width).toBeCloseTo(PORTRAIT_H, 6);
+        expect(taller.height / 1200).toBeCloseTo(PORTRAIT_H / PORTRAIT_CANVAS_H, 6);
+        expect(taller.width / 1000).toBeCloseTo(PORTRAIT_H / PORTRAIT_CANVAS_H, 6);
     });
 });

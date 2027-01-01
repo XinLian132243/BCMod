@@ -1,24 +1,33 @@
 import { AddEquation, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, CustomBlending, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, OneMinusSrcAlphaFactor, PerspectiveCamera, PlaneGeometry, ShaderMaterial, SrcAlphaFactor, SRGBColorSpace, Texture, Vector2, Vector3, Vector4 } from "three";
-import { clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultCorners, FOV_MAX, FOV_MIN, orderBodyHeights, type ImagePoint, type ImageRect, type SceneNode, type SceneSpawn } from "../types";
+import { clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultCorners, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, orderBodyHeights, type ImagePoint, type ImageRect, type SceneNode, type SceneSpawn } from "../types";
 
-/** 满身高立绘窗口在场景里的高度，单位米。房间大小会再除掉。高矮由 DrawCharacter 画进这扇窗。 */
+/**
+ * 标准 1000px BC 立绘窗口在三维世界中的固定高度（单位米）。
+ * BC 身高档位 HeightRatio ∈ [0.90, 1.00]（见 Female3DCG.js），满高人物在 1000px 框中占约 900~950px，
+ * 故 1.75m 窗高对应人均实际净身高约 1.50m ~ 1.70m。角色世界高度始终固定，远近大小由相机与世界尺度决定。
+ */
 export const PORTRAIT_H = 1.75;
 /** 人物脚底高度。负数往地面里压，鞋子才会踩实。 */
 export const BODY_Y = -0.03;
 
 export const FLOOR_D = 6;
-/** 和游玩相机同一套机位，地面四个角按这台相机落到 y=0。 */
+/** scale = 1 时的基准机位。实际固定视角会按 worldScale 均匀缩放焦点、机位与世界地面。 */
 export const ROOM_RADIUS = 4.5;
 export const ROOM_FOCUS_Y = 1.05;
+export const BASE_CAMERA_FAR = 80;
+export const WORLD_SCALE_MIN = 0.05;
+export const WORLD_SCALE_MAX = 40;
 
 export interface RoomMark {
     pitch: number;
     fov: number;
     corners: ImagePoint[];
     roomScale: number;
-    /** 最近角上的立绘占背景图高度的比例。没写时按房间大小推算。 */
+    /** 固定视角下由近/远视野身高反推的世界与相机缩放因子（相对基准机位）。 */
+    worldScale?: number;
+    /** 最近角上的标准立绘窗口（1000px = PORTRAIT_H）占背景图高度的比例。没写时按房间大小推算。 */
     nearHeight?: number;
-    /** 最远角上的立绘占背景图高度的比例。不能高于最近处。 */
+    /** 最远角上的标准立绘窗口（1000px = PORTRAIT_H）占背景图高度的比例。不能高于最近处。 */
     farHeight?: number;
 }
 
@@ -33,19 +42,49 @@ export function pointInPoly(x: number, z: number, poly: { x: number; z: number }
     return inside;
 }
 
-export function referenceCamera(pitch: number, fov: number): PerspectiveCamera {
-    const camera = new PerspectiveCamera(fov, 1, 0.1, 80);
+function clamp(value: number, min: number, max: number): number {
+    return Math.min(max, Math.max(min, value));
+}
+
+export function cameraScaleOf(mark: Pick<RoomMark, "worldScale" | "roomScale"> | undefined): number {
+    if (!mark) return 1;
+    if (typeof mark.worldScale === "number" && Number.isFinite(mark.worldScale) && mark.worldScale > 0) {
+        return clamp(mark.worldScale, WORLD_SCALE_MIN, WORLD_SCALE_MAX);
+    }
+    return clampRoomScale(mark.roomScale);
+}
+
+export function cameraNearFor(scale: number): number {
+    const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    return clamp(0.1 * Math.min(s, 4), 0.05, 0.4);
+}
+
+export function cameraFarFor(scale: number): number {
+    const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    return Math.max(BASE_CAMERA_FAR, BASE_CAMERA_FAR * s * 2);
+}
+
+export function referencePose(pitch: number, scale = 1): { position: Vector3; focus: Vector3 } {
+    const s = Number.isFinite(scale) && scale > 0 ? clamp(scale, WORLD_SCALE_MIN, WORLD_SCALE_MAX) : 1;
     const cp = Math.cos(pitch);
     const sp = Math.sin(pitch);
-    camera.position.set(0, ROOM_FOCUS_Y + ROOM_RADIUS * sp, ROOM_RADIUS * cp);
-    camera.lookAt(0, ROOM_FOCUS_Y, 0);
+    const baseCamY = pitch >= 0 ? ROOM_FOCUS_Y + ROOM_RADIUS * sp : ROOM_FOCUS_Y;
+    const baseFocusY = baseCamY - ROOM_RADIUS * sp;
+    return {
+        position: new Vector3(0, baseCamY * s, ROOM_RADIUS * cp * s),
+        focus: new Vector3(0, baseFocusY * s, 0),
+    };
+}
+
+export function referenceCamera(pitch: number, fov: number, scale = 1): PerspectiveCamera {
+    const s = Number.isFinite(scale) && scale > 0 ? clamp(scale, WORLD_SCALE_MIN, WORLD_SCALE_MAX) : 1;
+    const camera = new PerspectiveCamera(fov, 1, cameraNearFor(s), cameraFarFor(s));
+    const pose = referencePose(pitch, s);
+    camera.position.copy(pose.position);
+    camera.lookAt(pose.focus);
     camera.updateMatrixWorld();
     camera.updateProjectionMatrix();
     return camera;
-}
-
-function clamp(value: number, min: number, max: number): number {
-    return Math.min(max, Math.max(min, value));
 }
 
 function finitePoint(point: ImagePoint | undefined, fallback: ImagePoint): ImagePoint {
@@ -68,55 +107,102 @@ export function roomMarkOf(node: SceneNode, pitch: number, fov: number): RoomMar
     return mark;
 }
 
-function spanRatio(mark: RoomMark, aspect: number, pitch: number, fov: number): number {
-    const ends = heightEnds({ ...mark, pitch, fov }, aspect);
-    if (!ends) return 0;
-    const camera = referenceCamera(pitch, fov);
-    const nearSpan = billboardSpan(camera, ends.near.x, ends.near.z);
-    const farSpan = billboardSpan(camera, ends.far.x, ends.far.z);
-    if (nearSpan < 1e-5 || farSpan < 1e-5) return 0;
-    return nearSpan / farSpan;
-}
-
 /**
- * 近处和远处身高都由配置给出。视野留在正常范围，俯角按这两个身高反推。
- * 人物保持同一个世界高度。地面圆可以随俯视压扁，视野不再拉宽到把圆挤窄。
+ * 固定角色世界高度为 PORTRAIT_H，由近处和远处视野身高反推相机俯角、视野角与世界尺度：
+ * 1) 根据近/远角纵坐标与视野身高比值解析出地平线 NDC 坐标 y_h = cot(fov/2) * tan(pitch)，
+ *    优先保持自然视野角并求出对应俯角（越界时再调视野角）。
+ * 2) 在该机位姿态下，反算出让角色以固定世界高度 PORTRAIT_H 精确匹配 nearHeight 所需的
+ *    世界/相机缩放因子 worldScale（进而决定地面真实米制尺寸与相机矩阵），并对 BODY_Y 做精修。
  */
 export function fitPerspective(mark: RoomMark, aspect: number): void {
-    if (typeof mark.nearHeight !== "number" || typeof mark.farHeight !== "number") return;
+    if (typeof mark.nearHeight !== "number" || typeof mark.farHeight !== "number") {
+        mark.worldScale = clampRoomScale(mark.roomScale);
+        return;
+    }
     const ordered = orderBodyHeights(mark.nearHeight, mark.farHeight);
     mark.nearHeight = ordered.near;
     mark.farHeight = ordered.far;
-    const target = ordered.near / Math.max(ordered.far, 1e-4);
-    const startPitch = mark.pitch;
-    const startFov = mark.fov;
-    let bestPitch = mark.pitch;
-    let bestFov = mark.fov;
-    let best = Infinity;
-    const consider = (pitch: number, fov: number) => {
-        const ratio = spanRatio(mark, aspect, pitch, fov);
-        if (!(ratio > 0)) return;
-        const err = Math.abs(ratio - target);
-        const drift = Math.abs(pitch - startPitch) + Math.abs(fov - startFov) * 0.002;
-        const bestDrift = Math.abs(bestPitch - startPitch) + Math.abs(bestFov - startFov) * 0.002;
-        if (err < best - 1e-4 || (Math.abs(err - best) <= 1e-4 && drift < bestDrift)) {
-            best = err;
-            bestPitch = pitch;
-            bestFov = fov;
-        }
-    };
-    const pitchMin = 4 * Math.PI / 180;
-    const pitchMax = 55 * Math.PI / 180;
-    for (let pitch = pitchMin; pitch <= pitchMax + 1e-6; pitch += Math.PI / 180) {
-        for (let fov = FOV_MIN; fov <= FOV_MAX + 1e-6; fov += 1) consider(pitch, fov);
+    if (mark.corners.length < 4) {
+        mark.worldScale = clampRoomScale(mark.roomScale);
+        return;
     }
-    for (let pitch = Math.max(pitchMin, bestPitch - Math.PI / 180); pitch <= Math.min(pitchMax, bestPitch + Math.PI / 180) + 1e-6; pitch += Math.PI / 1800) {
-        for (let fov = Math.max(FOV_MIN, bestFov - 1); fov <= Math.min(FOV_MAX, bestFov + 1) + 1e-6; fov += 0.25) {
-            consider(pitch, fov);
+    const fit = imageFit(aspect);
+    let nearUv = mark.corners[0];
+    let farUv = mark.corners[0];
+    for (const point of mark.corners) {
+        if (point.v > nearUv.v) nearUv = point;
+        if (point.v < farUv.v) farUv = point;
+    }
+    const yNear = 1 - 2 * (fit.y + nearUv.v * fit.h);
+    const yFar = 1 - 2 * (fit.y + farUv.v * fit.h);
+
+    const prefFov = Number.isFinite(mark.fov) ? clamp(mark.fov, FOV_MIN, FOV_MAX) : DEFAULT_FOV;
+    let pitch = Number.isFinite(mark.pitch) ? clamp(mark.pitch, FIXED_PITCH_MIN, FIXED_PITCH_MAX) : DEFAULT_FIXED_PITCH;
+    let fov = prefFov;
+
+    if (yFar > yNear + 1e-4) {
+        if (ordered.near > ordered.far + 1e-4) {
+            const yh = (ordered.near * yFar - ordered.far * yNear) / (ordered.near - ordered.far);
+            const tanHalf = Math.tan((prefFov * Math.PI) / 360);
+            const solvedPitch = Math.atan(yh * tanHalf);
+            if (solvedPitch >= FIXED_PITCH_MIN && solvedPitch <= FIXED_PITCH_MAX) {
+                pitch = solvedPitch;
+                fov = prefFov;
+            } else {
+                pitch = clamp(solvedPitch, FIXED_PITCH_MIN, FIXED_PITCH_MAX);
+                const ratio = Math.abs(yh) > 1e-5 ? Math.tan(pitch) / yh : 0;
+                if (ratio > 0) {
+                    const solvedFov = (360 / Math.PI) * Math.atan(ratio);
+                    fov = clamp(solvedFov, FOV_MIN, FOV_MAX);
+                } else {
+                    fov = FOV_MAX;
+                }
+            }
+        } else {
+            // 近远等高时，尽量抬高地平线让透视最平缓。
+            pitch = FIXED_PITCH_MAX;
+            fov = FOV_MIN;
+        }
+        // 确保最远角始终落在地平线下方，避免射线发散到无穷远。
+        const minHorizon = yFar + 0.05;
+        let f = 1 / Math.tan((fov * Math.PI) / 360);
+        if (f * Math.tan(pitch) < minHorizon) {
+            const neededPitch = Math.atan(minHorizon / f);
+            if (neededPitch <= FIXED_PITCH_MAX) {
+                pitch = Math.max(FIXED_PITCH_MIN, neededPitch);
+            } else {
+                pitch = FIXED_PITCH_MAX;
+                const neededFov = (360 / Math.PI) * Math.atan(Math.tan(pitch) / Math.max(minHorizon, 1e-4));
+                fov = clamp(neededFov, FOV_MIN, FOV_MAX);
+                f = 1 / Math.tan((fov * Math.PI) / 360);
+            }
         }
     }
-    mark.pitch = bestPitch;
-    mark.fov = bestFov;
+
+    const f = 1 / Math.tan((fov * Math.PI) / 360);
+    const baseCamY = referencePose(pitch, 1).position.y;
+    const raySlope = Math.max(f * Math.sin(pitch) - yNear * Math.cos(pitch), 1e-4);
+    const targetCamY = (PORTRAIT_H * raySlope) / Math.max(2 * fit.h * ordered.near, 1e-5);
+    let scale = clamp(targetCamY / Math.max(baseCamY, 1e-4), WORLD_SCALE_MIN, WORLD_SCALE_MAX);
+
+    // 吸收固定 BODY_Y 压地偏移带来的微小深度差，使近角投影高度精确命中 nearHeight。
+    for (let iter = 0; iter < 3; iter++) {
+        const cam = referenceCamera(pitch, fov, scale);
+        const point = hitFloor(cam, nearUv.u, nearUv.v, fit);
+        const span = billboardSpan(cam, point.x, point.z);
+        if (!(span > 1e-6)) break;
+        const shown = (PORTRAIT_H * span) / (2 * fit.h);
+        const next = clamp(scale * (shown / ordered.near), WORLD_SCALE_MIN, WORLD_SCALE_MAX);
+        if (Math.abs(next - scale) <= 1e-6 * scale) {
+            scale = next;
+            break;
+        }
+        scale = next;
+    }
+
+    mark.pitch = pitch;
+    mark.fov = fov;
+    mark.worldScale = scale;
 }
 
 interface ImageFit {
@@ -150,10 +236,12 @@ function rayThrough(camera: PerspectiveCamera, u: number, v: number, fit: ImageF
 function hitFloor(camera: PerspectiveCamera, u: number, v: number, fit: ImageFit): Vector3 {
     const { origin, dir } = rayThrough(camera, u, v, fit);
     const t = -origin.y / dir.y;
-    if (Number.isFinite(t) && t > 0.15 && t < 200) return origin.addScaledVector(dir, t);
+    const maxDist = Math.max(200, camera.far * 2);
+    if (Number.isFinite(t) && t > camera.near && t < maxDist) return origin.addScaledVector(dir, t);
     const forward = new Vector3();
     camera.getWorldDirection(forward);
-    const point = origin.addScaledVector(forward, 6);
+    const fallbackDist = Math.max(6, Math.abs(origin.y) * 2);
+    const point = origin.addScaledVector(forward, fallbackDist);
     point.y = 0;
     return point;
 }
@@ -307,7 +395,7 @@ function gridFrame(mark: RoomMark, aspect: number): GridFrame | null {
     const h = solveHomography(mark.corners[0], mark.corners[1], mark.corners[3], mark.corners[2]);
     const inv = h ? invertHomography(h) : null;
     if (!h || !inv) return null;
-    return { h, inv, camera: referenceCamera(mark.pitch, mark.fov), fit: imageFit(aspect) };
+    return { h, inv, camera: referenceCamera(mark.pitch, mark.fov, cameraScaleOf(mark)), fit: imageFit(aspect) };
 }
 
 function worldOnGrid(frame: GridFrame, s: number, t: number): Vector3 | null {
@@ -399,7 +487,7 @@ function viewDepth(camera: PerspectiveCamera, x: number, z: number): number {
 
 function cornerStands(mark: RoomMark, aspect: number): CornerStand[] | null {
     if (mark.corners.length < 4) return null;
-    const camera = referenceCamera(mark.pitch, mark.fov);
+    const camera = referenceCamera(mark.pitch, mark.fov, cameraScaleOf(mark));
     const fit = imageFit(aspect);
     const stands: CornerStand[] = [];
     for (let index = 0; index < 4; index++) {
@@ -429,17 +517,16 @@ export function heightEnds(mark: RoomMark, aspect: number): { near: CornerStand;
     return { near, far };
 }
 
-/** 旧的房间大小在这个落点上会画出的画面身高。 */
-function legacyImageHeight(mark: RoomMark, aspect: number, x: number, z: number): number {
+/** 按固定角色世界高度 PORTRAIT_H 与当前世界尺度，计算某落点上的标准立绘窗口画面身高。 */
+function projectedImageHeight(mark: RoomMark, aspect: number, x: number, z: number): number {
     const fit = imageFit(aspect);
-    const camera = referenceCamera(mark.pitch, mark.fov);
-    const worldH = PORTRAIT_H / clampRoomScale(mark.roomScale);
+    const camera = referenceCamera(mark.pitch, mark.fov, cameraScaleOf(mark));
     const span = billboardSpan(camera, x, z);
     if (span < 1e-5) return 0.2;
-    return worldH * span / (2 * fit.h);
+    return PORTRAIT_H * span / (2 * fit.h);
 }
 
-/** 最近、最远两处的画面身高。没单独保存时，按原来的房间大小推算。 */
+/** 最近、最远两处的画面身高。没单独保存时，按固定角色身高与旧版 roomScale 对应的世界尺度推算。 */
 export function resolvedHeights(mark: RoomMark, aspect: number): { near: number; far: number } {
     const ends = heightEnds(mark, aspect);
     if (typeof mark.nearHeight === "number" && typeof mark.farHeight === "number") {
@@ -447,23 +534,14 @@ export function resolvedHeights(mark: RoomMark, aspect: number): { near: number;
     }
     if (!ends) return orderBodyHeights(0.42, 0.28);
     return orderBodyHeights(
-        legacyImageHeight(mark, aspect, ends.near.x, ends.near.z),
-        legacyImageHeight(mark, aspect, ends.far.x, ends.far.z),
+        projectedImageHeight(mark, aspect, ends.near.x, ends.near.z),
+        projectedImageHeight(mark, aspect, ends.far.x, ends.far.z),
     );
 }
 
-/** 固定视角里立绘的世界高度。人物保持同一个高度，远近大小交给透视。 */
-export function worldHeightAt(mark: RoomMark, aspect: number): number {
-    if (typeof mark.nearHeight !== "number") {
-        return PORTRAIT_H / clampRoomScale(mark.roomScale);
-    }
-    const ends = heightEnds(mark, aspect);
-    const fit = imageFit(aspect);
-    const camera = referenceCamera(mark.pitch, mark.fov);
-    const at = ends?.near ?? { x: 0, z: 0 };
-    const span = billboardSpan(camera, at.x, at.z);
-    if (span < 1e-5) return PORTRAIT_H / clampRoomScale(mark.roomScale);
-    return mark.nearHeight * 2 * fit.h / span;
+/** 固定视角里立绘窗口的世界高度。始终恒定为 PORTRAIT_H（1.75m），远近大小与房间尺度全部由相机矩阵和世界大小承担。 */
+export function worldHeightAt(): number {
+    return PORTRAIT_H;
 }
 
 
@@ -476,6 +554,7 @@ export function floorOutline(mark: RoomMark): ImagePoint[] {
 export interface BackdropLock {
     pitch: number;
     fov: number;
+    scale: number;
     fit: ImageFit;
 }
 
@@ -509,9 +588,11 @@ export function filmWindow(lock: BackdropLock, x: number, y: number, zoom: numbe
 
 /** 把一名角色放大到接近满屏。取景仍停在背景里面。 */
 export function filmFocus(lock: BackdropLock, x: number, z: number, height: number): FilmFrame {
-    const camera = referenceCamera(lock.pitch, lock.fov);
-    const feet = new Vector3(x, 0, z).project(camera);
-    const head = new Vector3(x, Math.max(height, 0.2), z).project(camera);
+    const camera = referenceCamera(lock.pitch, lock.fov, lock.scale);
+    const up = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    const footPos = new Vector3(x, BODY_Y, z);
+    const feet = footPos.clone().project(camera);
+    const head = footPos.clone().addScaledVector(up, Math.max(height, 0.2)).project(camera);
     let cx = 0;
     let cy = 0;
     let spanY = 0.45;
@@ -536,9 +617,11 @@ export function filmFocus(lock: BackdropLock, x: number, z: number, height: numb
 /** 在配置好的那张画面上取一块，对准角色。取景不会伸出背景。 */
 export function filmFrame(lock: BackdropLock, x: number, z: number, height: number, zoom: number): FilmFrame {
     const span = clamp(zoom, 0.28, 1);
-    const camera = referenceCamera(lock.pitch, lock.fov);
-    const feet = new Vector3(x, 0, z).project(camera);
-    const head = new Vector3(x, Math.max(height, 0.2), z).project(camera);
+    const camera = referenceCamera(lock.pitch, lock.fov, lock.scale);
+    const up = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    const footPos = new Vector3(x, BODY_Y, z);
+    const feet = footPos.clone().project(camera);
+    const head = footPos.clone().addScaledVector(up, Math.max(height, 0.2)).project(camera);
     let cx = 0;
     let cy = 0;
     if (Number.isFinite(feet.x) && feet.z <= 1) {
@@ -575,7 +658,7 @@ export function syncBackdrop(mesh: Mesh, play: PerspectiveCamera): void {
     const distance = material.uniforms.uDistance;
     if (distance) distance.value = typeof mesh.userData.distance === "number" ? mesh.userData.distance : 0;
     if (!locked) {
-        const ref = referenceCamera(lock.pitch, lock.fov);
+        const ref = referenceCamera(lock.pitch, lock.fov, lock.scale);
         const refMatrix = material.uniforms.uRefMatrix.value as Matrix4;
         refMatrix.multiplyMatrices(ref.projectionMatrix, ref.matrixWorldInverse);
         play.updateMatrixWorld();
@@ -619,7 +702,7 @@ function placeBackdrop(mesh: Mesh, play: PerspectiveCamera, lock: BackdropLock, 
         placeLockedPlate(mesh, position, uv, lock.fit, zoom, (film?.x ?? 0) * follow, (film?.y ?? 0) * follow);
         return;
     }
-    const ref = referenceCamera(lock.pitch, lock.fov);
+    const ref = referenceCamera(lock.pitch, lock.fov, lock.scale);
     const corners: [number, number][] = [[0, 0], [1, 0], [0, 1], [1, 1]];
     mesh.visible = true;
     corners.forEach(([u, v], index) => {
@@ -673,7 +756,7 @@ function ndcToImage(x: number, y: number, fit: ImageFit, zoom: number, ox: numbe
     return { u: (screenX - fit.x) / fit.w, v: (screenY - fit.y) / fit.h };
 }
 
-function backdropMesh(texture: Texture, camera: PerspectiveCamera, fit: ImageFit, pitch: number): Mesh {
+function backdropMesh(texture: Texture, camera: PerspectiveCamera, fit: ImageFit, pitch: number, scale: number): Mesh {
     const material = new ShaderMaterial({
         uniforms: {
             uMap: { value: texture },
@@ -718,20 +801,20 @@ function backdropMesh(texture: Texture, camera: PerspectiveCamera, fit: ImageFit
     mesh.raycast = () => {};
     mesh.userData.backdrop = true;
     mesh.userData.distance = 0;
-    mesh.userData.lock = { pitch, fov: camera.fov, fit: { x: fit.x, y: fit.y, w: fit.w, h: fit.h } } satisfies BackdropLock;
+    mesh.userData.lock = { pitch, fov: camera.fov, scale, fit: { x: fit.x, y: fit.y, w: fit.w, h: fit.h } } satisfies BackdropLock;
     return mesh;
 }
 
 /** 窗户后面的远景。距离是离相机多少米，着色器按固定机位到焦点的距离来比。 */
-export function farBackdrop(texture: Texture, distance: number, pitch: number, fov: number): Mesh {
+export function farBackdrop(texture: Texture, distance: number, pitch: number, fov: number, scale = 1): Mesh {
     texture.colorSpace = SRGBColorSpace;
     texture.flipY = true;
     texture.wrapS = ClampToEdgeWrapping;
     texture.wrapT = ClampToEdgeWrapping;
     const image = texture.image as { width?: number; height?: number } | undefined;
     const aspect = image && image.width && image.height ? image.width / image.height : 1;
-    const camera = referenceCamera(pitch, fov);
-    const mesh = backdropMesh(texture, camera, imageFit(aspect), pitch);
+    const camera = referenceCamera(pitch, fov, scale);
+    const mesh = backdropMesh(texture, camera, imageFit(aspect), pitch, scale);
     mesh.renderOrder = -200;
     mesh.userData.farPlate = true;
     mesh.userData.distance = distance;
@@ -946,9 +1029,10 @@ export function buildRoomBox(node: SceneNode, texture: Texture, pitch: number, f
     const fit = imageFit(aspect);
     const mark = roomMarkOf(node, pitch, fov);
     fitPerspective(mark, aspect);
-    const camera = referenceCamera(mark.pitch, mark.fov);
+    const scale = cameraScaleOf(mark);
+    const camera = referenceCamera(mark.pitch, mark.fov, scale);
     const floor = mark.corners.map((point) => hitFloor(camera, point.u, point.v, fit));
-    const meshes = [backdropMesh(texture, camera, fit, mark.pitch), groundMesh(floor, mark, aspect)];
+    const meshes = [backdropMesh(texture, camera, fit, mark.pitch, scale), groundMesh(floor, mark, aspect)];
     for (const rect of node.blocks ?? []) {
         const block = blockVolume(rect, camera, fit);
         if (block) meshes.push(block);

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { moveLimitOf } from "./types";
+import { SLOW_WALK_SPEED, WALK_SPEED } from "./scene/world";
 
 afterEach(() => {
     vi.unstubAllGlobals();
@@ -10,6 +11,10 @@ function setPlayer(canWalk: boolean, slow: boolean): void {
 }
 
 describe("按拘束限制移动", () => {
+    it("正常移速为 2 m/s，缓慢移速为 0.5 m/s", () => {
+        expect(WALK_SPEED).toBe(2);
+        expect(SLOW_WALK_SPEED).toBe(0.5);
+    });
     it("房间没开这项时一律放行", () => {
         setPlayer(false, true);
         expect(moveLimitOf(false)).toBe("free");

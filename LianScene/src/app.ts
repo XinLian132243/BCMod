@@ -5,7 +5,7 @@ import { SceneEditSession } from "./editor/session";
 import { PersonalEditSession } from "./editor/personalSession";
 import { modeOf } from "./scene/modes";
 import { FlatView } from "./scene/flatView";
-import { SceneWorld } from "./scene/world";
+import { SceneWorld, SLOW_WALK_SPEED, WALK_SPEED } from "./scene/world";
 import { ImageHotspot } from "./scene/hotspot";
 import { cloneBook } from "./document/book";
 import { worldNodes } from "./document/transform";
@@ -65,7 +65,7 @@ export function markPortraitStale(character: Character): void {
 function poseSignature(character: Character): string {
     const pose = character.Pose?.join("\0") ?? "";
     const active = character.ActivePose?.join("\0") ?? "";
-    return `${character.HeightModifier}\0${active}\0${pose}`;
+    return `${character.HeightRatio}\0${character.HeightModifier}\0${active}\0${pose}`;
 }
 
 /** 与 DrawCharacter 相同：先核对绘制钩子，再跑循环服饰脚本，到点再重画。 */
@@ -465,9 +465,9 @@ export class SceneApp {
         const roomName = ChatRoomData?.Name ?? "";
         if (roomName !== this.roomName) this.openedHash = "";
         const roomHash = this.busyEdit() ? "" : (readRoomBook()?.hash ?? "");
-        // 缓慢时自己走得慢一半。别人「移动TA」走的也是这条路，一样受影响。
+        // 正常 2 m/s，拘束缓慢时降到 0.5 m/s。别人「移动TA」走的也是这条路，一样受影响。
         const limit = this.moveLimit();
-        this.world.walkScale = limit === "slow" ? 0.5 : 1;
+        this.world.walkScale = limit === "slow" ? SLOW_WALK_SPEED / WALK_SPEED : 1;
         this.world.walkBlocked = limit === "stuck";
         this.world.sync(scene, this.busyEdit());
         if (this.busyEdit()) this.panel.syncAssets(this.downloads.report());

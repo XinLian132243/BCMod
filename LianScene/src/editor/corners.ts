@@ -135,8 +135,14 @@ function heightButton(title: string): HTMLButtonElement {
     return button;
 }
 
-/** 主角当前立绘，裁成和场景里一样的站立范围。 */
-export function playerPortrait(): HTMLCanvasElement | null {
+interface PortraitPreview {
+    canvas: HTMLCanvasElement;
+    /** 裁掉空白后的角色净像素高占原 1000px 立绘窗口的比例，用于与世界基准 PORTRAIT_H 严格对齐。 */
+    bodyRatio: number;
+}
+
+/** 主角当前立绘，裁成和场景里一样的站立范围，并记录占标准立绘窗口的高度比例。 */
+export function playerPortrait(): PortraitPreview | null {
     if (typeof Player === "undefined") return null;
     try {
         if (Player.MustDraw || !Player.Canvas) CharacterLoadCanvas(Player);
@@ -146,31 +152,39 @@ export function playerPortrait(): HTMLCanvasElement | null {
     if (!Player.Canvas) return null;
     const canvas = document.createElement("canvas");
     if (!paintCharacter(Player, canvas)) return null;
-    cropToBody(canvas);
-    return canvas;
+    const origH = Math.max(1, canvas.height);
+    const bodyH = cropToBody(canvas);
+    return { canvas, bodyRatio: clamp(bodyH / origH, 0.1, 1) };
 }
 
 /** 立绘放在普通盒子里。游戏会把所有 canvas 拉满，不能直接拿画布来定位。 */
-function portraitStand(canvas: HTMLCanvasElement): HTMLDivElement {
+function portraitStand(preview: PortraitPreview): HTMLDivElement {
+    const { canvas, bodyRatio } = preview;
     const stand = document.createElement("div");
     stand.style.cssText = "position:absolute;z-index:1;pointer-events:none;visibility:hidden;overflow:hidden;";
     canvas.style.cssText = "position:absolute;left:0;top:0;right:auto;bottom:auto;width:100%;height:100%;margin:0;max-width:none;max-height:none;display:block;";
     stand.append(canvas);
     stand.dataset.aspect = canvas.height > 0 ? String(canvas.width / canvas.height) : "0.45";
+    stand.dataset.bodyRatio = String(bodyRatio);
     return stand;
 }
 
-/** 去掉立绘四周空白，让画布底边就是脚。 */
-function cropToBody(canvas: HTMLCanvasElement): void {
+function portraitBodyRatio(stand: HTMLElement | null): number {
+    const stored = Number(stand?.dataset.bodyRatio);
+    return Number.isFinite(stored) && stored >= 0.1 && stored <= 1 ? stored : 1;
+}
+
+/** 去掉立绘四周空白，让画布底边就是脚，并返回裁切后的像素高度。 */
+function cropToBody(canvas: HTMLCanvasElement): number {
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return;
+    if (!ctx) return canvas.height;
     const width = canvas.width;
     const height = canvas.height;
     let pixels: Uint8ClampedArray;
     try {
         pixels = ctx.getImageData(0, 0, width, height).data;
     } catch {
-        return;
+        return height;
     }
     let minX = width;
     let minY = height;
@@ -186,7 +200,7 @@ function cropToBody(canvas: HTMLCanvasElement): void {
             if (y > maxY) maxY = y;
         }
     }
-    if (maxX < minX || maxY < minY) return;
+    if (maxX < minX || maxY < minY) return height;
     const bodyW = maxX - minX + 1;
     const bodyH = maxY - minY + 1;
     const copy = document.createElement("canvas");
@@ -196,13 +210,14 @@ function cropToBody(canvas: HTMLCanvasElement): void {
     canvas.width = bodyW;
     canvas.height = bodyH;
     canvas.getContext("2d")?.drawImage(copy, 0, 0);
+    return bodyH;
 }
 
 function imageAspect(img: HTMLImageElement): number {
     return img.naturalWidth > 0 && img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 1;
 }
 
-/** 半透明立绘，脚踩在角上，头顶放上下箭头。 */
+/** 半透明立绘，脚踩在角上，头顶放上下箭头。imageH 为标准 1000px 立绘窗占背景图高的比例。 */
 function placePortrait(
     stand: HTMLElement,
     handle: HTMLElement,
@@ -216,7 +231,8 @@ function placePortrait(
     if (rect.width < 2 || rect.height < 2) return;
     const stored = Number(stand.dataset.aspect);
     const aspect = Number.isFinite(stored) && stored > 0 ? stored : 0.45;
-    const cssH = Math.max(1, imageH * rect.height);
+    const bodyRatio = portraitBodyRatio(stand);
+    const cssH = Math.max(1, imageH * bodyRatio * rect.height);
     const cssW = Math.max(1, cssH * aspect);
     const ox = rect.left - parent.left;
     const oy = rect.top - parent.top;
@@ -324,11 +340,13 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
             : resolvedHeights(mark, aspect);
         mark.nearHeight = heights.near;
         mark.farHeight = heights.far;
+        fitPerspective(mark, aspect);
         done({
             corners: copyPoints(mark.corners),
             pitch: mark.pitch,
             fov: mark.fov,
             roomScale: mark.roomScale,
+            worldScale: mark.worldScale,
             nearHeight: heights.near,
             farHeight: heights.far,
         }, blocks.map((rect) => ({ ...rect })));
@@ -362,7 +380,8 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
         if (!heightDrag) return;
         const rect = img.getBoundingClientRect();
         if (rect.height < 2 || mark.nearHeight == null || mark.farHeight == null) return;
-        const next = heightDrag.h + (heightDrag.y - event.clientY) / rect.height;
+        const ratio = portraitBodyRatio(heightDrag.which === "near" ? nearPortrait : farPortrait);
+        const next = heightDrag.h + (heightDrag.y - event.clientY) / (rect.height * ratio);
         if (heightDrag.which === "near") mark.nearHeight = Math.max(clampBodyHeight(next), mark.farHeight);
         else mark.farHeight = Math.min(clampBodyHeight(next), mark.nearHeight);
         place();

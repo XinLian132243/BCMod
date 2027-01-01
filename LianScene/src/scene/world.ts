@@ -61,13 +61,16 @@ import { modeOf } from "./modes";
 import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlate";
 import { sceneModeOf } from "./modes";
 import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, writeTime } from "./shaderPlate";
-import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmBounds, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, referenceCamera, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
+import { BACKDROP_FRAGMENT, BASE_CAMERA_FAR, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, cameraFarFor, cameraNearFor, cameraScaleOf, farBackdrop, filmBounds, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, referenceCamera, referencePose, syncBackdrop, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
+import { PORTRAIT_CANVAS_H, PORTRAIT_CANVAS_W, portraitWorldSize } from "./portraitDraw";
 import { LEASH_RANGE, clampToLeash, leashRangeOf } from "../sync/leash";
-import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isEntityKind, isLockedBackdrop, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam, type Vec3 } from "../types";
+import { clampFarDistance, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isEntityKind, isLockedBackdrop, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam, type Vec3 } from "../types";
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
-/** 基础步行速度，米/秒。缓慢移动时再乘 walkScale。 */
-const WALK_SPEED = 1.7;
+/** 基础步行速度，米/秒。 */
+export const WALK_SPEED = 2;
+/** 拘束缓慢时的步行速度，米/秒。 */
+export const SLOW_WALK_SPEED = 0.5;
 /** 固定视角从开口一侧看向远处墙面。朝向锁住，只在左右轻轻跟着人。 */
 const FIXED_YAW = 0;
 
@@ -168,17 +171,20 @@ function shadowTexture(): CanvasTexture {
     return texture;
 }
 
-/** 身子按 500 像素宽落在立绘窗口里。画布加宽只留两侧，阴影不跟着变宽。 */
-function bodyWidth(worldH: number): number {
-    return worldH * 500 / 1000;
+/** 身子按 BC 标准 500 像素宽落在 1000 像素立绘窗口里。第三方加宽画布只扩两侧，阴影不跟着变宽。 */
+function bodyWidth(unitH: number): number {
+    return unitH * (PORTRAIT_CANVAS_W / PORTRAIT_CANVAS_H);
 }
 
-/** 立绘落脚点离画布底边的像素。画布读不到时当作脚就在底边。 */
+/** 立绘落脚点离画布底边的像素。按逻辑中心 500px 身体中部扫描，避免第三方加宽画布后扫到两侧衣摆。 */
 function footInset(canvas: HTMLCanvasElement): number {
     const ctx = canvas.getContext("2d");
     if (!ctx || canvas.width < 1 || canvas.height < 1) return 0;
-    const x0 = Math.floor(canvas.width * 0.35);
-    const x1 = Math.max(x0 + 1, Math.ceil(canvas.width * 0.65));
+    const bodySpan = Math.min(canvas.width, Math.max(1, Math.round(canvas.height * (PORTRAIT_CANVAS_W / PORTRAIT_CANVAS_H) * 0.3)));
+    const center = Math.floor(canvas.width / 2);
+    const x0 = Math.max(0, center - Math.floor(bodySpan / 2));
+    const x1 = Math.min(canvas.width, x0 + bodySpan);
+    if (x1 <= x0) return 0;
     try {
         const data = ctx.getImageData(x0, 0, x1 - x0, canvas.height).data;
         const row = x1 - x0;
@@ -322,7 +328,6 @@ export class SceneWorld {
     private mode: SceneMode = "free";
     private roomPitch = DEFAULT_FIXED_PITCH;
     private roomFov = DEFAULT_FOV;
-    private roomScale = 1;
     /** 固定视角滚轮。1 是整幅画面，更小是放大。 */
     private viewZoom = 1;
     private focusMember: number | null = null;
@@ -861,6 +866,10 @@ export class SceneWorld {
         if (this.mode === "fixed") {
             this.frameFixedCamera();
         } else {
+            if (this.camera.near !== 0.1 || this.camera.far !== BASE_CAMERA_FAR) {
+                this.camera.near = 0.1;
+                this.camera.far = BASE_CAMERA_FAR;
+            }
             this.focus.set(this.local.x, ROOM_FOCUS_Y, this.local.z);
             this.desired.set(
                 this.focus.x + this.radius * Math.sin(this.yaw) * cp,
@@ -893,7 +902,7 @@ export class SceneWorld {
     private nodeFilm(lock: BackdropLock): FilmFrame | null {
         const box = this.nodeBox();
         if (!box) return null;
-        const camera = referenceCamera(lock.pitch, lock.fov);
+        const camera = referenceCamera(lock.pitch, lock.fov, lock.scale);
         let minX = 1;
         let maxX = -1;
         let minY = 1;
@@ -958,21 +967,23 @@ export class SceneWorld {
         return true;
     }
 
-    /** 立绘窗口的世界高度。高矮已经画在 DrawCharacter 的结果里。 */
+    /** 标准 1000px BC 立绘窗口在三维世界中的固定高度（1.75m，对应人均 1.5m~1.7m）。 */
     private bodyHeight(): number {
-        if (this.mode === "fixed" && this.frame?.mode === "fixed" && this.groundMark) {
-            return worldHeightAt(this.groundMark, this.groundAspect);
-        }
-        return PORTRAIT_H / this.roomScale;
+        return PORTRAIT_H;
     }
 
-    /** 立体机位停在配置时的位置。跟随和放大都只是从这张画面上另取一块。 */
+    /** 立体机位停在配置时的位置，并按反推的 worldScale 调整相机位置与裁剪面。跟随和放大从配置画面取块。 */
     private frameFixedCamera(): void {
         const board = this.findBackdrop();
         const lock = board?.userData.lock as BackdropLock | undefined;
         const pitch = lock?.pitch ?? this.pitch;
         const fov = lock?.fov ?? this.roomFov;
+        const scale = lock?.scale ?? cameraScaleOf(this.groundMark ?? undefined);
+        const near = cameraNearFor(scale);
+        const far = cameraFarFor(scale);
         if (Math.abs(this.camera.fov - fov) > 0.01) this.camera.fov = fov;
+        if (Math.abs(this.camera.near - near) > 1e-4) this.camera.near = near;
+        if (Math.abs(this.camera.far - far) > 0.1) this.camera.far = far;
         const height = this.bodyHeight();
         const nodeFilm = lock ? this.nodeFilm(lock) : null;
         if (nodeFilm) {
@@ -991,10 +1002,9 @@ export class SceneWorld {
         } else {
             this.film = lock ? filmFrame(lock, this.local.x, this.local.z, height, this.viewZoom) : { zoom: 1, x: 0, y: 0 };
         }
-        const sp = Math.sin(pitch);
-        const cp = Math.cos(pitch);
-        this.focus.set(0, ROOM_FOCUS_Y, 0);
-        this.desired.set(0, ROOM_FOCUS_Y + this.radius * sp, this.radius * cp);
+        const pose = referencePose(pitch, scale);
+        this.focus.copy(pose.focus);
+        this.desired.copy(pose.position);
         this.camera.userData.focusPoint = this.focus;
     }
 
@@ -1110,14 +1120,7 @@ export class SceneWorld {
         const fixed = data.mode === "fixed";
         this.roomPitch = Math.min(FIXED_PITCH_MAX, Math.max(FIXED_PITCH_MIN, data.pitch ?? DEFAULT_FIXED_PITCH));
         this.roomFov = Math.min(FOV_MAX, Math.max(FOV_MIN, data.fov ?? DEFAULT_FOV));
-        const room = data.nodes.find((node) => isRoomKind(node.kind));
-        this.roomScale = room ? clampRoomScale(room.roomScale) : 1;
         if (!fixed) this.groundMark = null;
-        else if (this.groundMark && room?.kind === "fixedRoom") {
-            this.groundMark.roomScale = this.roomScale;
-            this.groundMark.nearHeight = room.nearHeight;
-            this.groundMark.farHeight = room.farHeight;
-        }
         this.setSceneMode(fixed ? "fixed" : "free");
         if (fixed) this.setPitch(this.roomPitch);
         const key = JSON.stringify({
@@ -1129,6 +1132,7 @@ export class SceneWorld {
                 url: node.url,
                 role: node.role,
                 corners: node.corners,
+                roomScale: node.roomScale,
                 nearHeight: node.nearHeight,
                 farHeight: node.farHeight,
                 blocks: node.blocks,
@@ -1556,7 +1560,10 @@ export class SceneWorld {
         for (const entry of entries) {
             seen.add(entry.member);
             const pose = entry.mine ? this.local : this.approach(entry.member, entry.pose, dt);
-            const worldH = this.bodyHeight();
+            const unitH = this.bodyHeight();
+            const size = portraitWorldSize(entry.canvas.width, entry.canvas.height, unitH);
+            const worldW = size.width;
+            const worldH = size.height;
             let slot = this.portraits.get(entry.member);
             if (!slot) {
                 const texture = new CanvasTexture(entry.canvas);
@@ -1593,7 +1600,6 @@ export class SceneWorld {
                 slot.hotspot.bind(entry.canvas, slot.updated);
                 slot.footInset = footInset(entry.canvas);
             }
-            const worldW = worldH * (entry.canvas.width / Math.max(1, entry.canvas.height));
             slot.mesh.position.set(pose.x, BODY_Y, pose.z);
             if (this.mode === "fixed") {
                 slot.mesh.quaternion.copy(this.camera.quaternion);
@@ -1611,7 +1617,7 @@ export class SceneWorld {
             slot.mesh.scale.set(worldW, worldH / 2, 1);
             slot.mesh.userData.halfW = worldW / 2;
             slot.mesh.userData.height = worldH;
-            const diameter = Math.max(0.22, bodyWidth(worldH) * 0.68);
+            const diameter = Math.max(0.22, bodyWidth(unitH) * 0.68);
             slot.shadow.position.set(pose.x, GROUND_Y, pose.z);
             slot.shadow.scale.set(diameter, 1, diameter);
             const material = slot.mesh.material as MeshBasicMaterial;
@@ -1950,18 +1956,17 @@ export class SceneWorld {
         const slot = this.portraits.get(member);
         if (!slot) return null;
         const height = slot.mesh.userData.height as number;
-        const lift = typeof slot.mesh.userData.lift === "number" ? slot.mesh.userData.lift : 0;
         const up = new Vector3(0, 1, 0).applyQuaternion(slot.mesh.quaternion);
-        const top = up.clone().multiplyScalar(height - lift).add(slot.mesh.position).addScaledVector(up, lift);
+        const top = up.clone().multiplyScalar(height).add(slot.mesh.position);
         const a = top.project(this.camera);
-        const b = up.clone().multiplyScalar(lift).add(slot.mesh.position).project(this.camera);
+        const b = slot.mesh.position.clone().project(this.camera);
         if (a.z > 1 || b.z > 1) return null;
         const centerX = (a.x * 0.5 + 0.5) * 1000;
         const y = (-a.y * 0.5 + 0.5) * 1000;
         const y2 = (-b.y * 0.5 + 0.5) * 1000;
-        const zoom = (y2 - y) / 1000;
+        const zoom = (y2 - y) / Math.max(1, slot.canvas.height);
         if (!Number.isFinite(zoom) || zoom <= 0.02) return null;
-        return { x: centerX - 250 * zoom, y, zoom };
+        return { x: centerX - (PORTRAIT_CANVAS_W / 2) * zoom, y, zoom };
     }
 
     /** 射线上所有点到的人，近的在前。透明的地方算没点到，所以叠在一起的人都会留下来。 */
@@ -2428,6 +2433,18 @@ export class SceneWorld {
                     this.groundAspect = typeof aspect === "number" && aspect > 0 ? aspect : 1;
                     this.spawnStamp = "";
                     if (this.spawnArea) this.applySpawn(this.spawnArea);
+                    const scale = cameraScaleOf(mark);
+                    group.traverse((child) => {
+                        const farMesh = child as Mesh;
+                        const farLock = farMesh.isMesh && farMesh.userData.farPlate
+                            ? farMesh.userData.lock as BackdropLock | undefined
+                            : undefined;
+                        if (farLock) {
+                            farLock.pitch = mark.pitch;
+                            farLock.fov = mark.fov;
+                            farLock.scale = scale;
+                        }
+                    });
                 }
             }
             mesh.userData.nodeId = node.id;
@@ -2523,7 +2540,14 @@ export class SceneWorld {
                         const material = plate.material;
                         if (!Array.isArray(material)) material.dispose();
                     }
-                    plate = farBackdrop(texture, distance, this.roomPitch, this.roomFov);
+                    const mark = this.groundMark;
+                    plate = farBackdrop(
+                        texture,
+                        distance,
+                        mark?.pitch ?? this.roomPitch,
+                        mark?.fov ?? this.roomFov,
+                        cameraScaleOf(mark ?? undefined),
+                    );
                     plate.userData.nodeId = node.id;
                     group.add(plate);
                 };
