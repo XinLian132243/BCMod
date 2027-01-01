@@ -1535,6 +1535,53 @@ describe("谁是卧底", () => {
         expect(said.some((t) => t.includes("是一种饮料"))).toBe(true);
     }, 30000);
 
+    it("发言发出后立刻锁住，连点不会再记一句", () => {
+        startGame([1, 2, 3, 4, 5]);
+        if (ucHost()!.x!.sp === 1) speakUntil(1);
+        const speaker = ucHost()!.x!.sp!;
+        expect(speaker).not.toBe(1);
+        runUi(speaker, ucSource, "draft", "第一句描述");
+        runUi(speaker, ucSource, "send");
+        expect(room.clients.get(speaker)!.local.ucDraft).toBeFalsy();
+        expect(findNode(ucTree(speaker), "draft")?.value ?? "").toBe("");
+        expect(findNode(ucTree(speaker), "send")?.disabled).toBe(true);
+        // 输入框若把旧句子写回来，也不能再记一句。
+        runUi(speaker, ucSource, "draft", "第一句描述");
+        runUi(speaker, ucSource, "send");
+        tickAll(ucSource, 3);
+        expect((ucHost()!.x!.said ?? []).filter((line) => String(line).includes("第一句描述"))).toHaveLength(1);
+        expect(room.clients.get(speaker)!.local.ucDraft).toBeFalsy();
+    }, 30000);
+
+    it("第二局开始时清掉上一局留下的输入", () => {
+        startGame([1, 2, 3]);
+        const speaker = ucHost()!.x!.sp!;
+        runUi(speaker, ucSource, "draft", "上一局留下的句子");
+        const spy = Number(Object.keys(roleMap()).find((id) => roleMap()[id] === "spy"));
+        speakAll([1, 2, 3]);
+        for (const m of [1, 2, 3]) {
+            if (m === spy) continue;
+            runUi(m, ucSource, "vt" + spy);
+            tickAll(ucSource, 1);
+        }
+        runUi(spy, ucSource, "vt" + (spy === 1 ? 2 : 1));
+        tickAll(ucSource, 4);
+        room.now += 9000;
+        tickAll(ucSource, 6);
+        expect(ucHost()!.s).toBe("l");
+        for (const m of [1, 2, 3]) runUi(m, ucSource, "lobby");
+        tickAll(ucSource, 2);
+        expect(room.clients.get(speaker)!.local.ucDraft).toBeFalsy();
+        expect(findNode(ucTree(speaker), "draft")?.value ?? "").toBe("");
+        for (const m of [1, 2, 3]) runUi(m, ucSource, "ready");
+        tickAll(ucSource, 3);
+        room.now += 11000;
+        tickAll(ucSource, 12);
+        expect(ucHost()!.s).toBe("p");
+        expect(room.clients.get(speaker)!.local.ucDraft).toBeFalsy();
+        expect(findNode(ucTree(speaker), "draft")?.value ?? "").toBe("");
+    }, 30000);
+
     it("发言里带自己的词会被退回，不进发言册也不上公屏", () => {
         startGame([1, 2, 3, 4, 5]);
         const speaker = ucHost()!.x!.sp!;
@@ -1703,9 +1750,9 @@ describe("谁是卧底", () => {
         return drawn.value;
     }
 
-    function findNode(tree: unknown, id: string): { label?: string; text?: string; disabled?: boolean; hidden?: boolean; pack?: string } | null {
-        const walk = (node: unknown): { label?: string; text?: string; disabled?: boolean; hidden?: boolean; pack?: string } | null => {
-            const item = node as { id?: string; label?: string; text?: string; disabled?: boolean; hidden?: boolean; pack?: string; children?: unknown[] };
+    function findNode(tree: unknown, id: string): { label?: string; text?: string; value?: string; disabled?: boolean; hidden?: boolean; pack?: string } | null {
+        const walk = (node: unknown): { label?: string; text?: string; value?: string; disabled?: boolean; hidden?: boolean; pack?: string } | null => {
+            const item = node as { id?: string; label?: string; text?: string; value?: string; disabled?: boolean; hidden?: boolean; pack?: string; children?: unknown[] };
             if (!item || typeof item !== "object") return null;
             if (item.id === id) return item;
             for (const child of item.children ?? []) {
@@ -1822,10 +1869,17 @@ describe("谁是卧底", () => {
         const speaker = ucHost()!.x!.sp!;
         const other = [1, 2, 3, 4, 5].find((m) => m !== speaker)!;
         expect(findNode(ucTree(speaker), "task")?.text).toMatch(/轮到你描述.*（\d+秒）/);
-        expect(findNode(ucTree(other), "task")?.text).toMatch(/观察其他发言.*（\d+秒）/);
+        expect(findNode(ucTree(other), "task")?.text).toMatch(/观察其他发言/);
+        expect(findNode(ucTree(other), "task")?.text).not.toMatch(/（\d+秒）/);
         expect(findParent(ucTree(1), "sit")?.pack).toBe("end");
         speakAll([1, 2, 3, 4, 5]);
         expect(findNode(ucTree(1), "task")?.text).toMatch(/选出一名玩家作为卧底投出（\d+秒）/);
+        const voteTarget = [1, 2, 3, 4, 5].find((m) => m !== 1)!;
+        runUi(1, ucSource, "vt" + voteTarget);
+        tickAll(ucSource, 2);
+        expect(findNode(ucTree(1), "task")?.text).toMatch(/已投票，等待其他人/);
+        expect(findNode(ucTree(1), "task")?.text).not.toMatch(/（\d+秒）/);
+        expect(findNode(ucTree(2), "task")?.text).toMatch(/选出一名玩家作为卧底投出（\d+秒）/);
     }, 30000);
 
     it("唱票后先公布结果，结束时写出双方词语并能回大厅", () => {
@@ -1846,8 +1900,16 @@ describe("谁是卧底", () => {
         tickAll(ucSource, 6);
         expect(ucHost()!.s).toBe("l");
         const pair = room.clients.get(1)!.local.ucPair as { c?: string; s?: string };
+        expect(findNode(ucTree(1), "word")?.text).toContain("平民获胜");
+        expect(findNode(ucTree(1), "word")?.text).toContain("胜利玩家：");
         expect(findNode(ucTree(1), "word")?.text).toContain("平民词：" + pair.c);
         expect(findNode(ucTree(1), "word")?.text).toContain("卧底词：" + pair.s);
+        const winners = [1, 2, 3].filter((m) => m !== spy).map((m) => "P" + m);
+        for (const name of winners) {
+            expect(findNode(ucTree(1), "word")?.text).toContain(name);
+            expect(said.some((line) => line.includes("平民获胜") && line.includes("胜利玩家") && line.includes(name))).toBe(true);
+        }
+        expect(said.some((line) => line.includes("平民获胜") && line.includes("P" + spy))).toBe(false);
         const review = [];
         for (let i = 0; i < 16; i++) {
             const row = findNode(ucTree(1), "rev" + i);

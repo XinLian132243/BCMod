@@ -3,7 +3,7 @@
 // 轮流描述、投票出局。脚本收不到公屏消息，所以发言走面板：校验通过后再转播公屏，
 // 这样「不能说出自己的词」「出局后禁言」这些规则才真的拦得住。
 let title = "谁是卧底"; // @param 标题
-let wordBank = "牛奶,豆浆|可乐,雪碧|包子,饺子|钢琴,吉他|地铁,公交|医生,护士|台灯,蜡烛|咖啡,奶茶|篮球,足球|雨伞,帽子|空调,风扇|手机,相机|西瓜,冬瓜|电影院,剧院|番茄,柿子"; // @param 词库
+let wordBank = "丝袜,秋裤|泳裤,内裤|恐龙,母老虎|呵呵,嘿嘿|菊花,桃花|妻管严,吃软饭|螺蛳粉,臭豆腐|母老虎,母夜叉|买一送一,再来一瓶|暗恋,备胎|情敌,前任|失恋,离婚|相亲,约会|搭讪,勾搭|女友,老婆|男友,老公|分居,离婚|媳妇,老婆|表白,求婚|我想你,我爱你|吃软饭,倒插门|保安,保镖|口罩,面具|足浴,泡脚|眉毛,胡须|双人床,高低床|高跟鞋,增高鞋|牛奶,豆浆|可乐,雪碧|包子,饺子|钢琴,吉他|地铁,公交|医生,护士|台灯,蜡烛|咖啡,奶茶|篮球,足球|雨伞,帽子|空调,风扇|手机,相机|西瓜,冬瓜|电影院,剧院|番茄,柿子|雪糕,冰棍|薯片,薯条|火锅,烧烤|麻辣烫,冒菜|馒头,花卷|烧饼,煎饼|米粉,米线|拉面,刀削面|馄饨,汤圆|油条,麻花|酸奶,果冻|果汁,汽水|绿茶,红茶|豆奶,椰奶|蛋糕,面包|月饼,粽子|爆米花,棉花糖|火腿,香肠|煎蛋,炒蛋|白粥,小米粥|荔枝,龙眼|樱桃,草莓|核桃,花生|瓜子,开心果|冰糖,白糖|番茄酱,辣椒酱|蜂蜜,果酱|豆腐,豆干|香菇,平菇|土豆,红薯|芋头,山药|莲藕,白萝卜|丝瓜,苦瓜|泡面,拌面|卤蛋,茶叶蛋|蛋挞,泡芙|布丁,奶昔|酸梅汤,绿豆汤|皮蛋,咸蛋|海带,紫菜|洗发水,沐浴露|牙膏,牙刷|香皂,洗手液|毛巾,浴巾|枕头,抱枕|被子,毯子|窗帘,门帘|拖鞋,凉鞋|皮鞋,运动鞋|毛衣,卫衣|羽绒服,棉袄|围巾,丝巾|手表,手环|眼镜,墨镜|钱包,背包|剪刀,指甲刀|梳子,镜子|牙签,牙线|拖把,扫把|水杯,水壶|保鲜膜,保鲜袋|垃圾袋,购物袋|插排,充电器|键盘,鼠标|灯泡,灯管|电饭煲,高压锅|榨汁机,豆浆机|加湿器,净化器|吹风机,卷发棒|电蚊香,蚊帐|手套,袜子|衣架,晾衣杆|衬衫,外套|沙发,躺椅|餐桌,书桌|水龙头,花洒|图书馆,书店|医院,药店|银行,邮局|超市,菜市场|机场,火车站|酒店,民宿|公园,广场|动物园,植物园|博物馆,美术馆|游乐园,水上乐园|教室,办公室|厨房,阳台|楼梯,电梯|宿舍,公寓|食堂,餐厅|律师,法官|警察,交警|演员,歌手|画家,摄影师|厨师,服务员|司机,快递员|程序员,设计师|记者,主持人|消防员,救生员|理发师,化妆师|农民,渔民|宇航员,飞行员|狮子,老虎|蜜蜂,蝴蝶|企鹅,鸭子|乌龟,甲鱼|松鼠,仓鼠|鹦鹉,八哥|金鱼,锦鲤|猫,狗|兔子,刺猬|海豚,鲸鱼|长颈鹿,斑马|大象,犀牛|羽毛球,乒乓球|排球,网球|台球,保龄球|围棋,象棋|麻将,扑克|跳绳,呼啦圈|瑜伽,体操|游泳,跳水|滑雪,滑冰|冲浪,划船|蹦极,跳伞|剧本杀,密室逃脱|电影,电视剧|相声,小品|小说,漫画|春节,元宵节|端午节,中秋节|圣诞节,万圣节|情人节,七夕|儿童节,青年节|春天,秋天|下雨,下雪|台风,龙卷风|闪电,打雷|雾霾,沙尘暴|高铁,飞机|自行车,电动车|出租车,网约车|轮船,帆船|热气球,滑翔伞|电视,投影仪|平板,笔记本电脑|耳机,音箱|微信,QQ|淘宝,拼多多|快递,外卖|密码,验证码|打印机,复印机|洗衣机,洗碗机|唇膏,口红|纸巾,湿巾|自行车,摩托车|汉堡包,肉夹馍|鸭舌帽,遮阳帽|烤肉,涮肉|过山车,碰碰车|男朋友,前男友|情人节,光棍节|泡泡糖,棒棒糖"; // @param 词库
 let blankOn = true; // @param 启用白板
 let guessOn = true; // @param 白板出局后可猜词翻盘
 let describeSeconds = 30; // @param 描述秒数 [10, 120]
@@ -35,6 +35,7 @@ function onMessage(member, params) {
     if (params.k === "ucWord") {
         LSPlayer.setLocal("ucRole", String(params.r || ""));
         LSPlayer.setLocal("ucWord", String(params.w || ""));
+        Ui.freshLocal();
         return;
     }
     if (params.k === "ucEnd") {
@@ -66,8 +67,14 @@ function onUi(id, value) {
         if (Ui.holdingEnd()) return;
         return Party.ready();
     }
-    if (id === "draft") return LSPlayer.setLocal("ucDraft", String(value || ""));
-    if (id === "guessText") return LSPlayer.setLocal("ucGuessDraft", String(value || ""));
+    if (id === "draft") {
+        if (Ui.saidOn(Party.view()) || Ui.spoke(Party.view())) return;
+        return LSPlayer.setLocal("ucDraft", String(value || ""));
+    }
+    if (id === "guessText") {
+        if (LSPlayer.getLocal("ucGuessPend")) return;
+        return LSPlayer.setLocal("ucGuessDraft", String(value || ""));
+    }
     if (id === "send") return Say.submit();
     if (id === "guess") return Say.guess();
     if (id === "blank") return Ui.toggleBlank();
@@ -277,6 +284,7 @@ const Flow = {
         if (member === Room.me()) {
             LSPlayer.setLocal("ucRole", role);
             LSPlayer.setLocal("ucWord", word);
+            Ui.freshLocal();
             return;
         }
         Room.tell(member, { k: "ucWord", r: role, w: word });
@@ -425,8 +433,9 @@ const Flow = {
     // 终局：公开身份和词。公共局面随后回到大厅，界面仍停在结算，等人本地点切换。
     finish(game, side, note) {
         const box = this.x(game);
-        const tag = side === "s" ? "卧底获胜" : (side === "b" ? "白板获胜" : "平民获胜");
-        Room.say(title + "：" + tag + "。" + (note || ""));
+        const tag = this.winTag(side);
+        const names = this.names(this.winners(game, side));
+        Room.say(title + "：" + tag + "。胜利玩家：" + (names || "无") + (note ? "。" + note : ""));
         const pair = this.pair();
         const civ = String(pair.c || "");
         const spy = String(pair.s || "");
@@ -435,9 +444,22 @@ const Flow = {
         this.phase(game, "o", 0, {
             win: side, note: note || "",
             rl: this.roles(), cw: civ, sw: spy,
-            rs: "平民词：" + civ + "　卧底词：" + spy,
+            rs: tag + "。胜利玩家：" + (names || "无"),
             hist: String(box.hist || ""),
         });
+    },
+    winTag(side) {
+        return side === "s" ? "卧底获胜" : (side === "b" ? "白板获胜" : "平民获胜");
+    },
+    winners(game, side) {
+        const want = side === "s" ? "spy" : (side === "b" ? "blank" : "civ");
+        const map = this.roles();
+        const players = (game && game.p) || [];
+        const out = [];
+        for (let i = 0; i < players.length; i++) {
+            if ((map[players[i]] || "civ") === want) out.push(players[i]);
+        }
+        return out;
     },
     // 连续两次没动作就记为托管：描述自动跳过、投票自动弃票，免得卡死整桌。
     bumpIdle(box, member) {
@@ -674,14 +696,17 @@ const Say = {
     },
     submit() {
         const view = Party.view();
+        if (Ui.saidOn(view)) return;
         const text = String(LSPlayer.getLocal("ucDraft") || "").trim();
         const bad = this.why(view, text);
         if (bad) {
             LSPlayer.setLocal("ucNote", bad);
             return;
         }
+        const box = view.state || {};
         LSPlayer.deleteLocal("ucNote");
         LSPlayer.deleteLocal("ucDraft");
+        LSPlayer.setLocal("ucSayPend", { rd: Number(box.rd) || 1, si: Number(box.si) || 0 });
         Room.say(Room.myName() + "（" + title + "）：" + text);
         if (view.amHost) Flow.takeSay(Room.me(), text);
         else Room.tell(view.host, { k: "ucSay", t: text });
@@ -703,12 +728,14 @@ const Say = {
         const box = view.state || {};
         const text = String(LSPlayer.getLocal("ucGuessDraft") || "").trim();
         if (view.phase !== "g" || box.dead !== Room.me()) return;
+        if (LSPlayer.getLocal("ucGuessPend")) return;
         if (!text) {
             LSPlayer.setLocal("ucNote", "先写下你猜的词");
             return;
         }
         LSPlayer.deleteLocal("ucNote");
         LSPlayer.deleteLocal("ucGuessDraft");
+        LSPlayer.setLocal("ucGuessPend", 1);
         if (view.amHost) Flow.takeGuess(Room.me(), text);
         else Room.tell(view.host, { k: "ucGuess", t: text });
     },
@@ -802,6 +829,11 @@ const Ui = {
         if (view.phase !== "v") LSPlayer.deleteLocal("ucVotePend");
         const box = view.state || {};
         if (box.vt && box.vt[Room.me()]) LSPlayer.deleteLocal("ucVotePend");
+        if (this.saidOn(view) || this.spoke(view)) LSPlayer.deleteLocal("ucDraft");
+        if (!this.saidOn(view)) LSPlayer.deleteLocal("ucSayPend");
+        if (LSPlayer.getLocal("ucGuessPend")) LSPlayer.deleteLocal("ucGuessDraft");
+        if (view.phase !== "g") LSPlayer.deleteLocal("ucGuessPend");
+        if (view.phase === "deal" || (view.stage === "l" && !this.holdingEnd())) this.freshLocal();
         if (view.stage !== "l" || this.holdingEnd()) {
             LSPlayer.deleteLocal("ucReadyPend");
             LSPlayer.deleteLocal("ucRbPend");
@@ -826,8 +858,7 @@ const Ui = {
     clearLocal() {
         LSPlayer.deleteLocal("ucRole");
         LSPlayer.deleteLocal("ucWord");
-        LSPlayer.deleteLocal("ucDraft");
-        LSPlayer.deleteLocal("ucGuessDraft");
+        this.freshLocal();
         LSPlayer.deleteLocal("ucNote");
         LSPlayer.deleteLocal("ucVotePend");
         LSPlayer.deleteLocal("ucReadyPend");
@@ -836,6 +867,33 @@ const Ui = {
         LSPlayer.deleteLocal("ucBackPend");
         LSPlayer.deleteLocal("ucEnd");
         LSPlayer.deleteLocal("ucHoldOff");
+        LSPlayer.deleteLocal("ucSayPend");
+        LSPlayer.deleteLocal("ucGuessPend");
+    },
+    // 新开一局时清掉上一局留下的输入，避免第二局输入框还带着旧句子。
+    freshLocal() {
+        LSPlayer.deleteLocal("ucDraft");
+        LSPlayer.deleteLocal("ucGuessDraft");
+        LSPlayer.deleteLocal("ucSayPend");
+        LSPlayer.deleteLocal("ucGuessPend");
+        LSPlayer.deleteLocal("ucNote");
+    },
+    saidOn(view) {
+        const pend = LSPlayer.getLocal("ucSayPend");
+        if (!pend || typeof pend !== "object") return false;
+        if (view.phase !== "d") return false;
+        const box = view.state || {};
+        if ((Number(pend.rd) || 1) !== (Number(box.rd) || 1)) return false;
+        if ((Number(pend.si) || 0) !== (Number(box.si) || 0)) return false;
+        return box.sp === Room.me();
+    },
+    // 这一轮已经发过言。输入框不再留着刚发出去的句子。
+    spoke(view) {
+        const box = view.state || {};
+        if (view.phase !== "d" || !view.joined) return false;
+        const order = Array.isArray(box.od) ? box.od : [];
+        const at = order.indexOf(Room.me());
+        return at >= 0 && at < (Number(box.si) || 0);
     },
     tree() {
         const raw = Party.view();
@@ -904,7 +962,8 @@ const Ui = {
         if (view.phase === "o") {
             const role = (box.rl || {})[member] || (box.rl || {})[String(member)] || "";
             const tag = role === "spy" ? "卧底" : (role === "blank" ? "白板" : "平民");
-            return name + " · " + tag + (gone ? " · 出局" : "");
+            const won = this.won(member, box);
+            return name + " · " + tag + (gone ? " · 出局" : "") + (won ? " · 胜" : "");
         }
         if (gone) return name + " · 出局";
         if (view.phase === "v") {
@@ -954,7 +1013,7 @@ const Ui = {
         else if (mine) text = mine;
         if (view.phase === "o") {
             const box = view.state || {};
-            text = "平民词：" + (box.cw || "") + "\n卧底词：" + (box.sw || "");
+            text = this.winText(view, box) + "\n平民词：" + (box.cw || "") + "\n卧底词：" + (box.sw || "");
         }
         return {
             type: "text",
@@ -1034,7 +1093,7 @@ const Ui = {
         else if ((box.out || []).indexOf(me) >= 0 && view.phase !== "g" && view.phase !== "o") {
             text = "你已出局，继续观察其他人";
         } else if (view.phase === "d") {
-            if (box.sp === me) text = "轮到你描述。不能直接说出自己的词";
+            if (box.sp === me) text = this.saidOn(view) ? "已发送，等待下一位" : "轮到你描述。不能直接说出自己的词";
             else if (this.notYet(view)) text = "观察其他发言。还没轮到你，可以先打草稿";
             else text = "观察其他发言";
         } else if (view.phase === "v") {
@@ -1049,18 +1108,41 @@ const Ui = {
         }
         return this.withClock(view, text);
     },
-    // 等当前玩家操作时，短句后面跟上剩余秒数。
+    // 只有自己要发言、要投票还没投、或白板要猜词时，才在提示后面写倒计时。
     withClock(view, text) {
-        if (!text) return "";
-        if (view.phase !== "d" && view.phase !== "v" && view.phase !== "g" && view.phase !== "t") return text;
+        if (!text || !this.myTurnClock(view)) return text || "";
         const secs = Math.ceil((view.left || 0) / 1000);
         if (secs <= 0) return text;
         return text + "（" + secs + "秒）";
     },
+    myTurnClock(view) {
+        const box = view.state || {};
+        const me = Room.me();
+        if (!view.joined || view.stage === "l") return false;
+        if ((box.out || []).indexOf(me) >= 0 && view.phase !== "g") return false;
+        if (view.phase === "d") return box.sp === me && !this.saidOn(view);
+        if (view.phase === "v") return !this.votedOn(view);
+        if (view.phase === "g") return box.dead === me && !LSPlayer.getLocal("ucGuessPend");
+        return false;
+    },
     resultLine(view) {
         const box = view.state || {};
-        const text = view.phase === "t" ? String(box.rs || "") : "";
+        const text = view.phase === "t" || view.phase === "o" ? String(box.rs || "") : "";
         return { type: "text", id: "result", text: text, color: "#e7b15a", hidden: !text };
+    },
+    winText(view, box) {
+        const tag = Flow.winTag(box.win);
+        const names = [];
+        const list = view.players || [];
+        for (let i = 0; i < list.length; i++) {
+            if (this.won(list[i], box)) names.push(Room.nameOf(list[i]));
+        }
+        return tag + "\n胜利玩家：" + (names.join("、") || "无");
+    },
+    won(member, box) {
+        const want = box.win === "s" ? "spy" : (box.win === "b" ? "blank" : "civ");
+        const role = (box.rl || {})[member] || (box.rl || {})[String(member)] || "";
+        return Boolean(box.win) && role === want;
     },
     lobbyRow(view) {
         const seated = view.joined;
@@ -1111,16 +1193,18 @@ const Ui = {
         const box = view.state || {};
         const turn = view.phase === "d" && box.sp === Room.me();
         const waiting = this.notYet(view);
+        const sent = this.saidOn(view);
+        const spoke = this.spoke(view);
         return { type: "row", gap: 6, wrap: true, hidden: view.phase !== "d", children: [
             {
                 type: "input",
                 id: "draft",
-                value: String(LSPlayer.getLocal("ucDraft") || ""),
+                value: sent || spoke ? "" : String(LSPlayer.getLocal("ucDraft") || ""),
                 submit: "send",
                 grow: 1,
-                disabled: !turn && !waiting,
+                disabled: sent || (!turn && !waiting),
             },
-            { type: "button", id: "send", label: turn ? "发言" : "暂未轮到", disabled: !turn, hidden: !turn && !waiting },
+            { type: "button", id: "send", label: sent ? "已发送" : (turn ? "发言" : "暂未轮到"), disabled: !turn || sent, hidden: !turn && !waiting },
         ] };
     },
     // 这一轮还没发言、也没出局，就算在等着说。
@@ -1161,16 +1245,17 @@ const Ui = {
     guessRow(view) {
         const box = view.state || {};
         const mine = view.phase === "g" && box.dead === Room.me();
+        const sent = Boolean(LSPlayer.getLocal("ucGuessPend"));
         return { type: "row", gap: 6, wrap: true, hidden: view.phase !== "g", children: [
             {
                 type: "input",
                 id: "guessDraft",
-                value: String(LSPlayer.getLocal("ucGuessDraft") || ""),
+                value: sent ? "" : String(LSPlayer.getLocal("ucGuessDraft") || ""),
                 submit: "guess",
                 grow: 1,
-                disabled: !mine,
+                disabled: !mine || sent,
             },
-            { type: "button", id: "guess", label: "猜平民词", hidden: !mine },
+            { type: "button", id: "guess", label: sent ? "已提交" : "猜平民词", hidden: !mine, disabled: sent },
         ] };
     },
     note(view) {

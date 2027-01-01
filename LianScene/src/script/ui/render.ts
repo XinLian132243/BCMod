@@ -67,10 +67,7 @@ function reconcile(live: LiveWindow, el: HTMLElement, node: UiNode, paint: UiPai
     } else if (node.type === "button") {
         el.textContent = node.label ?? node.text ?? "";
     } else if (node.type === "input" && el instanceof HTMLInputElement) {
-        if (document.activeElement !== el) {
-            const draft = node.id ? paint.drafts.get(`${live.key}\0${node.id}`) : undefined;
-            el.value = draft ?? String(node.value ?? "");
-        }
+        syncInput(live, el, node, paint);
     } else if (node.type === "slider" && el instanceof HTMLInputElement) {
         el.min = String(node.min ?? 0);
         el.max = String(node.max ?? 1);
@@ -154,6 +151,7 @@ function buildNode(live: LiveWindow, node: UiNode, paint: UiPaint): HTMLElement 
         input.maxLength = MAX_UI_TEXT;
         const draft = node.id ? paint.drafts.get(`${live.key}\0${node.id}`) : undefined;
         input.value = draft ?? String(node.value ?? "");
+        input.dataset.scriptValue = String(node.value ?? "");
         let composing = false;
         input.addEventListener("compositionstart", () => {
             composing = true;
@@ -245,6 +243,24 @@ function setDisabled(el: HTMLElement, node: UiNode): void {
     }
     const inner = el.querySelector("button, input");
     if (inner instanceof HTMLButtonElement || inner instanceof HTMLInputElement) inner.disabled = disabled;
+}
+
+/** 脚本改了输入值时立刻写回，包括清空。正在打字且脚本值没变时，才保住当前草稿。 */
+function syncInput(live: LiveWindow, el: HTMLInputElement, node: UiNode, paint: UiPaint): void {
+    const scriptValue = String(node.value ?? "");
+    const key = node.id ? `${live.key}\0${node.id}` : "";
+    if (el.dataset.scriptValue !== scriptValue) {
+        if (key) paint.drafts.delete(key);
+        el.value = scriptValue;
+        el.dataset.scriptValue = scriptValue;
+        return;
+    }
+    const draft = key ? paint.drafts.get(key) : undefined;
+    if (document.activeElement !== el) {
+        el.value = draft ?? scriptValue;
+        return;
+    }
+    if (draft == null && el.value !== scriptValue) el.value = scriptValue;
 }
 
 function commitFocusedInput(live: LiveWindow, paint: UiPaint): void {
