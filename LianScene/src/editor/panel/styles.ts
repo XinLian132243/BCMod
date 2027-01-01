@@ -140,10 +140,13 @@ export const STYLE = `
 .lse-lib-tabs .lse-btn.on{background:#7ee0d6;color:#102422;border-color:transparent}
 .lse-lib-title{margin-left:auto;font-size:12px;letter-spacing:.06em;color:#a8a39a}
 .lse-win-x{flex:0 0 auto;width:24px;height:24px;padding:0;margin-left:6px;display:flex;align-items:center;justify-content:center;font-size:15px;line-height:1}
-.lse-book{width:min(380px,calc(100vw - 24px));height:min(560px,calc(100vh - 24px))}
-.lse-book-body{display:flex;flex-direction:column;gap:10px;grid-template-columns:none}
+.lse-book{width:min(560px,calc(100vw - 24px));height:min(560px,calc(100vh - 24px))}
 .lse-win-x:hover{background:#4a2b30;border-color:#8c4a52;color:#ffd9dd}
 .lse-lib-body{flex:1;min-height:0;overflow:auto;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px;align-content:start}
+.lse-lib-body.lse-book-body{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;align-content:start}
+.lse-book-body .lse-section{min-width:0}
+.lse-book-body .lse-btn{white-space:nowrap}
+.lse-book-body .lse-source .lse-btn{flex:1 1 0;min-width:0}
 .lse-lib-card{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid rgba(255,255,255,.08);border-radius:8px;background:#101013;min-width:0;cursor:pointer}
 .lse-lib-card.on{border-color:#e7b15a;box-shadow:0 0 0 1px rgba(231,177,90,.45)}
 .lse-lib-add{border-style:dashed;border-color:rgba(255,255,255,.28);background:transparent}

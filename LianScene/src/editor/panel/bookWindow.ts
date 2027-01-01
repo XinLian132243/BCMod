@@ -54,7 +54,7 @@ export class BookWindow {
         this.close = button("✕", () => { if (this.open) this.toggle(); });
         this.close.classList.add("lse-win-x");
         this.bar.append(this.tabBar, this.title, this.close);
-        this.root.append(this.bar, this.body, host.resizeHandle(this.root, 300, 260));
+        this.root.append(this.bar, this.body, host.resizeHandle(this.root, 320, 260));
         host.bindDrag(this.bar, this.root);
         document.body.append(this.root);
         this.paintText();

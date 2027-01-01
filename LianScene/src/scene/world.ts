@@ -70,8 +70,31 @@ const CANVAS_UPPER = 700;
 
 /** 原作上方留白。插件改过就跟当时的值，避免取图窗口和实际立绘错位。 */
 function canvasUpper(): number {
-    const upper = (globalThis as { CanvasUpperOverflow?: unknown }).CanvasUpperOverflow;
-    return typeof upper === "number" && Number.isFinite(upper) && upper > 0 ? upper : CANVAS_UPPER;
+    try {
+        if (typeof CanvasUpperOverflow === "number" && CanvasUpperOverflow > 0) return CanvasUpperOverflow;
+    } catch {
+        // 页面上还没有这个量时退回原作默认值。
+    }
+    return CANVAS_UPPER;
+}
+
+/** 立绘上沿以上还有不透明像素时，把头和耳朵算进取图窗口。 */
+function portraitHeadTop(source: HTMLCanvasElement, limit: number): number | null {
+    const ctx = source.getContext("2d", { willReadFrequently: true });
+    if (!ctx || source.width < 1 || source.height < 1) return null;
+    const bottom = Math.max(0, Math.min(source.height, Math.ceil(limit)));
+    if (bottom < 1) return null;
+    try {
+        const data = ctx.getImageData(0, 0, source.width, bottom).data;
+        for (let y = 0; y < bottom; y++) {
+            for (let x = 0; x < source.width; x++) {
+                if (data[(y * source.width + x) * 4 + 3]! > 0) return y;
+            }
+        }
+    } catch {
+        return null;
+    }
+    return null;
 }
 /** 固定视角从开口一侧看向远处墙面。朝向锁住，只在左右轻轻跟着人。 */
 const FIXED_YAW = 0;
@@ -184,25 +207,32 @@ function bodyWidth(heightRatio: number): number {
  * 窗口超出画布时不夹紧，越界部分留空，缩小身高（HeightRatio 很小）时人才会照原样变小、站在原位。
  * 画布宽度不写死 500：有的插件会把立绘画布加宽（比如两侧多留 250 给大体型服饰），按实际宽度取。
  */
-function paintPortrait(scratch: HTMLCanvasElement, source: HTMLCanvasElement, heightRatio: number, yOffset: number): void {
+function paintPortrait(scratch: HTMLCanvasElement, source: HTMLCanvasElement, heightRatio: number, yOffset: number): number {
     const ratio = Number.isFinite(heightRatio) && heightRatio > 0 ? heightRatio : 1;
     const srcW = Math.max(1, source.width);
-    const srcH = 1000 / ratio;
-    const srcY = canvasUpper() - (Number.isFinite(yOffset) ? yOffset / ratio : 0);
+    let srcH = 1000 / ratio;
+    let srcY = canvasUpper() - (Number.isFinite(yOffset) ? yOffset / ratio : 0);
+    // 第三方放大角色后，头顶会超出原作窗口。把上沿提到实际头顶，脚底仍停在原处。
+    const head = portraitHeadTop(source, srcY);
+    if (head != null && head < srcY) {
+        srcH += srcY - head;
+        srcY = head;
+    }
     // 人变小时窗口变高，按比例加高贴图，保住人物本身的清晰度。
-    const th = Math.min(2048, Math.max(640, Math.round(640 / ratio)));
+    const th = Math.min(2048, Math.max(640, Math.round(640 * srcH / 1000)));
     const tw = Math.max(1, Math.round(th * srcW / srcH));
     if (scratch.width !== tw || scratch.height !== th) {
         scratch.width = tw;
         scratch.height = th;
     }
     const ctx = scratch.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return;
+    if (!ctx) return srcH;
     ctx.clearRect(0, 0, tw, th);
     const top = Math.max(0, srcY);
     const bottom = Math.min(source.height, srcY + srcH);
-    if (bottom <= top) return;
+    if (bottom <= top) return srcH;
     ctx.drawImage(source, 0, top, srcW, bottom - top, 0, ((top - srcY) / srcH) * th, tw, ((bottom - top) / srcH) * th);
+    return srcH;
 }
 
 export interface PortraitRect {
@@ -269,7 +299,7 @@ export class SceneWorld {
         this.images.remember(urls.filter((url) => url.trim()).map((url) => ({ url, label: "界面" })));
     }
     private readonly modelStates: ModelState[] = [];
-    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: string; texSize: string; hotspot: ImageHotspot }>();
+    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: string; texSize: string; srcH: number; hotspot: ImageHotspot }>();
     private readonly nodes = new Map<string, Object3D>();
     private readonly surfaces: Object3D[] = [];
     private fallback: Mesh;
@@ -1551,9 +1581,6 @@ export class SceneWorld {
             const pose = entry.mine ? this.local : this.approach(entry.member, entry.pose, dt);
             const ratio = Number.isFinite(entry.heightRatio) && entry.heightRatio > 0 ? entry.heightRatio : 1;
             const worldH = this.bodyHeight(pose.x, pose.z);
-            // 取图窗口是整张画布宽、1000/身高比 高。网格宽高必须跟这个窗口同一比例，否则人会被左右拉宽。
-            const canvasW = portraitCanvasWidth(entry.canvas);
-            const worldW = worldH * (canvasW * ratio) / 1000;
             let slot = this.portraits.get(entry.member);
             if (!slot) {
                 const scratch = document.createElement("canvas");
@@ -1580,13 +1607,13 @@ export class SceneWorld {
                 shadow.renderOrder = -1;
                 shadow.frustumCulled = false;
                 this.shadows.add(shadow);
-                slot = { mesh, shadow, texture, scratch, updated: 0, crop: "", texSize: `${scratch.width}x${scratch.height}`, hotspot: new ImageHotspot() };
+                slot = { mesh, shadow, texture, scratch, updated: 0, crop: "", texSize: `${scratch.width}x${scratch.height}`, srcH: 1000, hotspot: new ImageHotspot() };
                 this.portraits.set(entry.member, slot);
             }
             // 身高比例、上下偏移、画布尺寸任一变了都要重取（缩放类服饰、加宽画布的插件会改这些）。
             const crop = `${entry.yOffset}|${ratio}|${entry.canvas.width}x${entry.canvas.height}|${canvasUpper()}`;
             if (slot.updated === 0 || entry.dirty || slot.crop !== crop || slot.scratch.width === 0) {
-                paintPortrait(slot.scratch, entry.canvas, ratio, entry.yOffset);
+                slot.srcH = paintPortrait(slot.scratch, entry.canvas, ratio, entry.yOffset);
                 slot.crop = crop;
                 // 尺寸变了时 three 不会重新分配显存。描边已经按新尺寸上传，立绘还停在旧图，人就会比描边矮。
                 const texSize = `${slot.scratch.width}x${slot.scratch.height}`;
@@ -1596,16 +1623,19 @@ export class SceneWorld {
                 slot.updated = now;
                 slot.hotspot.bind(slot.scratch, slot.updated);
             }
+            // 头顶超出原窗口时网格跟着加高，身子仍按原来身高，名字和图标才能跟着抬上去。
+            const drawH = worldH * (slot.srcH / Math.max(1, 1000 / ratio));
+            const worldW = drawH * (slot.scratch.width / Math.max(1, slot.scratch.height));
             slot.mesh.position.set(pose.x, BODY_Y, pose.z);
             if (this.mode === "fixed") {
                 slot.mesh.quaternion.copy(this.camera.quaternion);
             } else {
-                const centerY = slot.mesh.position.y + worldH / 2;
+                const centerY = slot.mesh.position.y + drawH / 2;
                 slot.mesh.lookAt(this.camera.position.x, centerY, this.camera.position.z);
             }
-            slot.mesh.scale.set(worldW, worldH / 2, 1);
+            slot.mesh.scale.set(worldW, drawH / 2, 1);
             slot.mesh.userData.halfW = worldW / 2;
-            slot.mesh.userData.height = worldH;
+            slot.mesh.userData.height = drawH;
             const diameter = Math.max(0.28, bodyWidth(ratio) * 0.85);
             slot.shadow.position.set(pose.x, GROUND_Y, pose.z);
             slot.shadow.scale.set(diameter, 1, diameter);
