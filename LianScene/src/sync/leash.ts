@@ -1,12 +1,5 @@
-import { PORTRAIT_H } from "../scene/roomBox";
-
-/** 默认牵引距离。等于满身高立绘窗口，1.75 米。场景里再改成当前立绘高度。 */
-export const LEASH_RANGE = PORTRAIT_H;
-
-/** 牵引距离跟当前立绘高度走。高度无效时退回默认窗口。 */
-export function leashRangeOf(height: number): number {
-    return Number.isFinite(height) && height > 0.2 ? height : LEASH_RANGE;
-}
+/** 牵引距离，米。 */
+export const LEASH_RANGE = 1;
 
 /** 正在牵着自己的人。没被牵时返回 null。读页面上的原作变量，模块里不能只靠未声明的名字。 */
 export function leashHolder(): number | null {

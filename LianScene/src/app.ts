@@ -172,6 +172,7 @@ export class SceneApp {
     private readonly play: ScriptPlay;
     /** 选了移动TA之后，下一次点地面让这个人走过去。 */
     private placing: number | null = null;
+    private readonly leashSent = new Map<number, { x: number; z: number; at: number }>();
     private hovered: number | null = null;
     /** 进入个人编辑后，等节点建好再把镜头对准它。 */
     private pendingNodeFocus: string | null = null;
@@ -244,11 +245,11 @@ export class SceneApp {
                 this.world.local = pose;
             },
             clearGoal: () => {
-                this.world.localGoal = null;
+                this.world.stopWalk();
             },
             snap: (member, pose) => this.world.snapPerson(member, pose),
             walkLocal: (x, z) => {
-                this.world.localGoal = { x, y: 0, z, yaw: this.world.local.yaw };
+                this.world.walkToward(x, z, true);
             },
             walkOther: (member, x, z) => requestWalk(member, x, z),
             markAnchored: () => {
@@ -465,7 +466,7 @@ export class SceneApp {
         const roomName = ChatRoomData?.Name ?? "";
         if (roomName !== this.roomName) this.openedHash = "";
         const roomHash = this.busyEdit() ? "" : (readRoomBook()?.hash ?? "");
-        // 正常 2 m/s，拘束缓慢时降到 0.5 m/s。别人「移动TA」走的也是这条路，一样受影响。
+        // 自己走路：正常 2 m/s，拘束缓慢时降到 0.5 m/s。移动TA 按最高速度，不受这项限制。
         const limit = this.moveLimit();
         this.world.walkScale = limit === "slow" ? SLOW_WALK_SPEED / WALK_SPEED : 1;
         this.world.walkBlocked = limit === "stuck";
@@ -524,22 +525,13 @@ export class SceneApp {
         this.sendMotion();
         this.maybeAskRoomScripts(scene);
         this.play.tick(scene);
-        suppressBody = true;
-        try {
-            for (const entry of entries) {
-                const rect = this.world.portraitRect(entry.member);
-                if (!rect) continue;
-                const character = ChatRoomCharacter.find((item) => item.MemberNumber === entry.member);
-                if (!character) continue;
-                ChatRoomCharacterViewDrawOverlay(character, rect.x, rect.y - 40 * rect.zoom, rect.zoom);
-                DrawStatus(character, rect.x + 220 * rect.zoom, rect.y - 960 * rect.zoom, rect.zoom);
-                hiddenFootName = CharacterNickname(character);
-                DrawCharacter(character, rect.x, rect.y, rect.zoom);
-                hiddenFootName = null;
-            }
-        } finally {
-            suppressBody = false;
-            hiddenFootName = null;
+        for (const entry of entries) {
+            const rect = this.world.portraitRect(entry.member);
+            if (!rect) continue;
+            const character = ChatRoomCharacter.find((item) => item.MemberNumber === entry.member);
+            if (!character) continue;
+            ChatRoomCharacterViewDrawOverlay(character, rect.x, rect.y - 40 * rect.zoom, rect.zoom);
+            DrawStatus(character, rect.x + 220 * rect.zoom, rect.y - 960 * rect.zoom, rect.zoom);
         }
         for (const entry of entries) {
             const character = ChatRoomCharacter.find((item) => item.MemberNumber === entry.member);
@@ -656,7 +648,7 @@ export class SceneApp {
         if (this.moveLimit() === "stuck") return true;
         const spot = this.world.moveSpot(ndc.x, ndc.y, undefined, undefined, true);
         const held = spot ? this.world.keepLeash(this.world.local.x, this.world.local.z, spot) : null;
-        if (held) this.world.localGoal = { x: held.x, y: 0, z: held.z, yaw: this.world.local.yaw };
+        if (held) this.world.walkToward(held.x, held.z);
         return true;
     }
 
@@ -665,9 +657,9 @@ export class SceneApp {
         return moveLimitOf(readRoomBook()?.bindMove === true);
     }
 
-    /** 对方点了移动TA，这里按自己的走路走向那个点。 */
+    /** 对方点了移动TA，按最高步行速度走向那个点，不受自己的拘束减速。 */
     receiveWalk(spot: { x: number; z: number }): void {
-        this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+        this.world.walkToward(spot.x, spot.z, true);
     }
 
     /** 动作扩展发出钻进怀里、抱入怀中、拉到身边这类动作时，发起或该走的人按移动TA同一条路走过去。钻进怀里站身前，抱入怀中站身后。 */
@@ -679,7 +671,7 @@ export class SceneApp {
         if (!anchor) return;
         const aim = activitySpot(plan.kind, anchor, this.world.behindDir());
         const spot = this.world.reachable(this.world.local.x, this.world.local.z, aim.x, aim.z);
-        this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+        this.world.walkToward(spot.x, spot.z, true);
     }
 
     /** 只处理 ChatRoomMessageProcessHidden 送来的 LianScene 消息。公屏 Action / Activity 不进 onMessage。 */
@@ -740,6 +732,10 @@ export class SceneApp {
             if (!feet || !beyondLeash(feet, hold, this.world.leashRange)) continue;
             const spot = clampToLeash(feet, hold, this.world.leashRange);
             const reachable = this.world.reachable(feet.x, feet.z, spot.x, spot.z);
+            const last = this.leashSent.get(member);
+            const now = performance.now();
+            if (last && Math.hypot(last.x - reachable.x, last.z - reachable.z) < 0.05 && now - last.at < 200) continue;
+            this.leashSent.set(member, { x: reachable.x, z: reachable.z, at: now });
             requestWalk(member, reachable.x, reachable.z, `LianSceneLeash ${member}`);
         }
     }
@@ -776,7 +772,7 @@ export class SceneApp {
         const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
         if (!character) return;
         if (character.IsPlayer()) {
-            this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+            this.world.walkToward(spot.x, spot.z, true);
             return;
         }
         requestWalk(member, spot.x, spot.z);
@@ -865,7 +861,7 @@ export class SceneApp {
     private releaseGoneData(): void {
         if (CurrentScreen !== "ChatRoom" || !ChatRoomData) return;
         if (!this.playSceneReady()) return;
-        const scene = this.playScene();
+        const scene = this.viewScene();
         releaseGonePlayerData(new Set((scene?.nodes ?? []).map((node) => node.id)));
     }
 
@@ -1188,7 +1184,7 @@ export class SceneApp {
         this.classic = true;
         this.hovered = null;
         this.world.setFocusMember(null);
-        this.world.localGoal = null;
+        this.world.stopWalk();
         this.world.select(null);
         this.session.close();
         this.waitingSave = false;

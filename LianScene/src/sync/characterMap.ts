@@ -20,8 +20,18 @@ export function readLianScene(map: ChatRoomMapData | undefined): CharacterLianSc
 }
 
 export function readPose(map: ChatRoomMapData | undefined): ScenePose | null {
-    const saved = readLianScene(map);
-    return saved ? { x: saved.x, y: 0, z: saved.z, yaw: saved.yaw } : null;
+    const extra = map as (ChatRoomMapData & { LianScene?: unknown }) | undefined;
+    const pose = extra?.LianScene;
+    if (!isRecord(pose)) return null;
+    return { x: num(pose.x, 0), y: 0, z: num(pose.z, 0), yaw: num(pose.yaw, 0) };
+}
+
+/** 只取分享库哈希。走路同步姿态时不要为此解开整份 LianScene。 */
+export function readShareHash(map: ChatRoomMapData | undefined): string {
+    const extra = map as (ChatRoomMapData & { LianScene?: unknown }) | undefined;
+    const pose = extra?.LianScene;
+    if (!isRecord(pose) || typeof pose.hash !== "string") return "";
+    return pose.hash.trim().slice(0, 32);
 }
 
 export function readData(value: unknown, maxText?: number): Record<string, unknown> | undefined {

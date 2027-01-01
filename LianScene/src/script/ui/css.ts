@@ -67,7 +67,8 @@ export function ensureStyle(): void {
 [data-place="end"]:not(.lsu-canvas-frame){align-self:flex-end}
 [data-place="stretch"]:not(.lsu-canvas-frame){align-self:stretch}
 [data-clip="hidden"]{overflow:hidden}
-[data-clip="auto"]{overflow:auto}
+[data-clip="auto"]{overflow:auto;min-height:0}
+.lsu-col[data-clip="auto"]{flex:1 1 auto;overflow:auto}
 .lsu-text{white-space:pre-wrap;word-break:break-word}
 .lsu-btn{min-height:${tap}px;font:inherit;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 :where(.lsu-btn){padding:6px 10px;border:1px solid rgba(255,255,255,.18);border-radius:7px;background:transparent;color:inherit}

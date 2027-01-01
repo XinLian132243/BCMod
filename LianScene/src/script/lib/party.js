@@ -512,6 +512,13 @@ const Party = (function () {
             endTurn(game);
             return true;
         },
+        backLobby() {
+            if (!amHost()) return false;
+            const game = Store.mine(hostKey());
+            if (!game || game.s === "l") return false;
+            backLobby();
+            return true;
+        },
         hostState() {
             return amHost() ? Store.mine(hostKey()) : host();
         },

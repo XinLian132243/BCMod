@@ -63,7 +63,7 @@ import { sceneModeOf } from "./modes";
 import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, writeTime } from "./shaderPlate";
 import { BACKDROP_FRAGMENT, BASE_CAMERA_FAR, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, cameraFarFor, cameraNearFor, cameraScaleOf, farBackdrop, filmBounds, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, referenceCamera, referencePose, syncBackdrop, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
 import { PORTRAIT_CANVAS_H, PORTRAIT_CANVAS_W, portraitWorldSize } from "./portraitDraw";
-import { LEASH_RANGE, clampToLeash, leashRangeOf } from "../sync/leash";
+import { LEASH_RANGE, clampToLeash } from "../sync/leash";
 import { clampFarDistance, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isEntityKind, isLockedBackdrop, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam, type Vec3 } from "../types";
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
@@ -71,6 +71,11 @@ const GROUND_Y = 0.02;
 export const WALK_SPEED = 2;
 /** 拘束缓慢时的步行速度，米/秒。 */
 export const SLOW_WALK_SPEED = 0.5;
+
+/** 自己走路受拘束倍率影响。移动TA 等外来指令按最高步行速度。 */
+export function localWalkSpeed(walkScale: number, maxSpeed: boolean): number {
+    return maxSpeed ? WALK_SPEED : WALK_SPEED * walkScale;
+}
 /** 固定视角从开口一侧看向远处墙面。朝向锁住，只在左右轻轻跟着人。 */
 const FIXED_YAW = 0;
 
@@ -356,8 +361,10 @@ export class SceneWorld {
 
     local: ScenePose = { x: 0, y: 0, z: FLOOR_D / 2 - 0.6, yaw: Math.PI };
     localGoal: ScenePose | null = null;
-    /** 走路速度倍率。房间按拘束限制时，缓慢状态下减半。 */
+    /** 走路速度倍率。房间按拘束限制时，缓慢状态下降到 0.5 m/s。 */
     walkScale = 1;
+    /** 移动TA 等外来走路指令不受拘束减速，按最高速度走。 */
+    walkMaxSpeed = false;
     /** 牵着自己的人的落脚点。有值时自己走不出牵引距离。 */
     leashAnchor: { x: number; z: number } | null = null;
     /** 正在给自己牵着的人挑落点时，圈心是自己。 */
@@ -1533,9 +1540,9 @@ export class SceneWorld {
             if (dist < 0.03) {
                 this.local.x = end.x;
                 this.local.z = end.z;
-                this.localGoal = null;
+                this.stopWalk();
             } else {
-                const step = Math.min(dist, WALK_SPEED * this.walkScale * dt);
+                const step = Math.min(dist, localWalkSpeed(this.walkScale, this.walkMaxSpeed) * dt);
                 this.local.x += (dx / dist) * step;
                 this.local.z += (dz / dist) * step;
                 this.local.yaw = Math.atan2(dx, dz);
@@ -2227,9 +2234,20 @@ export class SceneWorld {
         };
     }
 
+    /** 让自己走向落点。maxSpeed 为真时按最高步行速度，不受拘束减速。 */
+    walkToward(x: number, z: number, maxSpeed = false): void {
+        this.localGoal = { x, y: 0, z, yaw: this.local.yaw };
+        this.walkMaxSpeed = maxSpeed;
+    }
+
+    stopWalk(): void {
+        this.localGoal = null;
+        this.walkMaxSpeed = false;
+    }
+
     /** 被牵引时，落点和当前位置都收进牵引圈。超出时自己走回圈边。 */
     private holdLeash(): void {
-        this.leashRange = leashRangeOf(this.bodyHeight());
+        this.leashRange = LEASH_RANGE;
         const hold = this.leashAnchor;
         if (!hold) return;
         if (this.localGoal) {
@@ -2239,8 +2257,9 @@ export class SceneWorld {
         }
         const away = Math.hypot(this.local.x - hold.x, this.local.z - hold.z);
         if (away > this.leashRange + 0.02) {
+            const keepMax = this.walkMaxSpeed && this.localGoal != null;
             const spot = clampToLeash(this.local, hold, this.leashRange);
-            this.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.local.yaw };
+            this.walkToward(spot.x, spot.z, keepMax);
         }
     }
 

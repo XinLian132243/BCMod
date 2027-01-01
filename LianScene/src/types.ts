@@ -352,8 +352,8 @@ export interface RoomBook {
     shareRevoked?: ShareRevoke[];
     /**
      * 按拘束状态限制走动。缺省不限制。
-     * 开了之后：缓慢时降为 0.5 m/s，完全不能走时右键走不动。
-     * 别人「移动TA」仍然有效，拖拽也照旧。
+     * 开了之后：缓慢时自己走降为 0.5 m/s，完全不能走时右键走不动。
+     * 别人「移动TA」按最高速度，拖拽也照旧。
      */
     bindMove?: boolean;
 }

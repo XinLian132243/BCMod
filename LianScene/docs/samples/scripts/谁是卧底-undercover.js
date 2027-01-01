@@ -37,6 +37,14 @@ function onMessage(member, params) {
         LSPlayer.setLocal("ucWord", String(params.w || ""));
         return;
     }
+    if (params.k === "ucEnd") {
+        Flow.holdEnd(params);
+        return;
+    }
+    if (params.k === "ucUnready") {
+        Party.patch({ rd: 0 });
+        return;
+    }
     if (!Party.view().amHost) return;
     if (params.k === "ucSay") Flow.takeSay(member, params.t);
     if (params.k === "ucVote") Flow.takeVote(member, Number(params.v) || 0);
@@ -51,14 +59,20 @@ function onUi(id, value) {
     }
     if (id === "enter") return Party.join();
     if (id === "sit") return Ui.sitOut();
-    if (id === "ready") return Party.ready();
+    if (id === "ready") {
+        const view = Party.view();
+        const on = Ui.readyOn(view) ? 0 : 1;
+        LSPlayer.setLocal("ucReadyPend", on);
+        if (Ui.holdingEnd()) return;
+        return Party.ready();
+    }
     if (id === "draft") return LSPlayer.setLocal("ucDraft", String(value || ""));
     if (id === "guessText") return LSPlayer.setLocal("ucGuessDraft", String(value || ""));
     if (id === "send") return Say.submit();
-    if (id === "skip") return Say.skip();
     if (id === "guess") return Say.guess();
     if (id === "blank") return Ui.toggleBlank();
     if (id === "guessRule") return Ui.toggleGuess();
+    if (id === "lobby") return Flow.askLobby();
     if (typeof id === "string" && id.indexOf("vt") === 0) Say.vote(Number(id.slice(2)) || 0);
 }
 
@@ -69,7 +83,8 @@ const Content = {
     maxPlay: 20,
     minPlay: 3,
     sayMax: 80,
-    logMax: 10,
+    logMax: 20,
+    revMax: 16,
     seatMax: 20,
     descMs() { return Math.max(10, Math.min(120, Number(describeSeconds) || 30)) * 1000; },
     voteMs() { return Math.max(10, Math.min(120, Number(voteSeconds) || 30)) * 1000; },
@@ -228,7 +243,7 @@ const Flow = {
             ph: "deal",
             ms: 0,
             x: {
-                od: order, si: 0, sp: 0, sent: [], said: [],
+                od: order, si: 0, sp: 0, sent: [], said: [], hist: "",
                 out: [], vt: {}, pk: null, rd: 1,
                 win: "", dead: 0, idle: {},
                 rb: tally.b.on ? 1 : 0, rg: tally.b.on && tally.g.on ? 1 : 0,
@@ -282,10 +297,14 @@ const Flow = {
         const box = this.x(game);
         if (box.sp !== member || this.dead(member, game)) return;
         const said = Array.isArray(box.said) ? box.said.slice() : [];
-        said.push(Room.nameOf(member) + "：" + String(text || "").slice(0, Content.sayMax));
+        const line = String(text || "").slice(0, Content.sayMax);
+        said.push(Room.nameOf(member) + "：" + line);
         while (said.length > Content.logMax * 2) said.shift();
+        let hist = String(box.hist || "");
+        hist += (hist ? "\n" : "") + member + "\t" + line;
+        if (hist.length > 3600) hist = hist.slice(hist.length - 3600);
         const idle = this.clearIdle(box, member);
-        this.nextSpeaker(game, { said: said, idle: idle });
+        this.nextSpeaker(game, { said: said, hist: hist, idle: idle });
     },
     // 说完一位换下一位，出局的人跳过，都说完就进投票。
     nextSpeaker(game, fields) {
@@ -403,17 +422,21 @@ const Flow = {
             pk: null,
         });
     },
-    // 终局：公开身份和词，展示若干秒后回大厅。
+    // 终局：公开身份和词。公共局面随后回到大厅，界面仍停在结算，等人本地点切换。
     finish(game, side, note) {
         const box = this.x(game);
         const tag = side === "s" ? "卧底获胜" : (side === "b" ? "白板获胜" : "平民获胜");
         Room.say(title + "：" + tag + "。" + (note || ""));
         const pair = this.pair();
-        Room.say(title + "：平民词「" + (pair.c || "") + "」，卧底词「" + (pair.s || "") + "」");
+        const civ = String(pair.c || "");
+        const spy = String(pair.s || "");
+        Room.say(title + "：平民词「" + civ + "」，卧底词「" + spy + "」");
         // 到这一步才把身份和词写进公开数据，供结束画面对照。
-        this.phase(game, "o", Content.showMs(), {
+        this.phase(game, "o", 0, {
             win: side, note: note || "",
-            rl: this.roles(), cw: pair.c, sw: pair.s,
+            rl: this.roles(), cw: civ, sw: spy,
+            rs: "平民词：" + civ + "　卧底词：" + spy,
+            hist: String(box.hist || ""),
         });
     },
     // 连续两次没动作就记为托管：描述自动跳过、投票自动弃票，免得卡死整桌。
@@ -443,14 +466,78 @@ const Flow = {
             Vote.settle(game);
             return null;
         }
+        if (game.ph === "t") {
+            this.applyReveal(game);
+            return null;
+        }
         if (game.ph === "g") {
             Room.say(title + "：白板没在时限内猜词");
             this.phase(game, "v", 0, {});
             this.judge(this.host() || game);
             return null;
         }
-        if (game.ph === "o") return "backLobby";
+        if (game.ph === "o") return null;
         return null;
+    },
+    // 唱票后先停一会儿，让大家看清票型和谁出局。
+    openReveal(game, fields) {
+        const next = { rs: "", nx: "peace", dead: 0 };
+        for (const k in (fields || {})) next[k] = fields[k];
+        if (next.rs) Room.say(title + "：" + next.rs);
+        this.phase(game, "t", Content.showMs(), next);
+    },
+    applyReveal(game) {
+        const box = this.x(game);
+        if (box.nx === "out" && box.dead) return this.eliminate(game, box.dead);
+        if (box.nx === "pk") {
+            Room.say(title + "：平票，" + this.names(box.pk || []) + " 进入附加投票");
+            this.phase(game, "v", Content.voteMs(), { vt: {}, pk: (box.pk || []).slice(), rs: "", nx: "", dead: 0 });
+            return;
+        }
+        this.nextRound(game, box.rs || "本轮无人出局");
+    },
+    // 只改自己的画面。公共局面此时已经是大厅。
+    askLobby() {
+        if (!Ui.holdingEnd() && Party.view().phase !== "o") return;
+        LSPlayer.setLocal("ucHoldOff", 1);
+        LSPlayer.deleteLocal("ucEnd");
+        LSPlayer.deleteLocal("ucReadyPend");
+        Party.patch({ rd: 0 });
+    },
+    holdEnd(pack) {
+        if (!pack || LSPlayer.getLocal("ucHoldOff")) return;
+        LSPlayer.setLocal("ucEnd", {
+            cw: pack.cw || "",
+            sw: pack.sw || "",
+            rl: pack.rl || {},
+            rs: pack.rs || "",
+            win: pack.win || "",
+            out: pack.out || [],
+            p: pack.p || [],
+            rd: pack.rd || 1,
+            hist: pack.hist || "",
+        });
+    },
+    // 结算写进各人本机后，公共局面立刻回大厅。界面仍由本地点击切换。
+    openPublicLobby(game) {
+        const box = this.x(game);
+        const pack = {
+            k: "ucEnd",
+            cw: box.cw || "",
+            sw: box.sw || "",
+            rl: box.rl || {},
+            rs: box.rs || "",
+            win: box.win || "",
+            out: box.out || [],
+            p: (game.p || []).slice(),
+            rd: box.rd || 1,
+            hist: box.hist || "",
+        };
+        Room.tellAll(pack);
+        this.holdEnd(pack);
+        Party.backLobby();
+        Party.patch({ rd: 0 });
+        Room.tellAll({ k: "ucUnready" });
     },
     // 清点房规票。大厅里谁都能投，过半才算通过（半数不够，要严格多于一半）。
     // 参数里关掉的选项不参与投票，直接视为关。
@@ -509,6 +596,7 @@ const Flow = {
         // 离房清掉票之后，剩下的人可能已经投齐了，这里补查一次。
         if (game.ph === "v") this.checkVotes();
         if (game.ph === "d" && !this.alive(game).length) this.judge(game);
+        if (game.ph === "o") this.openPublicLobby(game);
     },
 };
 
@@ -539,18 +627,32 @@ const Vote = {
     settle(game) {
         const box = Flow.x(game);
         const got = this.tally(game);
-        if (!got.best) return Flow.nextRound(game, "无人投票，本轮无人出局");
+        const votes = box.vt && typeof box.vt === "object" ? box.vt : {};
+        if (!got.best) {
+            return Flow.openReveal(game, { rs: "无人投票，本轮无人出局", nx: "peace", vt: votes });
+        }
         if (got.tied.length > 1) {
-            if (box.pk) return Flow.nextRound(game, "再次平票，本轮无人出局");
+            if (box.pk) {
+                return Flow.openReveal(game, { rs: "再次平票，本轮无人出局", nx: "peace", vt: votes });
+            }
             // 平票的人数等于存活人数时再投一次也是同样结果，直接跳过 PK。
             if (got.tied.length >= Flow.alive(game).length) {
-                return Flow.nextRound(game, "全场平票，本轮无人出局");
+                return Flow.openReveal(game, { rs: "全场平票，本轮无人出局", nx: "peace", vt: votes });
             }
-            Room.say(title + "：平票，" + Flow.names(got.tied) + " 进入附加投票");
-            Flow.phase(game, "v", Content.voteMs(), { vt: {}, pk: got.tied.slice() });
-            return;
+            return Flow.openReveal(game, {
+                rs: "平票：" + Flow.names(got.tied),
+                nx: "pk",
+                pk: got.tied.slice(),
+                vt: votes,
+            });
         }
-        Flow.eliminate(game, got.tied[0]);
+        const dead = got.tied[0];
+        Flow.openReveal(game, {
+            rs: Room.nameOf(dead) + " 得 " + got.best + " 票，将被投出",
+            nx: "out",
+            dead: dead,
+            vt: votes,
+        });
     },
 };
 
@@ -584,18 +686,15 @@ const Say = {
         if (view.amHost) Flow.takeSay(Room.me(), text);
         else Room.tell(view.host, { k: "ucSay", t: text });
     },
-    // 主动过麦：算一次没动作，连续两次会转托管。
-    skip() {
-        const view = Party.view();
-        const box = view.state || {};
-        if (view.phase !== "d" || box.sp !== Room.me()) return;
-        LSPlayer.deleteLocal("ucNote");
-        if (view.amHost) Flow.takeSay(Room.me(), "");
-        else Room.tell(view.host, { k: "ucSay", t: "" });
-    },
     vote(target) {
         const view = Party.view();
         if (view.phase !== "v" || !target) return;
+        const box = view.state || {};
+        LSPlayer.setLocal("ucVotePend", {
+            t: target,
+            rd: Number(box.rd) || 1,
+            pk: Array.isArray(box.pk) ? 1 : 0,
+        });
         if (view.amHost) Flow.takeVote(Room.me(), target);
         else Room.tell(view.host, { k: "ucVote", v: target });
     },
@@ -634,16 +733,84 @@ const Ui = {
     // 房规每人一票，投给自己的成员记录。开局时过半才生效。
     toggleBlank() {
         const view = Party.view();
-        if (!view.joined || view.stage !== "l") return;
-        Party.patch({ rb: this.myRule(view, "rb") ? 0 : 1 });
+        if (!view.joined || view.stage !== "l" || this.holdingEnd()) return;
+        const next = this.myRule(view, "rb") ? 0 : 1;
+        LSPlayer.setLocal("ucRbPend", next);
+        Party.patch({ rb: next });
     },
     toggleGuess() {
         const view = Party.view();
-        if (!view.joined || view.stage !== "l") return;
-        Party.patch({ rg: this.myRule(view, "rg") ? 0 : 1 });
+        if (!view.joined || view.stage !== "l" || this.holdingEnd()) return;
+        const next = this.myRule(view, "rg") ? 0 : 1;
+        LSPlayer.setLocal("ucRgPend", next);
+        Party.patch({ rg: next });
     },
     myRule(view, name) {
+        const pend = LSPlayer.getLocal(name === "rb" ? "ucRbPend" : "ucRgPend");
+        if (pend === 0 || pend === 1) return pend === 1;
         return Boolean(view.me && view.me[name]);
+    },
+    readyOn(view) {
+        const pend = LSPlayer.getLocal("ucReadyPend");
+        if (pend === 0 || pend === 1) return pend === 1;
+        return Boolean(view.ready);
+    },
+    votedOn(view) {
+        const box = view.state || {};
+        if (box.vt && box.vt[Room.me()]) return true;
+        const pend = LSPlayer.getLocal("ucVotePend");
+        if (!pend || typeof pend !== "object") return false;
+        if (view.phase !== "v") return false;
+        if ((Number(pend.rd) || 1) !== (Number(box.rd) || 1)) return false;
+        const pk = Array.isArray(box.pk) ? 1 : 0;
+        return (Number(pend.pk) || 0) === pk;
+    },
+    holdingEnd() {
+        return Boolean(LSPlayer.getLocal("ucEnd")) && !LSPlayer.getLocal("ucHoldOff");
+    },
+    localLobby(view) {
+        return this.holdingEnd();
+    },
+    asView(view) {
+        if (!this.holdingEnd()) return view;
+        const end = LSPlayer.getLocal("ucEnd") || {};
+        const next = {};
+        for (const k in view) next[k] = view[k];
+        next.stage = "p";
+        next.phase = "o";
+        next.players = Array.isArray(end.p) && end.p.length ? end.p : (view.players || []);
+        next.state = {
+            cw: end.cw || "",
+            sw: end.sw || "",
+            rl: end.rl || {},
+            rs: end.rs || "",
+            win: end.win || "",
+            out: end.out || [],
+            rd: end.rd || 1,
+            hist: end.hist || "",
+        };
+        return next;
+    },
+    clearPend(view) {
+        if (view.stage === "p" && view.phase !== "o") {
+            LSPlayer.deleteLocal("ucEnd");
+            LSPlayer.deleteLocal("ucHoldOff");
+        }
+        if (view.stage === "l" && !this.holdingEnd()) {
+            LSPlayer.deleteLocal("ucBackPend");
+        }
+        if (view.phase !== "v") LSPlayer.deleteLocal("ucVotePend");
+        const box = view.state || {};
+        if (box.vt && box.vt[Room.me()]) LSPlayer.deleteLocal("ucVotePend");
+        if (view.stage !== "l" || this.holdingEnd()) {
+            LSPlayer.deleteLocal("ucReadyPend");
+            LSPlayer.deleteLocal("ucRbPend");
+            LSPlayer.deleteLocal("ucRgPend");
+            return;
+        }
+        if (LSPlayer.getLocal("ucReadyPend") === (view.ready ? 1 : 0)) LSPlayer.deleteLocal("ucReadyPend");
+        if (view.me && LSPlayer.getLocal("ucRbPend") === (view.me.rb ? 1 : 0)) LSPlayer.deleteLocal("ucRbPend");
+        if (view.me && LSPlayer.getLocal("ucRgPend") === (view.me.rg ? 1 : 0)) LSPlayer.deleteLocal("ucRgPend");
     },
     // 开局后看局面里锁定的房规；大厅里看实时票数。
     rules(view) {
@@ -662,9 +829,29 @@ const Ui = {
         LSPlayer.deleteLocal("ucDraft");
         LSPlayer.deleteLocal("ucGuessDraft");
         LSPlayer.deleteLocal("ucNote");
+        LSPlayer.deleteLocal("ucVotePend");
+        LSPlayer.deleteLocal("ucReadyPend");
+        LSPlayer.deleteLocal("ucRbPend");
+        LSPlayer.deleteLocal("ucRgPend");
+        LSPlayer.deleteLocal("ucBackPend");
+        LSPlayer.deleteLocal("ucEnd");
+        LSPlayer.deleteLocal("ucHoldOff");
     },
     tree() {
-        const view = Party.view();
+        const raw = Party.view();
+        if (raw.phase === "o") Flow.holdEnd({
+            cw: (raw.state || {}).cw,
+            sw: (raw.state || {}).sw,
+            rl: (raw.state || {}).rl,
+            rs: (raw.state || {}).rs,
+            win: (raw.state || {}).win,
+            out: (raw.state || {}).out,
+            p: raw.players,
+            rd: (raw.state || {}).rd,
+            hist: (raw.state || {}).hist,
+        });
+        this.clearPend(raw);
+        const view = this.asView(raw);
         return {
             type: "panel",
             key: Content.ui,
@@ -691,7 +878,7 @@ const Ui = {
             text: "还没有人加入",
             hidden: list.length > 0,
         });
-        return { type: "col", gap: 4, clip: "auto", children: rows };
+        return { type: "col", gap: 4, clip: "auto", grow: 1, children: rows };
     },
     seat(view, index) {
         const box = view.state || {};
@@ -715,7 +902,7 @@ const Ui = {
             return name + " · " + (data && data.rd ? "已准备" : "未准备");
         }
         if (view.phase === "o") {
-            const role = (box.rl || {})[member] || "";
+            const role = (box.rl || {})[member] || (box.rl || {})[String(member)] || "";
             const tag = role === "spy" ? "卧底" : (role === "blank" ? "白板" : "平民");
             return name + " · " + tag + (gone ? " · 出局" : "");
         }
@@ -723,6 +910,13 @@ const Ui = {
         if (view.phase === "v") {
             const voted = box.vt && box.vt[member] ? "已投" : "未投";
             return name + " · " + voted;
+        }
+        if (view.phase === "t") {
+            let n = 0;
+            for (const who in (box.vt || {})) {
+                if (Number(box.vt[who]) === member) n += 1;
+            }
+            return name + " · " + n + "票";
         }
         const idle = Number((box.idle || {})[member]) || 0;
         const mark = member === box.sp ? "▶ " : ((box.said || []).some(function (line) {
@@ -732,8 +926,8 @@ const Ui = {
     },
     main(view) {
         return { type: "col", gap: 8, grow: 1, children: [
-            this.status(view), this.word(view), this.log(view),
-            this.acts(view), this.note(view),
+            this.status(view), this.word(view), this.log(view), this.review(view),
+            this.acts(view), this.note(view), this.leaveRow(view),
         ] };
     },
     status(view) {
@@ -743,7 +937,7 @@ const Ui = {
             return { type: "text", id: "status", text: "大厅 · 准备后开始，人数至少 " + Content.minPlay, color: "#d8d2c6" };
         }
         const names = {
-            deal: "发词中", d: "描述中", v: "投票中", g: "白板猜词", o: "本局结束",
+            deal: "发词中", d: "描述中", v: "投票中", t: "公布投票", g: "白板猜词", o: "本局结束",
         };
         let text = "第 " + (Number(box.rd) || 1) + " 轮 · " + (names[view.phase] || "进行中");
         if (view.phase === "d" && box.sp) text += " · " + Room.nameOf(box.sp);
@@ -758,11 +952,15 @@ const Ui = {
         let text = "";
         if (role === "blank") text = "你是白板";
         else if (mine) text = mine;
+        if (view.phase === "o") {
+            const box = view.state || {};
+            text = "平民词：" + (box.cw || "") + "\n卧底词：" + (box.sw || "");
+        }
         return {
             type: "text",
             id: "word",
             text: text,
-            fontSize: 32,
+            fontSize: view.phase === "o" ? 24 : 32,
             align: "center",
             color: role === "blank" ? "#7ee0d6" : "#e7b15a",
             hidden: !text || view.stage === "l",
@@ -783,47 +981,128 @@ const Ui = {
                 hidden: !line,
             });
         }
-        return { type: "col", gap: 2, grow: 1, clip: "auto", children: rows, hidden: view.stage === "l" };
+        return { type: "col", gap: 2, grow: 1, clip: "auto", high: 180, children: rows, hidden: view.stage === "l" || view.phase === "o" };
+    },
+    // 结算时回顾整局发言。人名后面补上身份和词语，方便对照谁说了什么。
+    review(view) {
+        const box = view.state || {};
+        const lines = String(box.hist || "").split("\n").filter(function (line) { return Boolean(line); });
+        const rows = [{ type: "text", id: "revTip", text: "对话回顾", color: "#9a958c", hidden: view.phase !== "o" }];
+        for (let i = 0; i < Content.revMax; i++) {
+            const line = lines[lines.length - Content.revMax + i];
+            rows.push({
+                type: "text",
+                id: "rev" + i,
+                text: line ? this.reviewText(line, box) : "",
+                color: "#d8d2c6",
+                hidden: view.phase !== "o" || !line,
+            });
+        }
+        return { type: "col", gap: 2, grow: 1, clip: "auto", high: 180, children: rows, hidden: view.phase !== "o" };
+    },
+    reviewText(line, box) {
+        const tab = String(line).indexOf("\t");
+        const member = tab >= 0 ? Number(line.slice(0, tab)) || 0 : 0;
+        const text = tab >= 0 ? line.slice(tab + 1) : String(line);
+        const role = member ? String((box.rl || {})[member] || (box.rl || {})[String(member)] || "") : "";
+        const tag = role === "spy" ? "卧底" : (role === "blank" ? "白板" : "平民");
+        const word = role === "spy" ? String(box.sw || "") : (role === "blank" ? "" : String(box.cw || ""));
+        const who = (member ? Room.nameOf(member) : "") + "（" + tag + (word ? " " + word : "") + "）";
+        return who + "：" + text;
     },
     // 各阶段的控件全部预先建好，只用 hidden 切换。
     // 增删节点会让宿主重建整个窗口的控件，输入框焦点会丢。
     acts(view) {
         return { type: "col", gap: 6, children: [
-            this.lobbyRow(view), this.ruleRow(view), this.sayRow(view),
+            this.taskLine(view), this.resultLine(view), this.lobbyRow(view), this.ruleBlock(view), this.sayRow(view),
             this.voteRow(view), this.guessRow(view),
         ] };
     },
+    // 输入框和投票按钮上方写明这一步该做什么，避免对着空框不知道点哪里。
+    taskLine(view) {
+        const text = this.taskText(view);
+        return { type: "text", id: "task", text: text, color: "#e7b15a", hidden: !text };
+    },
+    taskText(view) {
+        const box = view.state || {};
+        const me = Room.me();
+        let text = "";
+        if (!view.joined) text = "观战中。加入后才能发言和投票";
+        else if (view.stage === "l") {
+            text = this.readyOn(view) ? "已准备。等人齐后开始，也可给房规投票" : "点准备开始。也可给下面的房规投票";
+        } else if (view.phase === "deal") text = "正在发词，请稍候";
+        else if ((box.out || []).indexOf(me) >= 0 && view.phase !== "g" && view.phase !== "o") {
+            text = "你已出局，继续观察其他人";
+        } else if (view.phase === "d") {
+            if (box.sp === me) text = "轮到你描述。不能直接说出自己的词";
+            else if (this.notYet(view)) text = "观察其他发言。还没轮到你，可以先打草稿";
+            else text = "观察其他发言";
+        } else if (view.phase === "v") {
+            if (this.votedOn(view)) text = "已投票，等待其他人";
+            else if (Array.isArray(box.pk) && box.pk.length) text = "平票。从这几人里选出一名投出";
+            else text = "选出一名玩家作为卧底投出";
+        } else if (view.phase === "t") text = "查看本轮投票结果";
+        else if (view.phase === "o") text = "本局结束。点回到大厅重新准备";
+        else if (view.phase === "g") {
+            if (box.dead === me) text = "你是白板。猜中平民词可以翻盘";
+            else text = "白板正在猜词，请等待";
+        }
+        return this.withClock(view, text);
+    },
+    // 等当前玩家操作时，短句后面跟上剩余秒数。
+    withClock(view, text) {
+        if (!text) return "";
+        if (view.phase !== "d" && view.phase !== "v" && view.phase !== "g" && view.phase !== "t") return text;
+        const secs = Math.ceil((view.left || 0) / 1000);
+        if (secs <= 0) return text;
+        return text + "（" + secs + "秒）";
+    },
+    resultLine(view) {
+        const box = view.state || {};
+        const text = view.phase === "t" ? String(box.rs || "") : "";
+        return { type: "text", id: "result", text: text, color: "#e7b15a", hidden: !text };
+    },
     lobbyRow(view) {
         const seated = view.joined;
-        return { type: "row", gap: 6, wrap: true, children: [
+        return { type: "row", gap: 6, wrap: true, hidden: view.stage !== "l" && seated, children: [
             { type: "button", id: "enter", label: "加入", hidden: seated },
-            { type: "button", id: "ready", label: view.ready ? "取消准备" : "准备", hidden: !seated || view.stage !== "l" },
-            { type: "button", id: "sit", label: "离开", hidden: !seated },
+            { type: "button", id: "ready", label: this.readyOn(view) ? "取消准备" : "准备", hidden: !seated || view.stage !== "l" },
         ] };
     },
-    // 房规单独一行，和加入、准备这些操作分开。大厅里每人一票，过半才开。
-    ruleRow(view) {
+    // 离开单独放右下角，避免和发言、投票按钮挤在一起误触。
+    leaveRow(view) {
+        return { type: "row", gap: 6, pack: "end", children: [
+            { type: "button", id: "lobby", label: "回到大厅", hidden: view.phase !== "o" },
+            { type: "button", id: "sit", label: "离开", hidden: !view.joined },
+        ] };
+    },
+    // 房规分行写：名称：说明，右边是投票按钮。
+    ruleBlock(view) {
         const tally = Flow.countRules(view);
         const seated = Boolean(view.joined) && view.stage === "l";
         const mineB = this.myRule(view, "rb");
         const mineG = this.myRule(view, "rg");
         const total = tally.total || 0;
-        return { type: "row", gap: 6, wrap: true, hidden: view.stage !== "l", children: [
-            { type: "text", id: "ruleTip", text: "房规投票 · 过半生效", color: "#9a958c" },
-            {
-                type: "button",
-                id: "blank",
-                label: (mineB ? "白板 已投 " : "白板 ") + tally.b.yes + "/" + total,
-                disabled: !seated || !blankOn,
-                hidden: !blankOn,
-            },
-            {
-                type: "button",
-                id: "guessRule",
-                label: (mineG ? "翻盘 已投 " : "翻盘 ") + tally.g.yes + "/" + total,
-                disabled: !seated || !guessOn,
-                hidden: !guessOn,
-            },
+        return { type: "col", gap: 4, hidden: view.stage !== "l", children: [
+            { type: "text", id: "ruleTip", text: "房规投票", color: "#9a958c" },
+            { type: "row", gap: 6, wrap: true, hidden: !blankOn, children: [
+                { type: "text", id: "ruleBlank", text: "白板：加入一名没有词的玩家", color: "#d8d2c6", grow: 1 },
+                {
+                    type: "button",
+                    id: "blank",
+                    label: (mineB ? "已投 " : "投票 ") + tally.b.yes + "/" + total,
+                    disabled: !seated || !blankOn,
+                },
+            ] },
+            { type: "row", gap: 6, wrap: true, hidden: !guessOn, children: [
+                { type: "text", id: "ruleGuess", text: "翻盘：白板出局后可猜平民词", color: "#d8d2c6", grow: 1 },
+                {
+                    type: "button",
+                    id: "guessRule",
+                    label: (mineG ? "已投 " : "投票 ") + tally.g.yes + "/" + total,
+                    disabled: !seated || !guessOn,
+                },
+            ] },
         ] };
     },
     // 还没轮到的人也能先打草稿，只是发送按钮灰着。
@@ -842,7 +1121,6 @@ const Ui = {
                 disabled: !turn && !waiting,
             },
             { type: "button", id: "send", label: turn ? "发言" : "暂未轮到", disabled: !turn, hidden: !turn && !waiting },
-            { type: "button", id: "skip", label: "过麦", hidden: !turn },
         ] };
     },
     // 这一轮还没发言、也没出局，就算在等着说。
@@ -860,7 +1138,7 @@ const Ui = {
         const box = view.state || {};
         const players = view.players || [];
         const gone = box.out || [];
-        const voted = Boolean(box.vt && box.vt[Room.me()]);
+        const voted = this.votedOn(view);
         const pk = Array.isArray(box.pk) ? box.pk : null;
         const kids = [];
         for (let i = 0; i < Content.seatMax; i++) {
@@ -870,7 +1148,8 @@ const Ui = {
                 && (!pk || pk.indexOf(member) >= 0);
             kids.push({
                 type: "button",
-                id: "vt" + i,
+                // 按钮 id 必须带会员号。点击时按会员号投票，不能用座位序号。
+                id: member ? "vt" + member : "vh" + i,
                 label: member ? Room.nameOf(member) : "",
                 hidden: !ok,
                 disabled: voted || Flow.dead(Room.me(), { x: box }),

@@ -60,12 +60,12 @@ export function createRunHost(
         characterData: (member, key) => characterData(member, key),
         walkTo: (x, z) => {
             if (!Number.isFinite(x) || !Number.isFinite(z)) return;
-            bag.world.localGoal = { x, y: 0, z, yaw: bag.world.local.yaw };
+            bag.world.walkToward(x, z);
         },
         setPose: (x, z, yaw) => {
             if (!Number.isFinite(x) || !Number.isFinite(z)) return;
             bag.world.local = { x, y: 0, z, yaw: Number.isFinite(yaw) ? yaw : bag.world.local.yaw };
-            bag.world.localGoal = null;
+            bag.world.stopWalk();
         },
         toast: (text) => bag.toast(text),
         showUi: (tree) => {

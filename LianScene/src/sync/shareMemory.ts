@@ -1,5 +1,5 @@
 import type { CharacterLianScene } from "../types";
-import { readLianScene } from "./characterMap";
+import { readLianScene, readShareHash } from "./characterMap";
 import { clearExitNote, exitWasGone } from "./exitReason";
 import { cloneShareBag, emptyShareBag, type ShareBag } from "./shareBag";
 import { clearShareUnpackCache, readShareBag, shareBagReady } from "./shareWire";
@@ -99,9 +99,9 @@ export function shareMemoryStamp(): string {
     return [...held, ...ChatRoomCharacter.map((character) => {
         const member = character.MemberNumber ?? 0;
         const map = character.IsPlayer() ? Player.MapData : character.MapData;
-        const scene = readLianScene(map);
-        const hash = scene?.hash?.trim() ?? "";
+        const hash = readShareHash(map);
         if (hash) return `${member}:${hash}`;
+        const scene = readLianScene(map);
         if (!scene) return `${member}:`;
         return `${member}:raw:${scene.pack ?? ""}:${JSON.stringify(scene.assets ?? [])}:${JSON.stringify(scene.share ?? [])}`;
     }).sort()].join(",");

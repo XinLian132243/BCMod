@@ -50,10 +50,11 @@ export interface DockState {
 }
 
 const DOCK_STYLE = `
-.lse-dock{position:fixed;z-index:35;display:flex;flex-direction:row;align-items:center;gap:6px;color:#ece8e1;font:13px/1.4 "Segoe UI",sans-serif}
+.lse-dock{position:fixed;z-index:35;display:flex;flex-direction:row;align-items:flex-start;gap:6px;color:#ece8e1;font:13px/1.4 "Segoe UI",sans-serif}
 .lse-dock *{box-sizing:border-box}
 .lse-rail{position:relative;display:flex;flex-direction:column;align-items:flex-end}
-.lse-handle{position:relative;width:14px;height:32px;padding:0;border:1px solid rgba(255,255,255,.16);border-right:0;border-radius:7px 0 0 7px;background:rgba(22,22,26,.92);display:grid;place-items:center;cursor:pointer}
+.lse-handle{position:relative;width:14px;height:32px;padding:0;border:1px solid rgba(255,255,255,.16);border-right:0;border-radius:7px 0 0 7px;background:rgba(22,22,26,.92);display:grid;place-items:center;cursor:grab;touch-action:none}
+.lse-handle.drag{cursor:grabbing}
 .lse-handle:hover{background:#2a2a31}
 .lse-handle.on{background:#7ee0d6;border-color:transparent}
 .lse-handle.swap{background:rgba(126,224,214,.32);border-color:#7ee0d6}
@@ -113,6 +114,45 @@ const ICON_CLASSIC = icon(`<path d="M5 7h14M5 12h14M5 17h14"/>`);
 const ICON_EDIT = icon(`<path d="M4 20h4l11-11-4-4L4 16v4z"/><path d="M13 7l4 4"/>`);
 const ICON_HANDLE = `<svg viewBox="0 0 12 16" aria-hidden="true"><path d="M9.2 2.4 2.8 8l6.4 5.6z"/></svg>`;
 
+export const DOCK_HANDLE_KEY = "LianScene.dockHandleY";
+export const DOCK_HANDLE_H = 32;
+const DRAG_THRESHOLD = 4;
+
+/** 把手中心限制在 Canvas 高度内。 */
+export function clampHandleCenter(centerY: number, canvasTop: number, canvasH: number, handleH = DOCK_HANDLE_H): number {
+    if (!(canvasH > 0)) return canvasTop;
+    const half = Math.min(handleH, canvasH) / 2;
+    return Math.min(canvasTop + canvasH - half, Math.max(canvasTop + half, centerY));
+}
+
+/** 弹列表跟着把手，超出 Canvas 高度时贴边。 */
+export function clampSheetTop(handleCenter: number, sheetH: number, canvasTop: number, canvasH: number): number {
+    if (!(canvasH > 0) || !(sheetH > 0)) return canvasTop;
+    if (sheetH >= canvasH) return canvasTop;
+    const top = handleCenter - sheetH / 2;
+    return Math.min(canvasTop + canvasH - sheetH, Math.max(canvasTop, top));
+}
+
+function readDockHandleY(): number | null {
+    try {
+        const raw = globalThis.localStorage?.getItem(DOCK_HANDLE_KEY);
+        if (raw == null || raw === "") return null;
+        const value = Number(raw);
+        if (!Number.isFinite(value)) return null;
+        return Math.min(1, Math.max(0, value));
+    } catch {
+        return null;
+    }
+}
+
+function writeDockHandleY(ratio: number): void {
+    try {
+        globalThis.localStorage?.setItem(DOCK_HANDLE_KEY, String(Math.min(1, Math.max(0, ratio))));
+    } catch {
+        /* 隐私模式写不进去时，本次会话仍可拖动。 */
+    }
+}
+
 export class PlayDock {
     readonly root = document.createElement("div");
     private readonly sheet = document.createElement("div");
@@ -146,6 +186,10 @@ export class PlayDock {
     private dockRight = "";
     private dockTop = "";
     private dockMaxH = "";
+    private dockSheetShift = "";
+    private lastRect: DOMRect | null = null;
+    private handleRatio = readDockHandleY();
+    private drag: { id: number; startY: number; startCenter: number; moved: boolean } | null = null;
 
     constructor(private readonly actions: DockActions) {
         ensureDockStyle();
@@ -170,10 +214,7 @@ export class PlayDock {
         this.back.className = "lse-act";
         this.edit.type = "button";
         this.edit.className = "lse-act";
-        this.press(this.handle, () => {
-            if (this.lineup) this.actions.sceneButton();
-            else this.setOpen(!this.open);
-        });
+        this.bindHandle();
         this.press(this.back, () => this.actions.sceneButton());
         this.press(this.edit, () => this.actions.toggleEdit());
         this.roster.addEventListener("pointerleave", (event) => {
@@ -238,9 +279,12 @@ export class PlayDock {
 
     place(rect: DOMRect | null): void {
         if (!rect || this.root.style.display === "none") return;
+        this.lastRect = rect;
         const viewRight = rect.left + rect.width / 2;
         const right = `${Math.max(0, Math.round(window.innerWidth - viewRight))}px`;
-        const top = `${Math.round(rect.top + rect.height / 2)}px`;
+        const center = this.handleCenter(rect);
+        const handleTop = Math.round(center - DOCK_HANDLE_H / 2);
+        const top = `${handleTop}px`;
         const maxH = `${Math.round(Math.max(160, rect.height - 24))}px`;
         if (right !== this.dockRight || top !== this.dockTop) {
             this.dockRight = right;
@@ -249,12 +293,13 @@ export class PlayDock {
             this.root.style.top = top;
             this.root.style.left = "auto";
             this.root.style.bottom = "auto";
-            this.root.style.transform = "translateY(-50%)";
+            this.root.style.transform = "none";
         }
         if (maxH !== this.dockMaxH) {
             this.dockMaxH = maxH;
             this.sheet.style.maxHeight = maxH;
         }
+        this.placeSheet(center, handleTop, rect);
     }
 
     syncPeople(people: DockPerson[], whisper: number): void {
@@ -520,6 +565,7 @@ export class PlayDock {
             this.actions.focusShare(null, null);
         }
         this.paintOpen();
+        this.place(this.lastRect);
     }
 
     /** 场景里点三角展开名单。原版点三角直接回到扩展场景。 */
@@ -534,6 +580,70 @@ export class PlayDock {
         this.handle.classList.toggle("swap", this.lineup);
         const title = this.lineup ? t("dock.openScene") : this.open ? t("dock.collapse") : t("dock.expand");
         if (this.handle.title !== title) this.handle.title = title;
+    }
+
+    private bindHandle(): void {
+        this.handle.addEventListener("pointerdown", (event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const rect = this.lastRect;
+            const startCenter = rect
+                ? this.handleCenter(rect)
+                : clampHandleCenter(window.innerHeight / 2, 0, window.innerHeight);
+            this.drag = { id: event.pointerId, startY: event.clientY, startCenter, moved: false };
+            this.handle.setPointerCapture(event.pointerId);
+        });
+        this.handle.addEventListener("pointermove", (event) => {
+            if (!this.drag || event.pointerId !== this.drag.id) return;
+            const dy = event.clientY - this.drag.startY;
+            if (!this.drag.moved && Math.abs(dy) < DRAG_THRESHOLD) return;
+            this.drag.moved = true;
+            this.handle.classList.add("drag");
+            const rect = this.lastRect;
+            if (!rect) return;
+            const next = clampHandleCenter(this.drag.startCenter + dy, rect.top, rect.height);
+            this.handleRatio = rect.height > 0 ? (next - rect.top) / rect.height : 0.5;
+            this.place(rect);
+        });
+        const endDrag = (event: PointerEvent) => {
+            if (!this.drag || event.pointerId !== this.drag.id) return;
+            const moved = this.drag.moved;
+            this.drag = null;
+            this.handle.classList.remove("drag");
+            if (moved) {
+                if (this.handleRatio != null) writeDockHandleY(this.handleRatio);
+                return;
+            }
+            if (event.type === "pointercancel") return;
+            if (this.lineup) this.actions.sceneButton();
+            else this.setOpen(!this.open);
+        };
+        this.handle.addEventListener("pointerup", endDrag);
+        this.handle.addEventListener("pointercancel", endDrag);
+    }
+
+    private handleCenter(rect: DOMRect): number {
+        const raw = this.handleRatio == null
+            ? rect.top + rect.height / 2
+            : rect.top + this.handleRatio * rect.height;
+        return clampHandleCenter(raw, rect.top, rect.height);
+    }
+
+    private placeSheet(center: number, handleTop: number, rect: DOMRect): void {
+        if (this.sheet.style.display === "none") {
+            if (this.dockSheetShift !== "") {
+                this.dockSheetShift = "";
+                this.sheet.style.marginTop = "";
+            }
+            return;
+        }
+        const sheetH = this.sheet.offsetHeight;
+        if (sheetH <= 0) return;
+        const shift = `${Math.round(clampSheetTop(center, sheetH, rect.top, rect.height) - handleTop)}px`;
+        if (shift === this.dockSheetShift) return;
+        this.dockSheetShift = shift;
+        this.sheet.style.marginTop = shift;
     }
 
     private paintAct(button: HTMLButtonElement, mark: string, label: string): void {
