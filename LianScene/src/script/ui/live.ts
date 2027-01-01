@@ -12,6 +12,8 @@ export interface LiveWindow {
     order: number;
     dragX: number | null;
     dragY: number | null;
+    sizeW: number | null;
+    sizeH: number | null;
     paintKey: string;
     canvases: Map<string, HTMLCanvasElement>;
 }

@@ -199,7 +199,7 @@ const Ui = {
         return {
             type: "panel",
             key: "ttt",
-            x: 0.05, y: 0.08, w: 0.78, h: 0.78,
+            x: 0.05, y: 0.08, w: 0.5, h: 0.78,
             title: title,
             children: [
                 { type: "grid", tracks: "176px minmax(0,1fr)", gap: 12, grow: 1, children: [

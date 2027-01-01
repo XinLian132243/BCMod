@@ -44,8 +44,10 @@ export function ensureStyle(): void {
 .lsu-head:active{cursor:grabbing}
 .lsu-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650}
 .lsu-x{width:${tap}px;height:${tap}px;border:1px solid rgba(255,255,255,.18);border-radius:7px;background:transparent;color:inherit;font:18px/1 inherit;cursor:pointer}
+.lsu-resize{position:absolute;right:0;bottom:0;width:${coarse ? 28 : 16}px;height:${coarse ? 28 : 16}px;cursor:nwse-resize;z-index:4;touch-action:none}
+.lsu-resize::after{content:"";position:absolute;right:4px;bottom:4px;width:8px;height:8px;border-right:2px solid rgba(255,255,255,.38);border-bottom:2px solid rgba(255,255,255,.38)}
 .lsu-body{position:relative;flex:1;min-height:0;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
-.lsu-row{display:flex;flex-direction:row;flex-wrap:nowrap;align-items:stretch;gap:8px;min-width:0;min-height:0}
+.lsu-row{display:flex;flex-direction:row;flex-wrap:nowrap;align-items:stretch;gap:8px;min-width:0;min-height:min-content;flex-shrink:0}
 .lsu-col{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;flex:1}
 .lsu-grid{display:grid;gap:8px;min-width:0;min-height:0;justify-items:stretch;align-items:stretch}
 .lsu-row[data-wrap="1"],.lsu-col[data-wrap="1"]{flex-wrap:wrap}

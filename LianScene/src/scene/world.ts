@@ -67,6 +67,12 @@ import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, def
 const GROUND_Y = 0.02;
 /** 画布是 1:2，按原样贴会又高又瘦。再放大宽度，接近聊天室里看到的身形。 */
 const CANVAS_UPPER = 700;
+
+/** 原作上方留白。插件改过就跟当时的值，避免取图窗口和实际立绘错位。 */
+function canvasUpper(): number {
+    const upper = (globalThis as { CanvasUpperOverflow?: unknown }).CanvasUpperOverflow;
+    return typeof upper === "number" && Number.isFinite(upper) && upper > 0 ? upper : CANVAS_UPPER;
+}
 /** 固定视角从开口一侧看向远处墙面。朝向锁住，只在左右轻轻跟着人。 */
 const FIXED_YAW = 0;
 
@@ -182,7 +188,7 @@ function paintPortrait(scratch: HTMLCanvasElement, source: HTMLCanvasElement, he
     const ratio = Number.isFinite(heightRatio) && heightRatio > 0 ? heightRatio : 1;
     const srcW = Math.max(1, source.width);
     const srcH = 1000 / ratio;
-    const srcY = CANVAS_UPPER - (Number.isFinite(yOffset) ? yOffset / ratio : 0);
+    const srcY = canvasUpper() - (Number.isFinite(yOffset) ? yOffset / ratio : 0);
     // 人变小时窗口变高，按比例加高贴图，保住人物本身的清晰度。
     const th = Math.min(2048, Math.max(640, Math.round(640 / ratio)));
     const tw = Math.max(1, Math.round(th * srcW / srcH));
@@ -263,7 +269,7 @@ export class SceneWorld {
         this.images.remember(urls.filter((url) => url.trim()).map((url) => ({ url, label: "界面" })));
     }
     private readonly modelStates: ModelState[] = [];
-    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: string; hotspot: ImageHotspot }>();
+    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: string; texSize: string; hotspot: ImageHotspot }>();
     private readonly nodes = new Map<string, Object3D>();
     private readonly surfaces: Object3D[] = [];
     private fallback: Mesh;
@@ -1574,14 +1580,18 @@ export class SceneWorld {
                 shadow.renderOrder = -1;
                 shadow.frustumCulled = false;
                 this.shadows.add(shadow);
-                slot = { mesh, shadow, texture, scratch, updated: 0, crop: "", hotspot: new ImageHotspot() };
+                slot = { mesh, shadow, texture, scratch, updated: 0, crop: "", texSize: `${scratch.width}x${scratch.height}`, hotspot: new ImageHotspot() };
                 this.portraits.set(entry.member, slot);
             }
             // 身高比例、上下偏移、画布尺寸任一变了都要重取（缩放类服饰、加宽画布的插件会改这些）。
-            const crop = `${entry.yOffset}|${ratio}|${entry.canvas.width}x${entry.canvas.height}`;
+            const crop = `${entry.yOffset}|${ratio}|${entry.canvas.width}x${entry.canvas.height}|${canvasUpper()}`;
             if (slot.updated === 0 || entry.dirty || slot.crop !== crop || slot.scratch.width === 0) {
                 paintPortrait(slot.scratch, entry.canvas, ratio, entry.yOffset);
                 slot.crop = crop;
+                // 尺寸变了时 three 不会重新分配显存。描边已经按新尺寸上传，立绘还停在旧图，人就会比描边矮。
+                const texSize = `${slot.scratch.width}x${slot.scratch.height}`;
+                if (slot.texSize !== texSize) slot.texture.dispose();
+                slot.texSize = texSize;
                 slot.texture.needsUpdate = true;
                 slot.updated = now;
                 slot.hotspot.bind(slot.scratch, slot.updated);

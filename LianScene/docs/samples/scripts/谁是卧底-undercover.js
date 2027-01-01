@@ -668,7 +668,7 @@ const Ui = {
         return {
             type: "panel",
             key: Content.ui,
-            x: 0.05, y: 0.06, w: 0.86, h: 0.86,
+            x: 0.05, y: 0.06, w: 0.5, h: 0.86,
             title: title,
             children: [{
                 type: "grid",

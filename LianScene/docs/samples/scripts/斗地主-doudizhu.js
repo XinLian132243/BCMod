@@ -604,7 +604,7 @@ const Ui = {
             type: "panel",
             key: "ddz",
             title: title,
-            x: 0.03, y: 0.04, w: 0.94, h: 0.9,
+            x: 0.03, y: 0.04, w: 0.5, h: 0.9,
             css: CARD_CSS,
             children: [{
                 type: "grid",

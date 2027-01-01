@@ -96,7 +96,8 @@ function frameAvail(frame: HTMLElement): { w: number; h: number } {
         if (!(child instanceof HTMLElement) || child.hidden) continue;
         visible += 1;
         if (child === frame) continue;
-        used += row ? child.offsetWidth : child.offsetHeight;
+        // 换行后的工具条如果被挤矮，offsetHeight 会小于内容高度，画布就会按偏大的剩余空间去铺，底下的按钮叠到下一行。
+        used += row ? Math.max(child.offsetWidth, child.scrollWidth) : Math.max(child.offsetHeight, child.scrollHeight);
     }
     const gaps = Math.max(0, visible - 1) * gap;
     return row

@@ -152,7 +152,8 @@ export function playerPortrait(): HTMLCanvasElement | null {
     const yOffset = 1000 * (1 - ratio) * proportion - modifier * ratio;
     const srcH = Math.min(source.height, Math.max(1, 1000 / ratio));
     const shift = Number.isFinite(yOffset) ? yOffset / ratio : 0;
-    let srcY = CANVAS_UPPER - shift;
+    const upper = typeof CanvasUpperOverflow === "number" && CanvasUpperOverflow > 0 ? CanvasUpperOverflow : CANVAS_UPPER;
+    let srcY = upper - shift;
     if (srcY < 0) srcY = 0;
     if (srcY + srcH > source.height) srcY = Math.max(0, source.height - srcH);
     const canvas = document.createElement("canvas");

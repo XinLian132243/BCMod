@@ -13,6 +13,8 @@ import { forgetRoomBook } from "./sync/roomStore";
 
 declare global {
     function ChatRoomCharacterViewRightClick(event: PointerEvent): void;
+    function ChatRoomDrawArousalScreenFilter(y1: number, h: number, Width: number, ArousalOverride: number, Color?: string, AlphaBonus?: number): void;
+    function ChatRoomDrawVibrationScreenFilter(y1: number, h: number, Width: number, VibratorLower: number, VibratorSides: number): void;
 }
 
 export function install(app: SceneApp, mod: ModSDKModAPI): void {
@@ -50,6 +52,25 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
         }
         app.draw();
     });
+    // 原作按横排人数把兴奋和振动滤镜收成中间一条。固定和自由视角铺满左侧，滤镜也要铺满。
+    if (typeof ChatRoomDrawArousalScreenFilter === "function") {
+        mod.hookFunction("ChatRoomDrawArousalScreenFilter", 5, (args, next) => {
+            if (app.active()) {
+                args[0] = 0;
+                args[1] = 1000;
+            }
+            return next(args);
+        });
+    }
+    if (typeof ChatRoomDrawVibrationScreenFilter === "function") {
+        mod.hookFunction("ChatRoomDrawVibrationScreenFilter", 5, (args, next) => {
+            if (app.active()) {
+                args[0] = 0;
+                args[1] = 1000;
+            }
+            return next(args);
+        });
+    }
     mod.hookFunction("ChatRoomCharacterViewClick", 10, (args, next) => {
         if (app.clickFlat()) return;
         if (!app.active()) return next(args);

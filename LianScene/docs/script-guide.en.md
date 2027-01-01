@@ -205,7 +205,7 @@ See section 6: `sendMessage`, `sendMessageAll`, `sendAction`, `sendActivity`, al
 
 ## 8. UI tree
 
-The root is a `panel` with `key`, `title`, `x`, `y`, `w`, `h` (fractions 0 to 1 of the room view), `css`, `children`.
+The root is a `panel` with `key`, `title`, `x`, `y`, `w`, `h` (fractions 0 to 1 of the room view), `css`, `children`. The bottom-right corner resizes the window. Starting width and height come from the script `w` and `h`.
 
 Node types:
 

@@ -1188,7 +1188,7 @@ const Ui = {
         return {
             type: "panel",
             key: Content.ui,
-            x: 0.06, y: 0.05, w: 0.88, h: 0.88,
+            x: 0.06, y: 0.05, w: 0.5, h: 0.88,
             title: title,
             children: [
                 { type: "row", gap: 10, pack: "center", place: "center", children: [
@@ -1207,7 +1207,7 @@ const Ui = {
                     { type: "input", id: "guess", value: pending || String(LSPlayer.getLocal("guessText") || ""), grow: 1, submit: "sendGuess", disabled: locked },
                     { type: "button", id: "sendGuess", label: pending ? "判定中" : "确定", grow: 0, disabled: locked },
                 ]},
-                { type: "row", gap: 6, children: [
+                { type: "row", gap: 6, wrap: true, grow: 0, children: [
                     { type: "button", id: "enter", label: "加入", hidden: seated },
                     { type: "button", id: "ready", label: mine && mine.rd ? "取消准备" : "准备", hidden: game.s !== "l" || !seated },
                     { type: "button", id: "like", label: "👍 点赞", hidden: !(game.s === "v" && inPlay && mine && !mine.vt && !drawer) },
@@ -1257,7 +1257,7 @@ const Ui = {
             });
         }
         buttons.push({ type: "button", id: "undo", label: "撤销", hidden: !show, disabled: !Draw.hasInk() });
-        return { type: "row", gap: 4, wrap: true, children: buttons };
+        return { type: "row", gap: 4, wrap: true, grow: 0, children: buttons };
     },
     /**
      * 玩家列表。节点个数固定成上限，多的用 hidden 藏起来。

@@ -1,6 +1,6 @@
 import { t } from "../../locale";
 import { cssKey } from "./css";
-import { clampPanel, type ViewBox } from "./layout";
+import { clampPanel, markNarrow, type ViewBox } from "./layout";
 import type { LiveWindow, PanelDrag } from "./live";
 import type { UiNode } from "./schema";
 
@@ -31,11 +31,13 @@ export function mountWindow(
     close.title = t("ui.close");
     const body = document.createElement("div");
     body.className = "lsu-body";
+    const grip = document.createElement("div");
+    grip.className = "lsu-resize";
     const style = document.createElement("style");
     document.head.append(style);
     head.append(title, close);
-    root.append(head, body);
-    const live: LiveWindow = { key, entityId, tree, root, head, title, body, style, order, dragX: null, dragY: null, paintKey: "", canvases: new Map() };
+    root.append(head, body, grip);
+    const live: LiveWindow = { key, entityId, tree, root, head, title, body, style, order, dragX: null, dragY: null, sizeW: null, sizeH: null, paintKey: "", canvases: new Map() };
     close.addEventListener("pointerdown", (event) => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -43,6 +45,7 @@ export function mountWindow(
         onClose(live.key);
     });
     bindDrag(live, head, onRaise, dragOf, setDrag, viewOf);
+    bindResize(live, grip, onRaise, viewOf);
     bindChrome(live, onRaise, pointerOf, setPointer);
     return live;
 }
@@ -94,6 +97,53 @@ function bindDrag(
     };
     head.addEventListener("pointerup", end);
     head.addEventListener("pointercancel", end);
+}
+
+function bindResize(
+    live: LiveWindow,
+    grip: HTMLElement,
+    onRaise: (live: LiveWindow) => void,
+    viewOf: () => ViewBox | null,
+): void {
+    let drag: { pointerId: number; startX: number; startY: number; origW: number; origH: number } | null = null;
+    grip.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onRaise(live);
+        const rect = live.root.getBoundingClientRect();
+        drag = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            origW: rect.width,
+            origH: rect.height,
+        };
+        grip.setPointerCapture(event.pointerId);
+    });
+    grip.addEventListener("pointermove", (event) => {
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        const view = viewOf();
+        if (!view || !(view.width > 0) || !(view.height > 0)) return;
+        const rect = live.root.getBoundingClientRect();
+        const minW = Math.max(160, view.width * 0.18);
+        const minH = Math.max(120, view.height * 0.16);
+        const maxW = Math.max(minW, view.left + view.width - rect.left);
+        const maxH = Math.max(minH, view.top + view.height - rect.top);
+        const width = Math.min(maxW, Math.max(minW, drag.origW + event.clientX - drag.startX));
+        const height = Math.min(maxH, Math.max(minH, drag.origH + event.clientY - drag.startY));
+        live.sizeW = width / view.width;
+        live.sizeH = height / view.height;
+        live.root.style.width = `${width}px`;
+        live.root.style.height = `${height}px`;
+        markNarrow(live.root, width);
+    });
+    const end = (event: PointerEvent) => {
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        drag = null;
+    };
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
 }
 
 function bindChrome(

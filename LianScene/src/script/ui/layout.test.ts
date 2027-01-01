@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyLook } from "./look";
-import { markNarrow, NARROW_PANEL_PX } from "./layout";
+import { markNarrow, NARROW_PANEL_PX, placeWindow, type LiveBox } from "./layout";
 import type { UiNode } from "./schema";
 
 /**
@@ -57,5 +57,35 @@ describe("窄面板适配", () => {
         expect(el.style.width).toBe("176px");
         expect(el.style.maxWidth).toBe("100%");
         expect(el.style.minWidth).toBeUndefined();
+    });
+});
+
+function liveOf(tree: Partial<UiNode>): LiveBox {
+    return {
+        tree: { type: "panel", ...tree } as UiNode,
+        root: fake() as HTMLDivElement,
+        order: 1,
+        dragX: null,
+        dragY: null,
+        sizeW: null,
+        sizeH: null,
+    };
+}
+
+describe("玩法窗口尺寸", () => {
+    it("初始宽高按脚本写的比例", () => {
+        const live = liveOf({ x: 0.05, y: 0.06, w: 0.5, h: 0.8 });
+        placeWindow(live, { left: 0, top: 0, width: 1200, height: 800 });
+        expect(live.root.style.width).toBe("600px");
+        expect(live.root.style.height).toBe("640px");
+    });
+
+    it("拖过右下角之后按记下的尺寸", () => {
+        const live = liveOf({ x: 0.05, y: 0.06, w: 0.5, h: 0.8 });
+        live.sizeW = 0.7;
+        live.sizeH = 0.6;
+        placeWindow(live, { left: 0, top: 0, width: 1200, height: 800 });
+        expect(live.root.style.width).toBe("840px");
+        expect(live.root.style.height).toBe("480px");
     });
 });

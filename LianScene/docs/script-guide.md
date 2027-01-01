@@ -205,7 +205,7 @@ function onMenu(entry) {
 
 ## 8. 界面树
 
-根节点是 `panel`，字段：`key`、`title`、`x`、`y`、`w`、`h`（相对房间画面的比例 0 到 1）、`css`、`children`。
+根节点是 `panel`，字段：`key`、`title`、`x`、`y`、`w`、`h`（相对房间画面的比例 0 到 1）、`css`、`children`。窗口右下角可以拖动缩放。初始宽高由脚本的 `w`、`h` 决定。
 
 节点类型：
 

@@ -13,17 +13,26 @@ export interface LiveBox {
     order: number;
     dragX: number | null;
     dragY: number | null;
+    sizeW: number | null;
+    sizeH: number | null;
 }
+
+/** 内容区窄到放不下两列时打标记。阈值按常见的「侧栏 + 主区」估，留出内边距。 */
+export const NARROW_PANEL_PX = 360;
 
 export function placeWindow(live: LiveBox, view: ViewBox | null, bounds: ViewBox | null = view): void {
     if (!view) return;
     const tree = live.tree;
     const x = clamp01(tree.x ?? 0.08);
     const y = clamp01(tree.y ?? 0.12);
-    const w = Math.max(0.18, clamp01(tree.w ?? 0.42));
-    const h = Math.max(0.16, clamp01(tree.h ?? 0.4));
-    const boxW = Math.min(Math.min(w, 1 - x) * view.width, view.width);
-    const boxH = Math.min(Math.min(h, 1 - y) * view.height, view.height);
+    const w = live.sizeW != null
+        ? Math.max(0.18, clamp01(live.sizeW))
+        : Math.max(0.18, clamp01(tree.w ?? 0.42));
+    const h = live.sizeH != null
+        ? Math.max(0.16, clamp01(live.sizeH))
+        : Math.max(0.16, clamp01(tree.h ?? 0.4));
+    const boxW = Math.min(Math.min(w, live.dragX != null ? 1 : 1 - x) * view.width, view.width);
+    const boxH = Math.min(Math.min(h, live.dragY != null ? 1 : 1 - y) * view.height, view.height);
     const left = live.dragX ?? view.left + x * view.width;
     const top = live.dragY ?? view.top + y * view.height;
     const placed = clampPanel(left, top, boxW, boxH, bounds ?? view);
@@ -38,9 +47,6 @@ export function placeWindow(live: LiveBox, view: ViewBox | null, bounds: ViewBox
     // 脚本不用自己判断宽度，照常写两列布局即可。
     markNarrow(live.root, boxW);
 }
-
-/** 内容区窄到放不下两列时打标记。阈值按常见的「侧栏 + 主区」估，留出内边距。 */
-export const NARROW_PANEL_PX = 360;
 
 export function markNarrow(root: HTMLElement, width: number): void {
     if (width > 0 && width < NARROW_PANEL_PX) root.dataset.narrow = "1";
