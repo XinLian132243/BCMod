@@ -167,6 +167,8 @@ export class PersonalEditSession {
             setFar: noop,
             setFarDistance: noop,
             finishSetup: noop,
+            placeSetupFixed: noop,
+            placeSetupBox: noop,
             remove: (id) => this.remove(id),
             moveNode: noop,
             placeSpawn: noop,

@@ -1,8 +1,14 @@
 import { sceneText } from "../document/codec";
 import { roomUpdateBytes } from "../sync/packet";
-import { isEntityKind, isRoomKind, MAX_ROOM_PACKET_BYTES, MAX_SHARE_PACKET_BYTES, type AssetKind, type ImageFacing, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeRole, type RoomBook, type SceneData, type SceneMode, type SceneNode, type ScriptParam, type ShaderParam, type TextLook, type WrapMode } from "../types";
+import { DEFAULT_FIXED_PITCH, DEFAULT_FOV, isEntityKind, isRoomKind, MAX_ROOM_PACKET_BYTES, MAX_SHARE_PACKET_BYTES, type AssetKind, type ImageFacing, type ImagePoint, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeRole, type RoomBook, type SceneData, type SceneMode, type SceneNode, type ScriptParam, type ShaderParam, type TextLook, type WrapMode } from "../types";
 import { dismissConfirm } from "./confirmDialog";
-import { dismissPicker } from "./picker";
+import { dismissPicker, pickImage } from "./picker";
+import { closeSceneWizard, paintSceneWizard, type WizardStep } from "./sceneWizard";
+import { editCorners, editFarWall, type MarkMount } from "./corners";
+import type { RoomMark } from "../scene/roomBox";
+import { nextAssetName } from "./assetPicker";
+import { defaultRoomBackgroundUrl } from "../scene/roomBackground";
+import { sceneModeOf } from "../scene/modes";
 import { dismissAssetPicker } from "./assetPicker";
 import { ENV_RESERVED } from "../scene/shaderPlate";
 import { dismissSceneTransfer, openSceneTransfer } from "./transfer";
@@ -55,6 +61,8 @@ export interface EditorActions {
     setFar(id: string, url: string, name?: string): void;
     setFarDistance(id: string, distance: number): void;
     finishSetup(): void;
+    placeSetupFixed(url: string, mark: RoomMark, blocks: ImageRect[]): void;
+    placeSetupBox(url: string, corners: ImagePoint[]): void;
     remove(id: string): void;
     moveNode(id: string, parentId: string | null, index: number): void;
     placeSpawn(): void;
@@ -159,7 +167,11 @@ export class EditorPanel {
     private holdInspector = false;
     private anchorReady = false;
     private anchorSelection: string | null = null;
-    private setupStep: "mode" | "background" | "sheet" | null = null;
+    private setupStep: WizardStep | "sheet" | null = null;
+    private wizardKey = "";
+    private setupUrl = "";
+    private setupName = "";
+    private markMount: MarkMount | null = null;
     private scene: SceneData | null = null;
     private book: RoomBook | null = null;
     private currentId: string | null = null;
@@ -448,11 +460,16 @@ export class EditorPanel {
             this.anchorReady = false;
             this.ins.liveInputs.clear();
             this.setupStep = null;
+            this.setupUrl = "";
+            this.setupName = "";
+            this.markMount = null;
             this.locked = false;
             this.root.classList.remove("lse-locked");
             dismissPicker();
             dismissAssetPicker();
             dismissSceneTransfer();
+            closeSceneWizard();
+            this.wizardKey = "";
         }
     }
 
@@ -463,8 +480,12 @@ export class EditorPanel {
 
     beginSetup(): void {
         this.setupStep = "mode";
+        this.setupUrl = "";
+        this.setupName = "";
+        this.markMount = null;
         this.inspectorKey = "";
         this.holdInspector = false;
+        this.paintWizard();
     }
 
     showModeStep(): void {
@@ -474,16 +495,27 @@ export class EditorPanel {
     showBackgroundStep(): void {
         this.setupStep = "background";
         this.inspectorKey = "";
+        this.paintWizard();
     }
 
     showSheetStep(): void {
-        this.setupStep = "sheet";
+        this.showBackgroundStep();
+    }
+
+    showDoneStep(): void {
+        this.setupStep = "done";
         this.inspectorKey = "";
+        this.paintWizard();
     }
 
     finishSetup(): void {
         this.setupStep = null;
+        this.setupUrl = "";
+        this.setupName = "";
+        this.markMount = null;
         this.inspectorKey = "";
+        closeSceneWizard();
+        this.wizardKey = "";
     }
 
     message(text: string): void {
@@ -646,7 +678,11 @@ export class EditorPanel {
         if (shareUsed !== this.shareUsed) this.usageDirty = true;
         this.shareUsed = shareUsed;
         this.caps = this.personal ? personalCaps(book, scene) : roomCaps(book, scene, currentId);
-        if (!this.editing || !book || !scene) return;
+        if (!this.editing || !book || !scene) {
+            closeSceneWizard();
+            this.wizardKey = "";
+            return;
+        }
         this.locked = this.caps.locked;
         this.root.classList.toggle("lse-locked", this.locked);
         this.showUsage(book);
@@ -691,6 +727,7 @@ export class EditorPanel {
             this.renderInspector(scene, selected);
             this.paintLockedInspector();
         }
+        this.paintWizard();
         if (selected === SPAWN_ID && scene.spawn) {
             const spawn = scene.spawn;
             this.ins.writeLive({ x: spawn.x, y: spawn.y, z: spawn.z }, spawn.rotation, spawn.scale);
@@ -775,8 +812,12 @@ export class EditorPanel {
         this.inspector.replaceChildren();
         if (!selected) {
             if (this.personal) this.inspector.append(hint(t("ui.personalEditHint")));
-            else if (this.setupStep) this.inspector.append(this.sceneIns.setupForm());
+            else if (this.setupStep) this.inspector.append(hint(t("ui.createSetupHint")));
             else this.inspector.append(hint(t("ui.bookWindowHint")));
+            return;
+        }
+        if (this.setupStep) {
+            this.inspector.append(hint(t("ui.createSetupHint")));
             return;
         }
         const slot = this.book?.scenes.find((item) => item.id === selected);
@@ -812,6 +853,101 @@ export class EditorPanel {
         }
         this.inspector.append(this.ins.transformSection(node), this.ins.detailSection(node));
         if (isEntityKind(node.kind) && this.caps.scripts) this.inspector.append(this.ins.functionSection(node));
+    }
+
+    private paintWizard(): void {
+        const step = this.setupStep === "sheet" ? "background" : this.setupStep;
+        const key = step ? `${step}:${sceneModeOf(this.scene?.mode)}:${this.setupUrl}` : "";
+        if (key === this.wizardKey && (step ? document.querySelector(".lse-wiz-back") : !document.querySelector(".lse-wiz-back"))) return;
+        this.wizardKey = key;
+        this.markMount = null;
+        paintSceneWizard({
+            step: () => step,
+            mode: () => sceneModeOf(this.scene?.mode),
+            url: () => this.setupUrl,
+            chooseMode: (mode) => this.actions.setSceneMode(mode),
+            pickBackground: () => this.pickSetupBackground(),
+            fillDefaultBackground: () => this.fillDefaultBackground(),
+            next: () => this.nextSetup(),
+            done: () => this.actions.finishSetup(),
+            mountSlot: (host) => host.append(this.ins.imageSlot(this.setupUrl, (url, name) => {
+                this.setupUrl = url;
+                this.setupName = name ?? "";
+                this.wizardKey = "";
+                this.paintWizard();
+            }, t("ui.addBackdrop"), t("ui.pickImage"), true)),
+            mountMark: (host) => this.mountSetupMark(host),
+        });
+    }
+
+    private pickSetupBackground(): void {
+        const scene = this.scene;
+        if (!scene) return;
+        void pickImage(this.setupUrl, this.ins.libraryImages(), scene.textures ?? [], nextAssetName(scene.assets, "image"), false, (id) => this.libraryWin.openAsset(id)).then((picked) => {
+            if (!picked?.url) return;
+            this.actions.setTexture(picked.url, picked.wrap);
+            this.setupUrl = picked.url;
+            this.setupName = picked.created ? (picked.name ?? "") : "";
+            this.wizardKey = "";
+            this.paintWizard();
+        });
+    }
+
+    private fillDefaultBackground(): void {
+        const url = defaultRoomBackgroundUrl();
+        if (!url) {
+            this.message(t("msg.needBackdropUrl"));
+            return;
+        }
+        this.setupUrl = url;
+        this.setupName = "";
+        this.wizardKey = "";
+        this.paintWizard();
+    }
+
+    private nextSetup(): void {
+        const url = this.setupUrl.trim();
+        if (!url) return;
+        const mode = sceneModeOf(this.scene?.mode);
+        if (this.setupStep === "background") {
+            if (mode === "2d") {
+                this.actions.addSheet(url);
+                if (this.setupName) this.actions.namePickedAsset("image", url, "", this.setupName);
+                return;
+            }
+            this.setupStep = "mark";
+            this.wizardKey = "";
+            this.paintWizard();
+            return;
+        }
+        if (this.setupStep === "mark") this.markMount?.confirm();
+    }
+
+    private mountSetupMark(host: HTMLElement): void {
+        const url = this.setupUrl.trim();
+        if (!url) return;
+        const mode = sceneModeOf(this.scene?.mode);
+        if (mode === "fixed") {
+            const mounted = editCorners(url, { pitch: this.scene?.pitch ?? DEFAULT_FIXED_PITCH, fov: this.scene?.fov ?? DEFAULT_FOV, roomScale: 1 }, undefined, (mark, blocks) => {
+                this.finishSetupMark(url, mark, blocks);
+            }, host);
+            this.markMount = mounted ?? null;
+            return;
+        }
+        const mounted = editFarWall(url, undefined, (corners) => {
+            this.finishSetupBox(url, corners);
+        }, host);
+        this.markMount = mounted ?? null;
+    }
+
+    private finishSetupMark(url: string, mark: RoomMark, blocks: ImageRect[]): void {
+        this.actions.placeSetupFixed(url, mark, blocks);
+        if (this.setupName) this.actions.namePickedAsset("image", url, "", this.setupName);
+    }
+
+    private finishSetupBox(url: string, corners: ImagePoint[]): void {
+        this.actions.placeSetupBox(url, corners);
+        if (this.setupName) this.actions.namePickedAsset("image", url, "", this.setupName);
     }
 }
 

@@ -16,7 +16,7 @@ import { modeOf, keepsKind, sceneModeOf } from "../scene/modes";
 import { SceneWorld } from "../scene/world";
 import { lineupSlots } from "../scene/lineupSlots";
 import { sameAsset } from "../assetUrl";
-import { DEFAULT_FIXED_PITCH, DEFAULT_FOV, emptyScene, emptySlot, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SCENE_NAME, MAX_SCENE_URL, MAX_SCENES, MAX_SHADER_URL, clampRoomScale, defaultCorners, isLockedBackdrop, isRoomKind, type AssetKind, type ImageFacing, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeRole, type RoomBook, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSlot, type SceneSpawn, type ScriptParam, type ShaderParam, type TextLook, type WrapMode } from "../types";
+import { DEFAULT_FIXED_PITCH, DEFAULT_FOV, emptyScene, emptySlot, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, MAX_ENV_SHADER, MAX_LIGHTS, MAX_NODES, MAX_SCENE_NAME, MAX_SCENE_URL, MAX_SCENES, MAX_SHADER_URL, clampRoomScale, defaultCorners, isLockedBackdrop, isRoomKind, type AssetKind, type ImageFacing, type ImagePoint, type ImageRect, type LightType, type MaterialType, type MeshMaterial, type MeshShape, type NodeRole, type RoomBook, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSlot, type SceneSpawn, type ScriptParam, type ShaderParam, type TextLook, type WrapMode } from "../types";
 import { normalizeTextLook } from "../scene/textPlate";
 import { kindLabel, t } from "../locale";
 import { ENV_RESERVED, keptParams } from "../scene/shaderPlate";
@@ -36,6 +36,7 @@ export interface EditSurface {
     showSheetStep(): void;
     showBackgroundStep(): void;
     showModeStep(): void;
+    showDoneStep(): void;
     setHistory(canUndo: boolean, canRedo: boolean): void;
     forgetInspector(): void;
     markUsageDirty(): void;
@@ -168,9 +169,12 @@ export class SceneEditSession {
         this.showCurrent();
     }
 
-    /** 新建空场景时直接进入背景模式。 */
-    beginBackdropSetup(): void {
-        this.setSceneMode("2d");
+    /** 从零创建时先选模式，不改已有场景。 */
+    beginCreateSetup(): void {
+        this.settingUp = true;
+        this.select(null);
+        this.ui.showModeStep();
+        this.syncUi();
     }
 
     close(): void {
@@ -243,6 +247,8 @@ export class SceneEditSession {
             setFar: edit((id, url, name) => this.setFar(id, url, name)),
             setFarDistance: edit((id, distance) => this.setFarDistance(id, distance)),
             finishSetup: () => this.finishSetup(),
+            placeSetupFixed: edit((url, mark, blocks) => this.placeSetupFixed(url, mark, blocks)),
+            placeSetupBox: edit((url, corners) => this.placeSetupBox(url, corners)),
             remove: (id) => this.remove(id),
             moveNode: edit((id, parentId, index) => this.moveNode(id, parentId, index)),
             placeSpawn: edit(() => this.placeSpawn()),
@@ -519,8 +525,11 @@ export class SceneEditSession {
         this.showCurrent();
         this.syncUi();
         this.ui.message(clean ? t("msg.sceneUrlAdded") : t("msg.sceneAdded"));
-        if (!clean) this.setSceneMode("2d");
-        else this.ui.finishSetup();
+        if (!clean) {
+            this.select(null);
+            this.ui.showModeStep();
+            this.syncUi();
+        } else this.ui.finishSetup();
     }
 
     private setSharePerm(perm: import("../types").SharePerm): void {
@@ -782,19 +791,9 @@ export class SceneEditSession {
             }
             return;
         }
-        if (mode === "free") this.finishSetup();
-        else if (mode === "2d") {
-            if (this.draft.nodes.some((node) => node.kind === "sheet" && node.url.trim())) {
-                this.finishSetup();
-                this.ui.message(t("msg.sheetReady"));
-            } else {
-                this.ui.showSheetStep();
-                this.ui.message(t("msg.pickSheet"));
-            }
-        } else {
-            this.ui.showBackgroundStep();
-            this.ui.message(t("msg.pickFixed"));
-        }
+        this.ui.showBackgroundStep();
+        this.ui.message(mode === "fixed" ? t("msg.pickFixed") : mode === "2d" ? t("msg.pickSheet") : t("msg.pickRoomBox"));
+        this.syncUi();
     }
 
     private adoptBackground(mode: SceneMode): boolean {
@@ -875,7 +874,7 @@ export class SceneEditSession {
             this.ui.message(t("msg.sheetPlaced"));
         }
         this.world.invalidate();
-        if (this.settingUp) this.finishSetup();
+        if (this.settingUp) this.ui.showDoneStep();
     }
 
     private setEnv(source: string): void {
@@ -1108,8 +1107,22 @@ export class SceneEditSession {
             this.select(node.id);
             this.world.invalidate();
             this.ui.message(t("msg.roomBoxMade"));
-            if (this.settingUp) this.finishSetup();
+            if (this.settingUp) this.ui.showDoneStep();
         });
+    }
+
+    /** 引导里已经标好运处墙面，不再另开窗口。 */
+    placeSetupBox(url: string, corners: ImagePoint[]): void {
+        if (!this.draft || !url) return;
+        this.checkpoint(null);
+        const node = newNode("roomBox", url, "ground");
+        this.nameNode(node);
+        node.corners = corners;
+        this.draft.nodes.push(node);
+        this.select(node.id);
+        this.world.invalidate();
+        this.ui.message(t("msg.roomBoxMade"));
+        if (this.settingUp) this.ui.showDoneStep();
     }
 
     private addRoomBackground(url: string): void {
@@ -1138,8 +1151,26 @@ export class SceneEditSession {
             this.select(node.id);
             this.world.invalidate();
             this.ui.message(t("msg.fixedMade"));
-            if (this.settingUp) this.finishSetup();
+            if (this.settingUp) this.ui.showDoneStep();
         });
+    }
+
+    /** 引导里已经标好地面，不再另开窗口。 */
+    placeSetupFixed(url: string, mark: RoomMark, blocks: ImageRect[]): void {
+        if (!this.draft || !url) return;
+        this.checkpoint(null);
+        this.draft.mode = "fixed";
+        this.draft.pitch = this.draft.pitch ?? DEFAULT_FIXED_PITCH;
+        this.draft.fov = this.draft.fov ?? DEFAULT_FOV;
+        const node = newNode("fixedRoom", url, "ground");
+        this.nameNode(node);
+        this.applyRoomMark(node, mark);
+        this.storeBlocks(node, blocks);
+        this.draft.nodes.push(node);
+        this.select(node.id);
+        this.world.invalidate();
+        this.ui.message(t("msg.fixedMade"));
+        if (this.settingUp) this.ui.showDoneStep();
     }
 
     private addSky(url: string): void {

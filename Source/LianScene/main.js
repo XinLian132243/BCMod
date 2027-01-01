@@ -201,6 +201,12 @@ const messages = {
     "ui.nodeGone": { zh: "这个节点已经不在了。", en: "This node is gone." },
     "ui.chooseMode": { zh: "选择场景模式", en: "Choose a scene mode" },
     "ui.chooseModeHint": { zh: "创建之后，点左侧「场景」还能改。", en: "After you create it, open Scene on the left to change this." },
+    "ui.createModeHint": { zh: "先选一种模式，下一步再放背景。", en: "Pick a mode first, then add a backdrop." },
+    "ui.createSetupHint": { zh: "按引导创建场景。", en: "Follow the guide to create the scene." },
+    "ui.useRoomBackground": { zh: "使用当前房间背景", en: "Use the current room background" },
+    "ui.wizardNext": { zh: "下一步", en: "Next" },
+    "ui.wizardDone": { zh: "完成", en: "Done" },
+    "ui.wizardSaveHint": { zh: "保存后其他玩家才能看见。", en: "Other players can see it only after you save." },
     "ui.sceneMode": { zh: "场景模式", en: "Scene mode" },
     "ui.needFixed": { zh: "固定视角要加一个房间背景。", en: "Fixed view needs a room backdrop." },
     "ui.needSheet": { zh: "先放一张背景图。", en: "Place a backdrop first." },
@@ -338,6 +344,7 @@ const messages = {
     "msg.sheetReady": { zh: "背景图已切到背景模式。角色仍按原版横排。", en: "The backdrop switched to backdrop mode. Characters stay in the classic lineup." },
     "msg.pickSheet": { zh: "选一张背景图。角色仍按原版横排画，图片叠在这张图上。", en: "Choose a backdrop. Characters stay in the classic lineup, and images sit on this picture." },
     "msg.pickFixed": { zh: "选一张背景图，接着标地面和身高。", en: "Choose a backdrop, then mark the floor and height." },
+    "msg.pickRoomBox": { zh: "选一张背景图，接着标远处墙面。", en: "Choose a backdrop, then mark the far wall." },
     "msg.pickSheetFirst": { zh: "先选一张背景图", en: "Choose a backdrop first" },
     "msg.sheetReplaced": { zh: "已更换背景图", en: "Backdrop replaced" },
     "msg.sheetPlaced": { zh: "背景图已放上。图片会叠在这张图上。", en: "Backdrop placed. Images sit on this picture." },
@@ -464,7 +471,7 @@ const messages = {
     "corner.bl": { zh: "左下", en: "Bottom left" },
     "corner.miss": { zh: "图片加载失败", en: "The picture failed to load" },
     "corner.untrusted": { zh: "这个地址还不在白名单里，确认信任后才会下载。", en: "This address is not on the whitelist. It downloads after you trust it." },
-    "corner.floorHelp": { zh: "四个点是地面的左上、右上、右下、左下。绿网格用来对地板。最近和最远的角上各站一个半透明立绘，脚踩在角上。拖头顶的箭头改身高，最近的不能比最远的矮。背景图会原样铺满画面。", en: "The four points are the floor's top left, top right, bottom right, and bottom left. The green grid lines up with the floor. A translucent portrait stands on the nearest corner and another on the farthest, with feet on the corner. Drag the arrows on their heads to set the height. The nearest one cannot be shorter than the farthest. The backdrop fills the view as it is." },
+    "corner.floorHelp": { zh: "拖动头顶箭头标记最远和最近身高。", en: "Drag the arrows above the heads to mark the farthest and nearest heights." },
     "corner.dragNear": { zh: "拖动改最近处的身高", en: "Drag to set the height at the near corner" },
     "corner.dragFar": { zh: "拖动改最远处的身高", en: "Drag to set the height at the far corner" },
     "corner.make": { zh: "生成", en: "Create" },
@@ -784,7 +791,7 @@ function roleLabels() {
     };
 }
 /** 表情和地图分类的显示名。名单里没有的返回空。 */
-function textOf(group, id) {
+function textOf$1(group, id) {
     const key = `${group}.${id}`;
     return key in messages ? t(key) : undefined;
 }
@@ -1134,7 +1141,7 @@ function trustDomain(url) {
     }
 }
 
-const STYLE$3 = `
+const STYLE$4 = `
 .lse-ask-back{position:fixed;inset:0;z-index:120000;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.55);font:13px/1.45 "Segoe UI",sans-serif;color:#ece8e1}
 .lse-ask-back *{box-sizing:border-box;font-family:inherit}
 .lse-ask{width:min(420px,100%);display:flex;flex-direction:column;gap:12px;padding:16px;background:#16161a;border:1px solid rgba(255,255,255,.08);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.45);font-size:13px;line-height:1.45}
@@ -1154,12 +1161,12 @@ const STYLE$3 = `
 .lse-ask-area{height:180px;resize:vertical;font:11px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
 `;
 let open$4 = null;
-function ensureStyle$6() {
+function ensureStyle$7() {
     if (document.getElementById("lian-scene-ask-style"))
         return;
     const style = document.createElement("style");
     style.id = "lian-scene-ask-style";
-    style.textContent = STYLE$3;
+    style.textContent = STYLE$4;
     document.head.append(style);
 }
 /** 关掉当前确认框。没有打开时什么也不做。 */
@@ -1196,7 +1203,7 @@ function askButton(label, kind, onClick) {
 /** 多个选项的提示。返回选中的 id；取消、点空白或按 Escape 返回 null。 */
 function askChoice(options) {
     dismissConfirm();
-    ensureStyle$6();
+    ensureStyle$7();
     return new Promise((resolve) => {
         const { back, box, title, note } = frame(options.title, options.body);
         const list = document.createElement("ul");
@@ -1247,7 +1254,7 @@ function askChoice(options) {
 /** 只提醒、不分支。点确定、空白或 Escape 都关掉。 */
 function askNotice(options) {
     dismissConfirm();
-    ensureStyle$6();
+    ensureStyle$7();
     return new Promise((resolve) => {
         const { back, box, title, note } = frame(options.title, options.body);
         box.classList.add("lse-ask-wide");
@@ -1291,7 +1298,7 @@ function askNotice(options) {
  */
 function askConfirm(options) {
     dismissConfirm();
-    ensureStyle$6();
+    ensureStyle$7();
     return new Promise((resolve) => {
         const { back, box, title, note } = frame(options.title, options.body);
         const list = document.createElement("ul");
@@ -1337,7 +1344,7 @@ function askConfirm(options) {
  */
 function askText(options) {
     dismissConfirm();
-    ensureStyle$6();
+    ensureStyle$7();
     return new Promise((resolve) => {
         const { back, box, title, note } = frame(options.title, options.body);
         // 多行时回车换行，Ctrl+回车确定。
@@ -1636,7 +1643,7 @@ function currentRoomName() {
     return roomName$1();
 }
 
-const STYLE$2 = `
+const STYLE$3 = `
 .lsp-back{position:fixed;inset:0;z-index:110000;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.55);font:13px/1.45 "Segoe UI",sans-serif;color:#ece8e1}
 .lsp-back *{box-sizing:border-box;font-family:inherit}
 .lsp{width:min(760px,100%);max-height:min(720px,calc(100vh - 32px));display:flex;flex-direction:column;background:#16161a;border:1px solid rgba(255,255,255,.08);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.35);overflow:hidden;font-size:13px;line-height:1.45}
@@ -1672,19 +1679,19 @@ const STYLE$2 = `
 .lsp-note{min-height:18px;color:#ff7a7a;font-size:12px}
 .lsp-note:empty{display:none}
 `;
-let back = null;
+let back$1 = null;
 let fromPreference = false;
 let note = "";
 let hostField = null;
 let roomField = null;
 let listening = false;
 let activeTab = "scripts";
-function ensureStyle$5() {
+function ensureStyle$6() {
     if (document.getElementById("lian-scene-pref-style"))
         return;
     const style = document.createElement("style");
     style.id = "lian-scene-pref-style";
-    style.textContent = STYLE$2;
+    style.textContent = STYLE$3;
     document.head.append(style);
 }
 function button$2(label, className, onClick) {
@@ -1766,51 +1773,51 @@ function addRoom(name = "") {
     paint();
 }
 function paint() {
-    if (!back)
+    if (!back$1)
         return;
     ensureTrustStore();
-    const title = back.querySelector(".lsp-title");
+    const title = back$1.querySelector(".lsp-title");
     if (title)
         title.textContent = t("pref.title");
-    const scriptTab = back.querySelector(".lsp-tab-scripts");
+    const scriptTab = back$1.querySelector(".lsp-tab-scripts");
     if (scriptTab) {
         scriptTab.textContent = t("pref.tabScripts");
         scriptTab.classList.toggle("on", activeTab === "scripts");
     }
-    const hostTab = back.querySelector(".lsp-tab-hosts");
+    const hostTab = back$1.querySelector(".lsp-tab-hosts");
     if (hostTab) {
         hostTab.textContent = t("pref.tabHosts");
         hostTab.classList.toggle("on", activeTab === "hosts");
     }
-    const scriptPane = back.querySelector(".lsp-pane-scripts");
-    const hostPane = back.querySelector(".lsp-pane-hosts");
+    const scriptPane = back$1.querySelector(".lsp-pane-scripts");
+    const hostPane = back$1.querySelector(".lsp-pane-hosts");
     if (scriptPane instanceof HTMLElement)
         scriptPane.hidden = activeTab !== "scripts";
     if (hostPane instanceof HTMLElement)
         hostPane.hidden = activeTab !== "hosts";
-    const auto = back.querySelector(".lsp-auto");
+    const auto = back$1.querySelector(".lsp-auto");
     if (auto)
         auto.checked = autoAllowStaffRooms();
-    const autoLabel = back.querySelector(".lsp-auto-label");
+    const autoLabel = back$1.querySelector(".lsp-auto-label");
     if (autoLabel)
         autoLabel.textContent = t("pref.autoStaff");
-    const autoHint = back.querySelector(".lsp-auto-hint");
+    const autoHint = back$1.querySelector(".lsp-auto-hint");
     if (autoHint)
         autoHint.textContent = t("pref.autoStaffHint");
-    const hostTitle = back.querySelector(".lsp-host-title");
+    const hostTitle = back$1.querySelector(".lsp-host-title");
     if (hostTitle)
         hostTitle.textContent = t("dock.whitelist");
-    const hostHint = back.querySelector(".lsp-host-hint");
+    const hostHint = back$1.querySelector(".lsp-host-hint");
     if (hostHint)
         hostHint.textContent = t("dock.whitelistHint");
-    const roomTitle = back.querySelector(".lsp-room-title");
+    const roomTitle = back$1.querySelector(".lsp-room-title");
     if (roomTitle)
         roomTitle.textContent = t("pref.rooms");
-    const roomHint = back.querySelector(".lsp-room-hint");
+    const roomHint = back$1.querySelector(".lsp-room-hint");
     if (roomHint)
         roomHint.textContent = t("pref.hint");
-    const hostList = back.querySelector(".lsp-host-list");
-    const roomList = back.querySelector(".lsp-room-list");
+    const hostList = back$1.querySelector(".lsp-host-list");
+    const roomList = back$1.querySelector(".lsp-room-list");
     if (hostList instanceof HTMLElement)
         fillList(hostList, trustedHosts(), t("dock.whitelistEmpty"), removeTrustedHost);
     if (roomList instanceof HTMLElement)
@@ -1819,27 +1826,27 @@ function paint() {
         hostField.placeholder = t("dock.hostPlaceholder");
     if (roomField)
         roomField.placeholder = t("pref.roomPlaceholder");
-    const hostAdd = back.querySelector(".lsp-host-add");
+    const hostAdd = back$1.querySelector(".lsp-host-add");
     if (hostAdd)
         hostAdd.textContent = t("dock.addHost");
-    const roomAdd = back.querySelector(".lsp-room-add");
+    const roomAdd = back$1.querySelector(".lsp-room-add");
     if (roomAdd)
         roomAdd.textContent = t("dock.addHost");
-    const current = back.querySelector(".lsp-current");
+    const current = back$1.querySelector(".lsp-current");
     const here = currentRoomName();
     if (current) {
         current.textContent = t("pref.addCurrent");
         current.hidden = !here;
     }
-    const close = back.querySelector(".lsp-close");
+    const close = back$1.querySelector(".lsp-close");
     if (close)
         close.textContent = t("ui.close");
-    const noteEl = back.querySelector(".lsp-note");
+    const noteEl = back$1.querySelector(".lsp-note");
     if (noteEl)
         noteEl.textContent = note;
 }
 function onKey(event) {
-    if (event.key !== "Escape" || !back)
+    if (event.key !== "Escape" || !back$1)
         return;
     event.preventDefault();
     event.stopPropagation();
@@ -1952,13 +1959,13 @@ function build() {
     return root;
 }
 function showPanel(preference) {
-    ensureStyle$5();
+    ensureStyle$6();
     ensureTrustStore();
     fromPreference = preference;
     note = "";
-    if (!back) {
-        back = build();
-        document.body.append(back);
+    if (!back$1) {
+        back$1 = build();
+        document.body.append(back$1);
         document.addEventListener("keydown", onKey, true);
     }
     if (!listening) {
@@ -1973,14 +1980,14 @@ function openSettingsPanel() {
 }
 /** 从游戏设置菜单打开时，离开聊天室画面也不能把这一层关掉。 */
 function settingsHeldByPreference() {
-    return fromPreference && back != null;
+    return fromPreference && back$1 != null;
 }
 /** 关掉设置。从游戏设置进来时，同时退回扩展组件列表。 */
 function closeSettingsPanel() {
-    if (!back)
+    if (!back$1)
         return;
-    back.remove();
-    back = null;
+    back$1.remove();
+    back$1 = null;
     hostField = null;
     roomField = null;
     document.removeEventListener("keydown", onKey, true);
@@ -1998,17 +2005,17 @@ function run() {
         MainCanvas.fillStyle = "#111114";
         MainCanvas.fillRect(0, 0, 2000, 1000);
     }
-    if (!back)
+    if (!back$1)
         showPanel(true);
 }
 function click() {
     return false;
 }
 function unload() {
-    if (!back)
+    if (!back$1)
         return;
-    back.remove();
-    back = null;
+    back$1.remove();
+    back$1 = null;
     hostField = null;
     roomField = null;
     fromPreference = false;
@@ -43797,9 +43804,6 @@ class PostPass {
     targets = [makeTarget(), makeTarget()];
     input = document.createElement("canvas");
     inputCtx = this.input.getContext("2d");
-    /** 只有 gradeSource 要一张能留着的位图，别的路径直接贴 WebGL 画布。 */
-    out = document.createElement("canvas");
-    outCtx = this.out.getContext("2d");
     clear = new Color();
     /** 只染背景时用它从画面直接取一份，不经过 2D 画布。 */
     frame = null;
@@ -43824,21 +43828,6 @@ class PostPass {
             target.drawImage(renderer.domElement, 0, 0, w, h, x, y, w, h);
         }
     }
-    /** 染一张整图，给背景模式的编辑框用。没有后处理时返回空，调用方继续用原图。 */
-    gradeSource(renderer, source, scene, images, note, time) {
-        // 编辑框里看的是整张图，两档都要算上。
-        const nodes = postChain(scene.nodes);
-        if (!nodes.length)
-            return null;
-        const size = sourceSize$1(source);
-        if (!size)
-            return null;
-        if (!this.run(renderer, source, 0, 0, size.w, size.h, nodes, images, note, time))
-            return null;
-        this.ensureOut(size.w, size.h);
-        this.outCtx?.drawImage(renderer.domElement, 0, 0, size.w, size.h, 0, 0, size.w, size.h);
-        return this.outCtx ? this.out : null;
-    }
     /** 编辑时画布上已经是场景。染完再画回这块 WebGL 画布。两档都算上。 */
     gradeFramebuffer(renderer, scene, images, note, time) {
         if (!scene)
@@ -43847,8 +43836,11 @@ class PostPass {
         if (!nodes.length)
             return;
         const el = renderer.domElement;
-        // 最后一遍已经画在这块画布上，不用再贴一次。
-        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time);
+        this.ensureFrame(el.width, el.height);
+        if (!this.frame)
+            return;
+        renderer.copyFramebufferToTexture(this.frame);
+        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time, this.frame);
     }
     /**
      * 只染背景那一档。角色还没画上去，画面就在这块画布上。
@@ -43935,12 +43927,6 @@ class PostPass {
         }
         return true;
     }
-    ensureOut(width, height) {
-        if (this.out.width === width && this.out.height === height)
-            return;
-        this.out.width = width;
-        this.out.height = height;
-    }
     materialFor(node, note) {
         const source = ensureUv(node.shader?.trim() || "");
         note(source, node.name?.trim() || t("kind.post"));
@@ -44020,25 +44006,6 @@ function canvasTexture(canvas) {
     texture.magFilter = LinearFilter;
     texture.flipY = true;
     return texture;
-}
-function sourceSize$1(source) {
-    const width = source instanceof HTMLImageElement ? source.naturalWidth
-        : source instanceof HTMLVideoElement ? source.videoWidth
-            : source instanceof HTMLCanvasElement ? source.width
-                : source instanceof ImageBitmap ? source.width
-                    : 0;
-    const height = source instanceof HTMLImageElement ? source.naturalHeight
-        : source instanceof HTMLVideoElement ? source.videoHeight
-            : source instanceof HTMLCanvasElement ? source.height
-                : source instanceof ImageBitmap ? source.height
-                    : 0;
-    if (width < 1 || height < 1)
-        return null;
-    const max = 1024;
-    if (width <= max && height <= max)
-        return { w: width, h: height };
-    const scale = max / Math.max(width, height);
-    return { w: Math.max(1, Math.round(width * scale)), h: Math.max(1, Math.round(height * scale)) };
 }
 
 function newNode(kind, url, role, mode, flat) {
@@ -44827,7 +44794,7 @@ function mapUrl(kind, type, style) {
     return onlineAsset(built);
 }
 function mapTypeLabel(kind, type) {
-    const mapped = textOf("map", type);
+    const mapped = textOf$1("map", type);
     if (mapped)
         return mapped;
     const key = kind === "Tile" ? `TileTypeName${type}` : `ObjectTypeName${type}`;
@@ -44895,7 +44862,7 @@ function icons() {
     const expressions = globals().AssetGroup?.find((group) => group.Name === "Emoticon")?.AllowExpression;
     const names = expressions?.length ? expressions : EMOTICON_IDS;
     for (const name of names) {
-        const label = textOf("emo", name) ?? name;
+        const label = textOf$1("emo", name) ?? name;
         items.push(choice$1(onlineAsset(`Icons/Expressions/Emoticon/${name}.png`), t("picker.emote", { name: label }), "emoticon", t("picker.emoteKind"), name));
     }
     if (items.length === 0)
@@ -45547,6 +45514,902 @@ function locateAsset(current, room) {
     if (/Icons\/(?:Activity|Expressions\/Emoticon)\//i.test(url))
         return game("icons");
     return { tab: "url", kind: "background" };
+}
+
+function textOf(value) {
+    return typeof value === "string" ? value.trim() : "";
+}
+function looksLikeUrl(value) {
+    return /^https?:\/\//i.test(value) || value.includes("/");
+}
+/**
+ * 当前房间正在用的背景。
+ * 有自定义图地址就用那条，否则用原作 Backgrounds 目录里的图。
+ */
+function defaultRoomBackgroundUrl() {
+    const room = globalThis.ChatRoomData;
+    if (!room)
+        return "";
+    const custom = textOf(room.Custom?.BackgroundURL) || textOf(room.Custom?.BackgroundUrl) || textOf(room.BackgroundURL);
+    if (custom)
+        return custom;
+    const named = textOf(room.Custom?.Background) || textOf(room.Background);
+    if (!named)
+        return "";
+    if (looksLikeUrl(named))
+        return named;
+    return onlineAsset(`Backgrounds/${named}.jpg`);
+}
+
+const STYLE$2 = `
+.lse-wiz-back{position:fixed;inset:0;z-index:109000;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.55);font:13px/1.45 "Segoe UI",sans-serif;color:#ece8e1}
+.lse-wiz-back *{box-sizing:border-box;font-family:inherit}
+.lse-wiz{width:min(920px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;display:flex;flex-direction:column;gap:14px;padding:20px;background:#16161a;border:1px solid rgba(255,255,255,.08);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.45)}
+.lse-wiz-wide{width:min(1280px,calc(100vw - 24px));height:calc(100vh - 24px);max-height:calc(100vh - 24px)}
+.lse-wiz h2{margin:0;font-size:18px;font-weight:650}
+.lse-wiz p{margin:0;color:#c8c2b8;font-size:13px;line-height:1.5}
+.lse-wiz-modes{display:flex;flex-direction:column;gap:10px}
+.lse-wiz-mode{display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;text-align:left;padding:16px 16px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:#101013;color:inherit;font:inherit;cursor:pointer}
+.lse-wiz-mode:hover{border-color:rgba(231,177,90,.75);background:#16161c}
+.lse-wiz-mode b{font-size:22px;font-weight:700;line-height:1.25}
+.lse-wiz-mode small{color:#a8a39a;font-size:13px;line-height:1.45}
+.lse-wiz-row{display:flex;justify-content:flex-end;gap:8px;align-items:center}
+.lse-wiz-btn{border:1px solid rgba(255,255,255,.18);border-radius:7px;padding:6px 12px;background:transparent;color:inherit;font:13px/1.4 "Segoe UI",sans-serif;cursor:pointer}
+.lse-wiz-btn:hover{background:rgba(255,255,255,.06)}
+.lse-wiz-btn:disabled,.lse-wiz-btn:disabled:hover{opacity:.45;cursor:not-allowed;background:rgba(255,255,255,.04)}
+.lse-wiz-primary{background:#e7b15a;color:#241c10;font-weight:650;border-color:transparent}
+.lse-wiz-primary:hover{background:#f0c27a}
+.lse-wiz-primary:disabled,.lse-wiz-primary:disabled:hover{background:#e7b15a;color:#241c10}
+.lse-wiz-skip{padding:4px 8px;font-size:12px;color:#c8c2b8}
+.lse-wiz-mark{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:center}
+.lse-wiz-mark img{max-width:min(100%,1100px) !important;max-height:calc(100vh - 220px) !important}
+`;
+let back = null;
+function ensureStyle$5() {
+    const existing = document.getElementById("lian-scene-wiz-style");
+    if (existing) {
+        existing.textContent = STYLE$2;
+        return;
+    }
+    const style = document.createElement("style");
+    style.id = "lian-scene-wiz-style";
+    style.textContent = STYLE$2;
+    document.head.append(style);
+}
+function closeSceneWizard() {
+    back?.remove();
+    back = null;
+}
+/** 从零创建场景的引导。改已有场景的模式不走这里。 */
+function paintSceneWizard(host) {
+    const step = host.step();
+    if (!step) {
+        closeSceneWizard();
+        return;
+    }
+    ensureStyle$5();
+    if (!back) {
+        back = document.createElement("div");
+        back.className = "lse-wiz-back";
+        document.body.append(back);
+    }
+    const box = document.createElement("div");
+    box.className = "lse-wiz";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    if (step === "mode")
+        paintMode(box, host);
+    else if (step === "background")
+        paintBackground(box, host);
+    else if (step === "mark") {
+        box.classList.add("lse-wiz-wide");
+        paintMark(box, host);
+    }
+    else
+        paintDone(box, host);
+    back.replaceChildren(box);
+}
+function paintMode(box, host) {
+    const title = document.createElement("h2");
+    title.textContent = t("ui.chooseMode");
+    const note = document.createElement("p");
+    note.textContent = t("ui.createModeHint");
+    const list = document.createElement("div");
+    list.className = "lse-wiz-modes";
+    for (const id of MODE_ORDER) {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "lse-wiz-mode";
+        const name = document.createElement("b");
+        name.textContent = MODES[id].label;
+        const meta = document.createElement("small");
+        meta.textContent = MODES[id].summary;
+        item.append(name, meta);
+        item.onclick = () => host.chooseMode(id);
+        list.append(item);
+    }
+    box.append(title, note, list);
+}
+function paintBackground(box, host) {
+    const title = document.createElement("h2");
+    title.textContent = t("ui.addBackdrop");
+    const slotHost = document.createElement("div");
+    host.mountSlot(slotHost);
+    const row = document.createElement("div");
+    row.className = "lse-wiz-row";
+    if (defaultRoomBackgroundUrl()) {
+        const skip = document.createElement("button");
+        skip.type = "button";
+        skip.className = "lse-wiz-btn lse-wiz-skip";
+        skip.textContent = t("ui.useRoomBackground");
+        skip.onclick = () => host.fillDefaultBackground();
+        row.append(skip);
+    }
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "lse-wiz-btn lse-wiz-primary";
+    next.textContent = t("ui.wizardNext");
+    next.disabled = !host.url().trim();
+    next.onclick = () => host.next();
+    row.append(next);
+    box.append(title, slotHost, row);
+}
+function paintMark(box, host) {
+    const title = document.createElement("h2");
+    title.textContent = host.mode() === "fixed" ? t("ui.floor") : t("ui.farWall");
+    const mark = document.createElement("div");
+    mark.className = "lse-wiz-mark";
+    host.mountMark(mark);
+    const row = document.createElement("div");
+    row.className = "lse-wiz-row";
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "lse-wiz-btn lse-wiz-primary";
+    next.textContent = t("ui.wizardNext");
+    next.onclick = () => host.next();
+    row.append(next);
+    box.append(title, mark, row);
+}
+function paintDone(box, host) {
+    const profile = modeOf(host.mode());
+    const title = document.createElement("h2");
+    title.textContent = profile.label;
+    const intro = document.createElement("p");
+    intro.textContent = profile.hint;
+    const save = document.createElement("p");
+    save.textContent = t("ui.wizardSaveHint");
+    const row = document.createElement("div");
+    row.className = "lse-wiz-row";
+    const done = document.createElement("button");
+    done.type = "button";
+    done.className = "lse-wiz-btn lse-wiz-primary";
+    done.textContent = t("ui.wizardDone");
+    done.onclick = () => host.done();
+    row.append(done);
+    box.append(title, intro, save, row);
+}
+
+function floorNames() {
+    return [t("corner.tl"), t("corner.tr"), t("corner.br"), t("corner.bl")];
+}
+function clamp$1(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+}
+function copyPoints(points) {
+    return points.map((point) => ({ u: point.u, v: point.v }));
+}
+function squareImage(url, pad = 0) {
+    const frame = document.createElement("div");
+    frame.style.cssText = `position:relative;display:inline-block;line-height:0;padding:${pad}px;background:#141210;`;
+    const img = document.createElement("img");
+    img.draggable = false;
+    img.alt = "";
+    const edge = pad > 0 ? "outline:1px dashed rgba(243,239,230,.45);" : "";
+    img.style.cssText = `display:block;width:auto;height:auto;max-width:min(78vw,1100px);max-height:68vh;object-fit:contain;user-select:none;background:#111;${edge}`;
+    img.dataset.floor = "1";
+    const miss = document.createElement("div");
+    miss.textContent = t("corner.miss");
+    miss.style.cssText = "display:none;width:min(78vw,720px);height:42vh;place-items:center;color:#a8a39a;font:14px sans-serif;";
+    frame.append(img, miss);
+    return {
+        frame,
+        img,
+        miss,
+        load: () => {
+            if (!mayDownload(url)) {
+                img.style.display = "none";
+                miss.textContent = t("corner.untrusted");
+                miss.style.display = "grid";
+                const domain = trustDomain(url);
+                if (!domain || miss.querySelector("button"))
+                    return;
+                const trust = document.createElement("button");
+                trust.type = "button";
+                trust.textContent = t("dock.trust");
+                trust.style.cssText = "margin-top:8px;padding:4px 10px;cursor:pointer;";
+                trust.onclick = () => {
+                    askTrust(domain, () => {
+                        addTrustedHost(domain);
+                        miss.style.display = "none";
+                        miss.replaceChildren();
+                        miss.textContent = t("corner.miss");
+                        img.style.display = "block";
+                        img.src = onlineAsset(url);
+                    });
+                };
+                miss.replaceChildren(document.createTextNode(t("corner.untrusted")), trust);
+                miss.style.display = "grid";
+                return;
+            }
+            img.src = onlineAsset(url);
+        },
+    };
+}
+function svgOverlay() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:1;";
+    return svg;
+}
+function pathOf(lines, img, frame) {
+    const rect = img.getBoundingClientRect();
+    const parent = frame.getBoundingClientRect();
+    if (rect.width < 2)
+        return "";
+    const ox = rect.left - parent.left;
+    const oy = rect.top - parent.top;
+    return lines.map((line) => line.map((point, index) => {
+        const x = ox + point.u * rect.width;
+        const y = oy + point.v * rect.height;
+        return `${index === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
+    }).join(" ")).join(" ");
+}
+function drawPath(svg, d, color, width) {
+    if (!d)
+        return;
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", color);
+    path.setAttribute("stroke-width", String(width));
+    path.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(path);
+}
+function shell$1(title) {
+    const root = document.createElement("div");
+    root.style.cssText = "position:fixed;inset:0;z-index:200000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;";
+    const box = document.createElement("div");
+    box.style.cssText = "background:#1c1a17;color:#f3efe6;padding:16px;border-radius:8px;max-width:96vw;max-height:96vh;overflow:auto;";
+    const heading = document.createElement("div");
+    heading.textContent = title;
+    heading.style.cssText = "margin-bottom:8px;line-height:1.45;max-width:72vw;";
+    box.appendChild(heading);
+    root.appendChild(box);
+    return { root, box };
+}
+function markFrom(initial) {
+    const corners = initial?.corners?.length === 4 ? copyPoints(initial.corners) : defaultCorners();
+    const pitch = Number.isFinite(initial?.pitch) ? clamp$1(initial.pitch, FIXED_PITCH_MIN, FIXED_PITCH_MAX) : DEFAULT_FIXED_PITCH;
+    const fov = Number.isFinite(initial?.fov) ? clamp$1(initial.fov, FOV_MIN, FOV_MAX) : DEFAULT_FOV;
+    const roomScale = clampRoomScale(initial?.roomScale ?? DEFAULT_ROOM_SCALE);
+    const mark = { corners, pitch, fov, roomScale };
+    if (typeof initial?.nearHeight === "number" && typeof initial?.farHeight === "number") {
+        const ordered = orderBodyHeights(initial.nearHeight, initial.farHeight);
+        mark.nearHeight = ordered.near;
+        mark.farHeight = ordered.far;
+    }
+    return mark;
+}
+function heightButton(title) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.title = title;
+    button.style.cssText = "position:absolute;z-index:4;width:26px;height:40px;margin:-20px 0 0 -13px;padding:0;border-radius:13px;border:2px solid #1c1a17;background:#f3efe6;color:#1c1a17;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:ns-resize;touch-action:none;font:bold 11px/1 sans-serif;";
+    const up = document.createElement("span");
+    up.textContent = "▲";
+    const down = document.createElement("span");
+    down.textContent = "▼";
+    button.append(up, down);
+    return button;
+}
+const CANVAS_UPPER$1 = 700;
+/** 主角当前立绘，裁成和场景里一样的站立范围。 */
+function playerPortrait() {
+    if (typeof Player === "undefined")
+        return null;
+    try {
+        if (Player.MustDraw || !Player.Canvas)
+            CharacterLoadCanvas(Player);
+    }
+    catch {
+        return null;
+    }
+    const source = Player.Canvas;
+    if (!source)
+        return null;
+    const ratio = Player.HeightRatio || 1;
+    const proportion = Player.HeightRatioProportion ?? 1;
+    const modifier = Player.HeightModifier || 0;
+    const yOffset = 1000 * (1 - ratio) * proportion - modifier * ratio;
+    const srcH = Math.min(source.height, Math.max(1, 1000 / ratio));
+    const shift = Number.isFinite(yOffset) ? yOffset / ratio : 0;
+    let srcY = CANVAS_UPPER$1 - shift;
+    if (srcY < 0)
+        srcY = 0;
+    if (srcY + srcH > source.height)
+        srcY = Math.max(0, source.height - srcH);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, source.width);
+    canvas.height = Math.max(1, Math.round(srcH));
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx)
+        return null;
+    ctx.drawImage(source, 0, srcY, source.width, srcH, 0, 0, canvas.width, canvas.height);
+    cropToBody(canvas);
+    return canvas;
+}
+/** 立绘放在普通盒子里。游戏会把所有 canvas 拉满，不能直接拿画布来定位。 */
+function portraitStand(canvas) {
+    const stand = document.createElement("div");
+    stand.style.cssText = "position:absolute;z-index:1;pointer-events:none;visibility:hidden;overflow:hidden;";
+    canvas.style.cssText = "position:absolute;left:0;top:0;right:auto;bottom:auto;width:100%;height:100%;margin:0;max-width:none;max-height:none;display:block;";
+    stand.append(canvas);
+    stand.dataset.aspect = canvas.height > 0 ? String(canvas.width / canvas.height) : "0.45";
+    return stand;
+}
+/** 去掉立绘四周空白，让画布底边就是脚。 */
+function cropToBody(canvas) {
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx)
+        return;
+    const width = canvas.width;
+    const height = canvas.height;
+    let pixels;
+    try {
+        pixels = ctx.getImageData(0, 0, width, height).data;
+    }
+    catch {
+        return;
+    }
+    let minX = width;
+    let minY = height;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < height; y++) {
+        const row = y * width * 4;
+        for (let x = 0; x < width; x++) {
+            if (pixels[row + x * 4 + 3] < 16)
+                continue;
+            if (x < minX)
+                minX = x;
+            if (x > maxX)
+                maxX = x;
+            if (y < minY)
+                minY = y;
+            if (y > maxY)
+                maxY = y;
+        }
+    }
+    if (maxX < minX || maxY < minY)
+        return;
+    const bodyW = maxX - minX + 1;
+    const bodyH = maxY - minY + 1;
+    const copy = document.createElement("canvas");
+    copy.width = bodyW;
+    copy.height = bodyH;
+    copy.getContext("2d")?.drawImage(canvas, minX, minY, bodyW, bodyH, 0, 0, bodyW, bodyH);
+    canvas.width = bodyW;
+    canvas.height = bodyH;
+    canvas.getContext("2d")?.drawImage(copy, 0, 0);
+}
+function imageAspect(img) {
+    return img.naturalWidth > 0 && img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 1;
+}
+/** 半透明立绘，脚踩在角上，头顶放上下箭头。 */
+function placePortrait(stand, handle, img, frame, foot, imageH) {
+    const rect = img.getBoundingClientRect();
+    const parent = frame.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2)
+        return;
+    const stored = Number(stand.dataset.aspect);
+    const aspect = Number.isFinite(stored) && stored > 0 ? stored : 0.45;
+    const cssH = Math.max(1, imageH * rect.height);
+    const cssW = Math.max(1, cssH * aspect);
+    const ox = rect.left - parent.left;
+    const oy = rect.top - parent.top;
+    const footX = ox + foot.u * rect.width;
+    const footY = oy + foot.v * rect.height;
+    stand.style.visibility = "visible";
+    stand.style.opacity = "0.45";
+    stand.style.left = `${footX - cssW / 2}px`;
+    stand.style.top = `${footY - cssH}px`;
+    stand.style.width = `${cssW}px`;
+    stand.style.height = `${cssH}px`;
+    handle.style.left = `${footX}px`;
+    handle.style.top = `${footY - cssH}px`;
+}
+function editCorners(url, initial, blocksIn, done, host) {
+    const mark = markFrom(initial);
+    const blocks = (blocksIn ?? []).map((rect) => ({ ...rect }));
+    const hosted = Boolean(host);
+    const framed = hosted ? null : shell$1(t("corner.floorHelp"));
+    const root = framed?.root ?? host;
+    const box = framed?.box ?? host;
+    if (hosted) {
+        const heading = document.createElement("div");
+        heading.textContent = t("corner.floorHelp");
+        heading.style.cssText = "margin-bottom:8px;line-height:1.45;";
+        box.appendChild(heading);
+    }
+    const { frame, img, miss, load } = squareImage(url, 160);
+    const svg = svgOverlay();
+    const nearCanvas = playerPortrait();
+    const farCanvas = playerPortrait();
+    const nearPortrait = nearCanvas ? portraitStand(nearCanvas) : null;
+    const farPortrait = farCanvas ? portraitStand(farCanvas) : null;
+    const nearHandle = heightButton(t("corner.dragNear"));
+    const farHandle = heightButton(t("corner.dragFar"));
+    if (nearPortrait)
+        frame.append(nearPortrait);
+    if (farPortrait)
+        frame.append(farPortrait);
+    frame.append(svg, nearHandle, farHandle);
+    const handles = floorNames().map((name, index) => {
+        const handle = document.createElement("div");
+        handle.textContent = `${index + 1} ${name}`;
+        handle.style.cssText = "position:absolute;z-index:2;min-width:22px;height:26px;padding:0 7px;margin:-13px 0 0 -13px;border-radius:13px;border:2px solid #1c1a17;background:#e7b15a;color:#1c1a17;font:bold 12px sans-serif;display:flex;align-items:center;justify-content:center;cursor:grab;white-space:nowrap;touch-action:none;";
+        frame.appendChild(handle);
+        return handle;
+    });
+    let waitMount = 0;
+    const place = () => {
+        if (!root.isConnected) {
+            if (waitMount++ < 30)
+                requestAnimationFrame(place);
+            return;
+        }
+        const rect = img.getBoundingClientRect();
+        const parent = frame.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) {
+            requestAnimationFrame(place);
+            return;
+        }
+        svg.replaceChildren();
+        try {
+            const grids = roomGrids(mark);
+            drawPath(svg, pathOf(grids.floor, img, frame), "rgba(120,220,140,.9)", 1.4);
+        }
+        catch {
+            // 网格画不出来时仍可拖点。
+        }
+        const aspect = imageAspect(img);
+        if (mark.nearHeight == null || mark.farHeight == null) {
+            const seeded = resolvedHeights(mark, aspect);
+            mark.nearHeight = seeded.near;
+            mark.farHeight = seeded.far;
+        }
+        const ends = heightEnds(mark, aspect);
+        if (ends && nearPortrait && farPortrait) {
+            placePortrait(nearPortrait, nearHandle, img, frame, ends.near.uv, mark.nearHeight);
+            placePortrait(farPortrait, farHandle, img, frame, ends.far.uv, mark.farHeight);
+        }
+        handles.forEach((handle, index) => {
+            const point = mark.corners[index];
+            handle.style.left = `${rect.left - parent.left + point.u * rect.width}px`;
+            handle.style.top = `${rect.top - parent.top + point.v * rect.height}px`;
+        });
+    };
+    const fail = () => {
+        nearPortrait?.remove();
+        farPortrait?.remove();
+        nearHandle.remove();
+        farHandle.remove();
+        svg.remove();
+        for (const handle of handles)
+            handle.remove();
+        img.style.display = "none";
+        miss.style.display = "grid";
+    };
+    const finish = () => {
+        if (!hosted)
+            root.remove();
+        const aspect = imageAspect(img);
+        const heights = mark.nearHeight != null && mark.farHeight != null
+            ? orderBodyHeights(mark.nearHeight, mark.farHeight)
+            : resolvedHeights(mark, aspect);
+        done({
+            corners: copyPoints(mark.corners),
+            pitch: mark.pitch,
+            fov: mark.fov,
+            roomScale: mark.roomScale,
+            nearHeight: heights.near,
+            farHeight: heights.far,
+        }, blocks.map((rect) => ({ ...rect })));
+    };
+    img.onload = () => {
+        if (img.naturalWidth < 1) {
+            fail();
+            return;
+        }
+        place();
+    };
+    img.onerror = fail;
+    let drag = -1;
+    const onMove = (event) => {
+        if (drag < 0)
+            return;
+        const rect = img.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2)
+            return;
+        const point = mark.corners[drag];
+        const frameRect = frame.getBoundingClientRect();
+        const limitU = Math.max(0.05, (rect.left - frameRect.left) / rect.width);
+        const limitV = Math.max(0.05, (rect.top - frameRect.top) / rect.height);
+        point.u = clamp$1((event.clientX - rect.left) / rect.width, -limitU, 1 + limitU);
+        point.v = clamp$1((event.clientY - rect.top) / rect.height, -limitV, 1 + limitV);
+        place();
+    };
+    const onUp = () => {
+        drag = -1;
+    };
+    let heightDrag = null;
+    const onHeightMove = (event) => {
+        if (!heightDrag)
+            return;
+        const rect = img.getBoundingClientRect();
+        if (rect.height < 2 || mark.nearHeight == null || mark.farHeight == null)
+            return;
+        const next = heightDrag.h + (heightDrag.y - event.clientY) / rect.height;
+        if (heightDrag.which === "near")
+            mark.nearHeight = Math.max(clampBodyHeight(next), mark.farHeight);
+        else
+            mark.farHeight = Math.min(clampBodyHeight(next), mark.nearHeight);
+        place();
+    };
+    const onHeightUp = () => {
+        heightDrag = null;
+    };
+    const bindHeight = (handle, which) => {
+        handle.addEventListener("pointerdown", (event) => {
+            const current = which === "near" ? mark.nearHeight : mark.farHeight;
+            if (current == null)
+                return;
+            heightDrag = { which, y: event.clientY, h: current };
+            handle.setPointerCapture(event.pointerId);
+            event.preventDefault();
+            event.stopPropagation();
+        });
+        handle.addEventListener("pointermove", onHeightMove);
+        handle.addEventListener("pointerup", onHeightUp);
+        handle.addEventListener("pointercancel", onHeightUp);
+    };
+    bindHeight(nearHandle, "near");
+    bindHeight(farHandle, "far");
+    handles.forEach((handle, index) => {
+        handle.addEventListener("pointerdown", (event) => {
+            drag = index;
+            handle.setPointerCapture(event.pointerId);
+            event.preventDefault();
+        });
+        handle.addEventListener("pointermove", onMove);
+        handle.addEventListener("pointerup", onUp);
+        handle.addEventListener("pointercancel", onUp);
+    });
+    const row = document.createElement("div");
+    row.style.cssText = "margin-top:8px;line-height:normal;";
+    const ok = document.createElement("button");
+    ok.textContent = t("corner.make");
+    const cancel = document.createElement("button");
+    cancel.textContent = t("ui.cancel");
+    ok.style.marginRight = "8px";
+    ok.onclick = finish;
+    cancel.onclick = () => root.remove();
+    const blocksButton = document.createElement("button");
+    blocksButton.textContent = t("corner.blocks");
+    blocksButton.style.marginRight = "8px";
+    blocksButton.onclick = () => {
+        editBlocks(url, mark, blocks, (next) => {
+            blocks.splice(0, blocks.length, ...next.map((rect) => ({ ...rect })));
+            blocksButton.textContent = blocks.length ? t("corner.blocksCount", { count: blocks.length }) : t("corner.blocks");
+        });
+    };
+    if (blocks.length)
+        blocksButton.textContent = t("corner.blocksCount", { count: blocks.length });
+    if (hosted)
+        box.append(frame);
+    else {
+        row.append(blocksButton, ok, cancel);
+        box.append(frame, row);
+        document.body.appendChild(root);
+    }
+    load();
+    if (img.complete && img.naturalWidth > 0)
+        place();
+    if (hosted)
+        return { confirm: finish };
+}
+/** 在背景图上拖出地面不能走的矩形。只挡走路，不遮画面。 */
+function editBlocks(url, mark, initial, done) {
+    const blocks = (initial ?? []).map((rect) => ({ ...rect }));
+    const { root, box } = shell$1(t("corner.blockHelp"));
+    const { frame, img, miss, load } = squareImage(url);
+    const svg = svgOverlay();
+    frame.appendChild(svg);
+    const layer = document.createElement("div");
+    layer.style.cssText = "position:absolute;inset:0;z-index:2;";
+    frame.appendChild(layer);
+    let draft = null;
+    const paint = () => {
+        if (!root.isConnected)
+            return;
+        const rect = img.getBoundingClientRect();
+        if (rect.width < 2) {
+            requestAnimationFrame(paint);
+            return;
+        }
+        svg.replaceChildren();
+        try {
+            const outline = floorOutline(mark);
+            drawPath(svg, pathOf(outline.length >= 2 ? [[...outline, outline[0]]] : [], img, frame), "rgba(120,220,140,.95)", 2);
+        }
+        catch {
+            // 轮廓画不出来时仍可框选。
+        }
+        layer.replaceChildren();
+        const show = (item, remove) => {
+            const box = document.createElement("div");
+            box.style.cssText = `position:absolute;left:${item.u * 100}%;top:${item.v * 100}%;width:${item.w * 100}%;height:${item.h * 100}%;background:rgba(231,120,90,.28);border:2px solid #e7785a;box-sizing:border-box;`;
+            if (remove) {
+                const close = document.createElement("button");
+                close.textContent = "×";
+                close.style.cssText = "position:absolute;top:0;right:0;width:22px;height:22px;border:0;background:#e7785a;color:#1c1a17;font:bold 16px sans-serif;cursor:pointer;line-height:22px;padding:0;";
+                close.onpointerdown = (event) => {
+                    event.stopPropagation();
+                    event.preventDefault();
+                    remove();
+                };
+                box.appendChild(close);
+            }
+            layer.appendChild(box);
+        };
+        blocks.forEach((item, index) => show(item, () => {
+            blocks.splice(index, 1);
+            paint();
+        }));
+        if (draft) {
+            const u = Math.min(draft.u, draft.x);
+            const v = Math.min(draft.v, draft.y);
+            show({ u, v, w: Math.abs(draft.x - draft.u), h: Math.abs(draft.y - draft.v) }, null);
+        }
+    };
+    const local = (event) => {
+        const rect = img.getBoundingClientRect();
+        return {
+            u: clamp$1((event.clientX - rect.left) / rect.width, 0, 1),
+            v: clamp$1((event.clientY - rect.top) / rect.height, 0, 1),
+        };
+    };
+    layer.addEventListener("pointerdown", (event) => {
+        if (event.target !== layer)
+            return;
+        const point = local(event);
+        draft = { u: point.u, v: point.v, x: point.u, y: point.v };
+        layer.setPointerCapture(event.pointerId);
+        paint();
+    });
+    layer.addEventListener("pointermove", (event) => {
+        if (!draft)
+            return;
+        const point = local(event);
+        draft.x = point.u;
+        draft.y = point.v;
+        paint();
+    });
+    const finish = () => {
+        if (!draft)
+            return;
+        const u = Math.min(draft.u, draft.x);
+        const v = Math.min(draft.v, draft.y);
+        const w = Math.abs(draft.x - draft.u);
+        const h = Math.abs(draft.y - draft.v);
+        draft = null;
+        if (w >= 0.02 && h >= 0.02)
+            blocks.push({ u, v, w, h });
+        paint();
+    };
+    layer.addEventListener("pointerup", finish);
+    layer.addEventListener("pointercancel", finish);
+    img.onload = () => {
+        if (img.naturalWidth < 1) {
+            img.style.display = "none";
+            miss.style.display = "grid";
+            return;
+        }
+        paint();
+    };
+    img.onerror = () => {
+        img.style.display = "none";
+        miss.style.display = "grid";
+    };
+    const row = document.createElement("div");
+    row.style.cssText = "margin-top:8px;line-height:normal;";
+    const ok = document.createElement("button");
+    ok.textContent = t("corner.done");
+    const cancel = document.createElement("button");
+    cancel.textContent = t("ui.cancel");
+    ok.style.marginRight = "8px";
+    ok.onclick = () => {
+        root.remove();
+        done(blocks.map((rect) => ({ ...rect })));
+    };
+    cancel.onclick = () => root.remove();
+    row.append(ok, cancel);
+    box.append(frame, row);
+    document.body.appendChild(root);
+    load();
+    if (img.complete && img.naturalWidth > 0)
+        paint();
+}
+function farNames() {
+    return [t("corner.tl"), t("corner.bl"), t("corner.tr"), t("corner.br")];
+}
+/** 虚线按墙面轮廓走：左上、右上、右下、左下。 */
+const FAR_OUTLINE = [0, 2, 3, 1];
+/** 自由视角房间盒：把四个点拖到远处墙面。顺序是左上、左下、右上、右下。 */
+function editFarWall(url, initial, done, host) {
+    const corners = (initial && initial.length === 4 ? initial : farWallCorners()).map((point) => ({ ...point }));
+    const hosted = Boolean(host);
+    const root = hosted ? host : document.createElement("div");
+    if (!hosted)
+        root.style.cssText = "position:fixed;inset:0;z-index:200000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;";
+    const box = hosted ? host : document.createElement("div");
+    if (!hosted)
+        box.style.cssText = "background:#1c1a17;color:#f3efe6;padding:12px;border-radius:8px;max-width:92vw;";
+    const title = document.createElement("div");
+    title.textContent = t("corner.farHelp");
+    title.style.marginBottom = "8px";
+    const frame = document.createElement("div");
+    frame.style.cssText = "position:relative;display:inline-block;max-width:80vw;line-height:0;";
+    const img = document.createElement("img");
+    img.draggable = false;
+    img.alt = "";
+    img.style.cssText = "display:block;max-width:80vw;max-height:70vh;user-select:none;";
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:1;";
+    const polygon = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+    polygon.setAttribute("fill", "rgba(231,177,90,.2)");
+    polygon.setAttribute("stroke", "#ffe08a");
+    polygon.setAttribute("stroke-width", "2");
+    polygon.setAttribute("stroke-dasharray", "8 6");
+    polygon.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(polygon);
+    frame.append(img, svg);
+    const handles = farNames().map((name, index) => {
+        const handle = document.createElement("div");
+        handle.textContent = `${index + 1} ${name}`;
+        handle.style.cssText = "position:absolute;z-index:2;min-width:22px;height:26px;padding:0 7px;margin:-13px 0 0 -13px;border-radius:13px;border:2px solid #1c1a17;background:#e7b15a;color:#1c1a17;font:bold 12px sans-serif;display:flex;align-items:center;justify-content:center;cursor:grab;white-space:nowrap;touch-action:none;";
+        frame.appendChild(handle);
+        return handle;
+    });
+    let waitMount = 0;
+    const place = () => {
+        if (!root.isConnected) {
+            if (waitMount++ < 30)
+                requestAnimationFrame(place);
+            return;
+        }
+        const rect = img.getBoundingClientRect();
+        const parent = frame.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) {
+            if (waitMount++ < 30)
+                requestAnimationFrame(place);
+            return;
+        }
+        const points = corners.map((point) => ({
+            x: rect.left - parent.left + point.u * rect.width,
+            y: rect.top - parent.top + point.v * rect.height,
+        }));
+        polygon.setAttribute("points", FAR_OUTLINE.map((index) => `${points[index].x},${points[index].y}`).join(" "));
+        handles.forEach((handle, index) => {
+            handle.style.left = `${points[index].x}px`;
+            handle.style.top = `${points[index].y}px`;
+        });
+    };
+    const fail = () => {
+        svg.remove();
+        for (const handle of handles)
+            handle.remove();
+        img.style.display = "none";
+        const miss = document.createElement("div");
+        miss.textContent = t("corner.miss");
+        miss.style.cssText = "display:grid;width:min(80vw,720px);height:42vh;place-items:center;color:#a8a39a;font:14px sans-serif;";
+        frame.appendChild(miss);
+    };
+    img.onload = () => {
+        if (img.naturalWidth < 1) {
+            fail();
+            return;
+        }
+        place();
+    };
+    img.onerror = fail;
+    let drag = -1;
+    const onMove = (event) => {
+        if (drag < 0)
+            return;
+        const rect = img.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2)
+            return;
+        corners[drag].u = clamp$1((event.clientX - rect.left) / rect.width, 0, 1);
+        corners[drag].v = clamp$1((event.clientY - rect.top) / rect.height, 0, 1);
+        place();
+    };
+    const onUp = () => {
+        drag = -1;
+    };
+    handles.forEach((handle, index) => {
+        handle.addEventListener("pointerdown", (event) => {
+            drag = index;
+            handle.setPointerCapture(event.pointerId);
+            event.preventDefault();
+        });
+        handle.addEventListener("pointermove", onMove);
+        handle.addEventListener("pointerup", onUp);
+        handle.addEventListener("pointercancel", onUp);
+    });
+    const row = document.createElement("div");
+    row.style.cssText = "margin-top:8px;line-height:normal;";
+    const ok = document.createElement("button");
+    ok.textContent = t("corner.make");
+    const cancel = document.createElement("button");
+    cancel.textContent = t("ui.cancel");
+    ok.style.marginRight = "8px";
+    const finish = () => {
+        if (!hosted)
+            root.remove();
+        done(corners.map((point) => ({ ...point })));
+    };
+    ok.onclick = finish;
+    cancel.onclick = () => root.remove();
+    if (hosted)
+        box.append(title, frame);
+    else {
+        row.append(ok, cancel);
+        box.append(title, frame, row);
+        root.appendChild(box);
+        document.body.appendChild(root);
+    }
+    if (!mayDownload(url)) {
+        img.style.display = "none";
+        const miss = document.createElement("div");
+        miss.textContent = t("corner.untrusted");
+        miss.style.cssText = "display:grid;width:min(80vw,720px);height:42vh;place-items:center;color:#a8a39a;font:14px sans-serif;";
+        const domain = trustDomain(url);
+        if (domain) {
+            const trust = document.createElement("button");
+            trust.type = "button";
+            trust.textContent = t("dock.trust");
+            trust.onclick = () => {
+                askTrust(domain, () => {
+                    addTrustedHost(domain);
+                    miss.remove();
+                    img.style.display = "block";
+                    img.src = onlineAsset(url);
+                    if (img.complete && img.naturalWidth > 0)
+                        place();
+                });
+            };
+            miss.append(trust);
+        }
+        frame.appendChild(miss);
+        if (hosted)
+            return { confirm: finish };
+        return;
+    }
+    img.src = onlineAsset(url);
+    if (img.complete && img.naturalWidth > 0)
+        place();
+    if (hosted)
+        return { confirm: finish };
 }
 
 var countSource = "let nearRange = 1.5; // @param 靠近半径 [0.2, 8]\r\nlet menuLabels = [\"查看\", \"打开计数\", \"\"]; // @param 菜单 [3]\r\nlet title = \"计数\"; // @param 标题\r\nlet iconUrl = \"https://i.imgur.com/example.png\"; // @param 图标网址\r\n\r\nfunction menuItems() {\r\n    return menuLabels.map((label, entry) => ({ label, entry }));\r\n}\r\n\r\nfunction onNear() {\r\n    LSUi.toast(title);\r\n}\r\n\r\nfunction onClick() {\r\n    LSUi.show(uiTree());\r\n}\r\n\r\nfunction onMenu(entry) {\r\n    if (entry === 1) LSUi.show(uiTree());\r\n    else LSUi.toast(menuLabels[entry] || title);\r\n}\r\n\r\nfunction savedCount() {\r\n    const value = LSPlayer.getData(\"count\");\r\n    return typeof value === \"number\" ? value : 0;\r\n}\r\n\r\nfunction uiTree() {\r\n    const me = LSCharacter.self();\r\n    return {\r\n        type: \"panel\",\r\n        key: \"count\",\r\n        x: 0.08, y: 0.12, w: 0.42, h: 0.48,\r\n        title: title,\r\n        children: [\r\n            { type: \"row\", gap: 10, place: \"center\", children: [\r\n                { type: \"image\", url: iconUrl, wide: 72, high: 72, fit: \"cover\" },\r\n                { type: \"col\", gap: 8, children: [\r\n                    { type: \"text\", text: me ? me.name : \"客人\" },\r\n                    { type: \"text\", id: \"num\", text: \"当前 \" + savedCount() },\r\n                    { type: \"row\", gap: 8, wrap: true, children: [\r\n                        { type: \"button\", id: \"minus\", label: \"减一\" },\r\n                        { type: \"button\", id: \"plus\", label: \"加一\" },\r\n                        { type: \"button\", id: \"leave\", label: \"离开\" }\r\n                    ]}\r\n                ]}\r\n            ]}\r\n        ]\r\n    };\r\n}\r\n\r\nfunction onUi(id) {\r\n    if (id === \"leave\" || id === \"close\") {\r\n        LSUi.close(\"count\");\r\n        return;\r\n    }\r\n    if (id !== \"plus\" && id !== \"minus\") return;\r\n    LSPlayer.setData(\"count\", savedCount() + (id === \"plus\" ? 1 : -1));\r\n}\r\n";
@@ -51137,7 +52000,7 @@ function pickModel(current, library, startCreate = false, onEdit) {
     let selected = current.trim();
     let paint = () => undefined;
     let paintFoot = () => undefined;
-    const back = shell$1(t("picker.modelDialog"));
+    const back = shell(t("picker.modelDialog"));
     const dialog = back.firstElementChild;
     const tabs = tabBar([["library", t("picker.library")], ["create", t("picker.create")]], (id) => {
         tab = id;
@@ -51289,7 +52152,7 @@ function pickShader(options) {
     let paint = () => undefined;
     let paintCheck = () => undefined;
     let paintFoot = () => undefined;
-    const back = shell$1(t("picker.shaderDialog"));
+    const back = shell(t("picker.shaderDialog"));
     const dialog = back.firstElementChild;
     const tabs = tabBar([["library", t("picker.library")], ["create", t("picker.create")]], (id) => {
         tab = id;
@@ -51552,7 +52415,7 @@ function nameField(placeholder) {
     wrap.append(label, input);
     return { wrap, input };
 }
-function shell$1(title) {
+function shell(title) {
     const back = document.createElement("div");
     back.className = "lsp-back";
     const dialog = document.createElement("div");
@@ -51622,7 +52485,7 @@ function pickScript(options) {
     let paint = () => undefined;
     let paintCheck = () => undefined;
     let paintFoot = () => undefined;
-    const back = shell$1(t("picker.scriptDialog"));
+    const back = shell(t("picker.scriptDialog"));
     const dialog = back.firstElementChild;
     const tabs = tabBar([["library", t("picker.library")], ["create", t("picker.create")], ["samples", t("picker.samples")]], (id) => {
         tab = id;
@@ -52612,7 +53475,7 @@ function alphaHex(alpha) {
 function toColor(value) {
     return value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#d9d3c7";
 }
-function clamp$1(value, min, max) {
+function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
 }
 function formatNum(value) {
@@ -54709,11 +55572,10 @@ class SceneInspector {
         const useEnv = document.createElement("label");
         useEnv.className = "lse-check";
         useEnv.append(toggle, document.createTextNode(t("ui.useEnv")));
-        if (profile.ownsView)
-            fields.push(useEnv);
+        fields.push(useEnv);
         const wrap = document.createElement("div");
         wrap.style.display = "contents";
-        wrap.append(section(t("ui.sceneSettings"), ...fields), ...(profile.ownsView ? [env] : []));
+        wrap.append(section(t("ui.sceneSettings"), ...fields), env);
         return wrap;
     }
     envShader(scene) {
@@ -56580,7 +57442,7 @@ function noopActions() {
         reconfigureRoom: noop, markBlocks: noop,
         setRole: noop, setShape: noop, setMaterial: noop, setLight: noop, setUrl: noop, setTransform: noop, setName: noop,
         closeFront: noop, setFrontColor: noop, setMode: noop, setSceneMode: noop, setFixedPitch: noop, setFov: noop,
-        setRoomScale: noop, setFar: noop, setFarDistance: noop, finishSetup: noop, remove: noop, moveNode: noop,
+        setRoomScale: noop, setFar: noop, setFarDistance: noop, finishSetup: noop, placeSetupFixed: noop, placeSetupBox: noop, remove: noop, moveNode: noop,
         placeSpawn: noop, clearSpawn: noop, resetLineup: noop, setFacing: noop, replaceScene: noop, deleteScene: noop,
         selectScene: noop, addScene: noop, setMainScene: noop, setSceneName: noop, setSceneUrl: noop, removeSceneSlot: noop,
         setEnv: noop, setEnvUrl: noop, setTexture: noop,
@@ -57568,6 +58430,10 @@ class EditorPanel {
     anchorReady = false;
     anchorSelection = null;
     setupStep = null;
+    wizardKey = "";
+    setupUrl = "";
+    setupName = "";
+    markMount = null;
     scene = null;
     book = null;
     currentId = null;
@@ -57860,11 +58726,16 @@ class EditorPanel {
             this.anchorReady = false;
             this.ins.liveInputs.clear();
             this.setupStep = null;
+            this.setupUrl = "";
+            this.setupName = "";
+            this.markMount = null;
             this.locked = false;
             this.root.classList.remove("lse-locked");
             dismissPicker();
             dismissAssetPicker();
             dismissSceneTransfer();
+            closeSceneWizard();
+            this.wizardKey = "";
         }
     }
     setClassic(classic) {
@@ -57873,8 +58744,12 @@ class EditorPanel {
     }
     beginSetup() {
         this.setupStep = "mode";
+        this.setupUrl = "";
+        this.setupName = "";
+        this.markMount = null;
         this.inspectorKey = "";
         this.holdInspector = false;
+        this.paintWizard();
     }
     showModeStep() {
         this.beginSetup();
@@ -57882,14 +58757,24 @@ class EditorPanel {
     showBackgroundStep() {
         this.setupStep = "background";
         this.inspectorKey = "";
+        this.paintWizard();
     }
     showSheetStep() {
-        this.setupStep = "sheet";
+        this.showBackgroundStep();
+    }
+    showDoneStep() {
+        this.setupStep = "done";
         this.inspectorKey = "";
+        this.paintWizard();
     }
     finishSetup() {
         this.setupStep = null;
+        this.setupUrl = "";
+        this.setupName = "";
+        this.markMount = null;
         this.inspectorKey = "";
+        closeSceneWizard();
+        this.wizardKey = "";
     }
     message(text) {
         this.status.textContent = text;
@@ -57948,8 +58833,8 @@ class EditorPanel {
             if (!this.windowDrag || this.windowDrag.el !== target || (event.buttons & 1) === 0)
                 return;
             const width = target.offsetWidth;
-            const left = clamp$1(event.clientX - this.windowDrag.dx, 48 - width, window.innerWidth - 48);
-            const top = clamp$1(event.clientY - this.windowDrag.dy, 0, window.innerHeight - 28);
+            const left = clamp(event.clientX - this.windowDrag.dx, 48 - width, window.innerWidth - 48);
+            const top = clamp(event.clientY - this.windowDrag.dy, 0, window.innerHeight - 28);
             target.style.left = `${left}px`;
             target.style.top = `${top}px`;
         });
@@ -58056,8 +58941,11 @@ class EditorPanel {
             this.usageDirty = true;
         this.shareUsed = shareUsed;
         this.caps = this.personal ? personalCaps(book, scene) : roomCaps(book, scene, currentId);
-        if (!this.editing || !book || !scene)
+        if (!this.editing || !book || !scene) {
+            closeSceneWizard();
+            this.wizardKey = "";
             return;
+        }
         this.locked = this.caps.locked;
         this.root.classList.toggle("lse-locked", this.locked);
         this.showUsage(book);
@@ -58103,6 +58991,7 @@ class EditorPanel {
             this.renderInspector(scene, selected);
             this.paintLockedInspector();
         }
+        this.paintWizard();
         if (selected === SPAWN_ID && scene.spawn) {
             const spawn = scene.spawn;
             this.ins.writeLive({ x: spawn.x, y: spawn.y, z: spawn.z }, spawn.rotation, spawn.scale);
@@ -58199,9 +59088,13 @@ class EditorPanel {
             if (this.personal)
                 this.inspector.append(hint$1(t("ui.personalEditHint")));
             else if (this.setupStep)
-                this.inspector.append(this.sceneIns.setupForm());
+                this.inspector.append(hint$1(t("ui.createSetupHint")));
             else
                 this.inspector.append(hint$1(t("ui.bookWindowHint")));
+            return;
+        }
+        if (this.setupStep) {
+            this.inspector.append(hint$1(t("ui.createSetupHint")));
             return;
         }
         const slot = this.book?.scenes.find((item) => item.id === selected);
@@ -58239,6 +59132,103 @@ class EditorPanel {
         this.inspector.append(this.ins.transformSection(node), this.ins.detailSection(node));
         if (isEntityKind(node.kind) && this.caps.scripts)
             this.inspector.append(this.ins.functionSection(node));
+    }
+    paintWizard() {
+        const step = this.setupStep === "sheet" ? "background" : this.setupStep;
+        const key = step ? `${step}:${sceneModeOf(this.scene?.mode)}:${this.setupUrl}` : "";
+        if (key === this.wizardKey && (step ? document.querySelector(".lse-wiz-back") : !document.querySelector(".lse-wiz-back")))
+            return;
+        this.wizardKey = key;
+        this.markMount = null;
+        paintSceneWizard({
+            step: () => step,
+            mode: () => sceneModeOf(this.scene?.mode),
+            url: () => this.setupUrl,
+            chooseMode: (mode) => this.actions.setSceneMode(mode),
+            pickBackground: () => this.pickSetupBackground(),
+            fillDefaultBackground: () => this.fillDefaultBackground(),
+            next: () => this.nextSetup(),
+            done: () => this.actions.finishSetup(),
+            mountSlot: (host) => host.append(this.ins.imageSlot(this.setupUrl, (url, name) => {
+                this.setupUrl = url;
+                this.setupName = name ?? "";
+                this.wizardKey = "";
+                this.paintWizard();
+            }, t("ui.addBackdrop"), t("ui.pickImage"), true)),
+            mountMark: (host) => this.mountSetupMark(host),
+        });
+    }
+    pickSetupBackground() {
+        const scene = this.scene;
+        if (!scene)
+            return;
+        void pickImage(this.setupUrl, this.ins.libraryImages(), scene.textures ?? [], nextAssetName(scene.assets, "image"), false, (id) => this.libraryWin.openAsset(id)).then((picked) => {
+            if (!picked?.url)
+                return;
+            this.actions.setTexture(picked.url, picked.wrap);
+            this.setupUrl = picked.url;
+            this.setupName = picked.created ? (picked.name ?? "") : "";
+            this.wizardKey = "";
+            this.paintWizard();
+        });
+    }
+    fillDefaultBackground() {
+        const url = defaultRoomBackgroundUrl();
+        if (!url) {
+            this.message(t("msg.needBackdropUrl"));
+            return;
+        }
+        this.setupUrl = url;
+        this.setupName = "";
+        this.wizardKey = "";
+        this.paintWizard();
+    }
+    nextSetup() {
+        const url = this.setupUrl.trim();
+        if (!url)
+            return;
+        const mode = sceneModeOf(this.scene?.mode);
+        if (this.setupStep === "background") {
+            if (mode === "2d") {
+                this.actions.addSheet(url);
+                if (this.setupName)
+                    this.actions.namePickedAsset("image", url, "", this.setupName);
+                return;
+            }
+            this.setupStep = "mark";
+            this.wizardKey = "";
+            this.paintWizard();
+            return;
+        }
+        if (this.setupStep === "mark")
+            this.markMount?.confirm();
+    }
+    mountSetupMark(host) {
+        const url = this.setupUrl.trim();
+        if (!url)
+            return;
+        const mode = sceneModeOf(this.scene?.mode);
+        if (mode === "fixed") {
+            const mounted = editCorners(url, { pitch: this.scene?.pitch ?? DEFAULT_FIXED_PITCH, fov: this.scene?.fov ?? DEFAULT_FOV, roomScale: 1 }, undefined, (mark, blocks) => {
+                this.finishSetupMark(url, mark, blocks);
+            }, host);
+            this.markMount = mounted ?? null;
+            return;
+        }
+        const mounted = editFarWall(url, undefined, (corners) => {
+            this.finishSetupBox(url, corners);
+        }, host);
+        this.markMount = mounted ?? null;
+    }
+    finishSetupMark(url, mark, blocks) {
+        this.actions.placeSetupFixed(url, mark, blocks);
+        if (this.setupName)
+            this.actions.namePickedAsset("image", url, "", this.setupName);
+    }
+    finishSetupBox(url, corners) {
+        this.actions.placeSetupBox(url, corners);
+        if (this.setupName)
+            this.actions.namePickedAsset("image", url, "", this.setupName);
     }
 }
 
@@ -59362,686 +60352,6 @@ function clearShareLayer() {
     shareLayerNodes = [];
 }
 
-function floorNames() {
-    return [t("corner.tl"), t("corner.tr"), t("corner.br"), t("corner.bl")];
-}
-function clamp(value, min, max) {
-    return Math.min(max, Math.max(min, value));
-}
-function copyPoints(points) {
-    return points.map((point) => ({ u: point.u, v: point.v }));
-}
-function squareImage(url, pad = 0) {
-    const frame = document.createElement("div");
-    frame.style.cssText = `position:relative;display:inline-block;line-height:0;padding:${pad}px;background:#141210;`;
-    const img = document.createElement("img");
-    img.draggable = false;
-    img.alt = "";
-    const edge = pad > 0 ? "outline:1px dashed rgba(243,239,230,.45);" : "";
-    img.style.cssText = `display:block;width:auto;height:auto;max-width:min(78vw,1100px);max-height:68vh;object-fit:contain;user-select:none;background:#111;${edge}`;
-    const miss = document.createElement("div");
-    miss.textContent = t("corner.miss");
-    miss.style.cssText = "display:none;width:min(78vw,720px);height:42vh;place-items:center;color:#a8a39a;font:14px sans-serif;";
-    frame.append(img, miss);
-    return {
-        frame,
-        img,
-        miss,
-        load: () => {
-            if (!mayDownload(url)) {
-                img.style.display = "none";
-                miss.textContent = t("corner.untrusted");
-                miss.style.display = "grid";
-                const domain = trustDomain(url);
-                if (!domain || miss.querySelector("button"))
-                    return;
-                const trust = document.createElement("button");
-                trust.type = "button";
-                trust.textContent = t("dock.trust");
-                trust.style.cssText = "margin-top:8px;padding:4px 10px;cursor:pointer;";
-                trust.onclick = () => {
-                    askTrust(domain, () => {
-                        addTrustedHost(domain);
-                        miss.style.display = "none";
-                        miss.replaceChildren();
-                        miss.textContent = t("corner.miss");
-                        img.style.display = "block";
-                        img.src = onlineAsset(url);
-                    });
-                };
-                miss.replaceChildren(document.createTextNode(t("corner.untrusted")), trust);
-                miss.style.display = "grid";
-                return;
-            }
-            img.src = onlineAsset(url);
-        },
-    };
-}
-function svgOverlay() {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:1;";
-    return svg;
-}
-function pathOf(lines, img, frame) {
-    const rect = img.getBoundingClientRect();
-    const parent = frame.getBoundingClientRect();
-    if (rect.width < 2)
-        return "";
-    const ox = rect.left - parent.left;
-    const oy = rect.top - parent.top;
-    return lines.map((line) => line.map((point, index) => {
-        const x = ox + point.u * rect.width;
-        const y = oy + point.v * rect.height;
-        return `${index === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
-    }).join(" ")).join(" ");
-}
-function drawPath(svg, d, color, width) {
-    if (!d)
-        return;
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", d);
-    path.setAttribute("fill", "none");
-    path.setAttribute("stroke", color);
-    path.setAttribute("stroke-width", String(width));
-    path.setAttribute("stroke-linejoin", "round");
-    svg.appendChild(path);
-}
-function shell(title) {
-    const root = document.createElement("div");
-    root.style.cssText = "position:fixed;inset:0;z-index:200000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;";
-    const box = document.createElement("div");
-    box.style.cssText = "background:#1c1a17;color:#f3efe6;padding:16px;border-radius:8px;max-width:96vw;max-height:96vh;overflow:auto;";
-    const heading = document.createElement("div");
-    heading.textContent = title;
-    heading.style.cssText = "margin-bottom:8px;line-height:1.45;max-width:72vw;";
-    box.appendChild(heading);
-    root.appendChild(box);
-    return { root, box };
-}
-function markFrom(initial) {
-    const corners = initial?.corners?.length === 4 ? copyPoints(initial.corners) : defaultCorners();
-    const pitch = Number.isFinite(initial?.pitch) ? clamp(initial.pitch, FIXED_PITCH_MIN, FIXED_PITCH_MAX) : DEFAULT_FIXED_PITCH;
-    const fov = Number.isFinite(initial?.fov) ? clamp(initial.fov, FOV_MIN, FOV_MAX) : DEFAULT_FOV;
-    const roomScale = clampRoomScale(initial?.roomScale ?? DEFAULT_ROOM_SCALE);
-    const mark = { corners, pitch, fov, roomScale };
-    if (typeof initial?.nearHeight === "number" && typeof initial?.farHeight === "number") {
-        const ordered = orderBodyHeights(initial.nearHeight, initial.farHeight);
-        mark.nearHeight = ordered.near;
-        mark.farHeight = ordered.far;
-    }
-    return mark;
-}
-function heightButton(title) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.title = title;
-    button.style.cssText = "position:absolute;z-index:4;width:26px;height:40px;margin:-20px 0 0 -13px;padding:0;border-radius:13px;border:2px solid #1c1a17;background:#f3efe6;color:#1c1a17;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:ns-resize;touch-action:none;font:bold 11px/1 sans-serif;";
-    const up = document.createElement("span");
-    up.textContent = "▲";
-    const down = document.createElement("span");
-    down.textContent = "▼";
-    button.append(up, down);
-    return button;
-}
-const CANVAS_UPPER$1 = 700;
-/** 主角当前立绘，裁成和场景里一样的站立范围。 */
-function playerPortrait() {
-    if (typeof Player === "undefined")
-        return null;
-    try {
-        if (Player.MustDraw || !Player.Canvas)
-            CharacterLoadCanvas(Player);
-    }
-    catch {
-        return null;
-    }
-    const source = Player.Canvas;
-    if (!source)
-        return null;
-    const ratio = Player.HeightRatio || 1;
-    const proportion = Player.HeightRatioProportion ?? 1;
-    const modifier = Player.HeightModifier || 0;
-    const yOffset = 1000 * (1 - ratio) * proportion - modifier * ratio;
-    const srcH = Math.min(source.height, Math.max(1, 1000 / ratio));
-    const shift = Number.isFinite(yOffset) ? yOffset / ratio : 0;
-    let srcY = CANVAS_UPPER$1 - shift;
-    if (srcY < 0)
-        srcY = 0;
-    if (srcY + srcH > source.height)
-        srcY = Math.max(0, source.height - srcH);
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, source.width);
-    canvas.height = Math.max(1, Math.round(srcH));
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx)
-        return null;
-    ctx.drawImage(source, 0, srcY, source.width, srcH, 0, 0, canvas.width, canvas.height);
-    cropToBody(canvas);
-    return canvas;
-}
-/** 立绘放在普通盒子里。游戏会把所有 canvas 拉满，不能直接拿画布来定位。 */
-function portraitStand(canvas) {
-    const stand = document.createElement("div");
-    stand.style.cssText = "position:absolute;z-index:1;pointer-events:none;visibility:hidden;overflow:hidden;";
-    canvas.style.cssText = "position:absolute;left:0;top:0;right:auto;bottom:auto;width:100%;height:100%;margin:0;max-width:none;max-height:none;display:block;";
-    stand.append(canvas);
-    stand.dataset.aspect = canvas.height > 0 ? String(canvas.width / canvas.height) : "0.45";
-    return stand;
-}
-/** 去掉立绘四周空白，让画布底边就是脚。 */
-function cropToBody(canvas) {
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx)
-        return;
-    const width = canvas.width;
-    const height = canvas.height;
-    let pixels;
-    try {
-        pixels = ctx.getImageData(0, 0, width, height).data;
-    }
-    catch {
-        return;
-    }
-    let minX = width;
-    let minY = height;
-    let maxX = -1;
-    let maxY = -1;
-    for (let y = 0; y < height; y++) {
-        const row = y * width * 4;
-        for (let x = 0; x < width; x++) {
-            if (pixels[row + x * 4 + 3] < 16)
-                continue;
-            if (x < minX)
-                minX = x;
-            if (x > maxX)
-                maxX = x;
-            if (y < minY)
-                minY = y;
-            if (y > maxY)
-                maxY = y;
-        }
-    }
-    if (maxX < minX || maxY < minY)
-        return;
-    const bodyW = maxX - minX + 1;
-    const bodyH = maxY - minY + 1;
-    const copy = document.createElement("canvas");
-    copy.width = bodyW;
-    copy.height = bodyH;
-    copy.getContext("2d")?.drawImage(canvas, minX, minY, bodyW, bodyH, 0, 0, bodyW, bodyH);
-    canvas.width = bodyW;
-    canvas.height = bodyH;
-    canvas.getContext("2d")?.drawImage(copy, 0, 0);
-}
-function imageAspect(img) {
-    return img.naturalWidth > 0 && img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 1;
-}
-/** 半透明立绘，脚踩在角上，头顶放上下箭头。 */
-function placePortrait(stand, handle, img, frame, foot, imageH) {
-    const rect = img.getBoundingClientRect();
-    const parent = frame.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2)
-        return;
-    const stored = Number(stand.dataset.aspect);
-    const aspect = Number.isFinite(stored) && stored > 0 ? stored : 0.45;
-    const cssH = Math.max(1, imageH * rect.height);
-    const cssW = Math.max(1, cssH * aspect);
-    const ox = rect.left - parent.left;
-    const oy = rect.top - parent.top;
-    const footX = ox + foot.u * rect.width;
-    const footY = oy + foot.v * rect.height;
-    stand.style.visibility = "visible";
-    stand.style.opacity = "0.45";
-    stand.style.left = `${footX - cssW / 2}px`;
-    stand.style.top = `${footY - cssH}px`;
-    stand.style.width = `${cssW}px`;
-    stand.style.height = `${cssH}px`;
-    handle.style.left = `${footX}px`;
-    handle.style.top = `${footY - cssH}px`;
-}
-/** 拖地面的四个角，并对照主角身高。背景图按原比例显示。 */
-function editCorners(url, initial, blocksIn, done) {
-    const mark = markFrom(initial);
-    const blocks = (blocksIn ?? []).map((rect) => ({ ...rect }));
-    const { root, box } = shell(t("corner.floorHelp"));
-    const { frame, img, miss, load } = squareImage(url, 160);
-    const svg = svgOverlay();
-    const nearCanvas = playerPortrait();
-    const farCanvas = playerPortrait();
-    const nearPortrait = nearCanvas ? portraitStand(nearCanvas) : null;
-    const farPortrait = farCanvas ? portraitStand(farCanvas) : null;
-    const nearHandle = heightButton(t("corner.dragNear"));
-    const farHandle = heightButton(t("corner.dragFar"));
-    if (nearPortrait)
-        frame.append(nearPortrait);
-    if (farPortrait)
-        frame.append(farPortrait);
-    frame.append(svg, nearHandle, farHandle);
-    const handles = floorNames().map((name, index) => {
-        const handle = document.createElement("div");
-        handle.textContent = `${index + 1} ${name}`;
-        handle.style.cssText = "position:absolute;z-index:2;min-width:22px;height:26px;padding:0 7px;margin:-13px 0 0 -13px;border-radius:13px;border:2px solid #1c1a17;background:#e7b15a;color:#1c1a17;font:bold 12px sans-serif;display:flex;align-items:center;justify-content:center;cursor:grab;white-space:nowrap;touch-action:none;";
-        frame.appendChild(handle);
-        return handle;
-    });
-    const place = () => {
-        if (!root.isConnected)
-            return;
-        const rect = img.getBoundingClientRect();
-        const parent = frame.getBoundingClientRect();
-        if (rect.width < 2 || rect.height < 2) {
-            requestAnimationFrame(place);
-            return;
-        }
-        svg.replaceChildren();
-        try {
-            const grids = roomGrids(mark);
-            drawPath(svg, pathOf(grids.floor, img, frame), "rgba(120,220,140,.9)", 1.4);
-        }
-        catch {
-            // 网格画不出来时仍可拖点。
-        }
-        const aspect = imageAspect(img);
-        if (mark.nearHeight == null || mark.farHeight == null) {
-            const seeded = resolvedHeights(mark, aspect);
-            mark.nearHeight = seeded.near;
-            mark.farHeight = seeded.far;
-        }
-        const ends = heightEnds(mark, aspect);
-        if (ends && nearPortrait && farPortrait) {
-            placePortrait(nearPortrait, nearHandle, img, frame, ends.near.uv, mark.nearHeight);
-            placePortrait(farPortrait, farHandle, img, frame, ends.far.uv, mark.farHeight);
-        }
-        handles.forEach((handle, index) => {
-            const point = mark.corners[index];
-            handle.style.left = `${rect.left - parent.left + point.u * rect.width}px`;
-            handle.style.top = `${rect.top - parent.top + point.v * rect.height}px`;
-        });
-    };
-    const fail = () => {
-        nearPortrait?.remove();
-        farPortrait?.remove();
-        nearHandle.remove();
-        farHandle.remove();
-        svg.remove();
-        for (const handle of handles)
-            handle.remove();
-        img.style.display = "none";
-        miss.style.display = "grid";
-    };
-    img.onload = () => {
-        if (img.naturalWidth < 1) {
-            fail();
-            return;
-        }
-        place();
-    };
-    img.onerror = fail;
-    let drag = -1;
-    const onMove = (event) => {
-        if (drag < 0)
-            return;
-        const rect = img.getBoundingClientRect();
-        if (rect.width < 2 || rect.height < 2)
-            return;
-        const point = mark.corners[drag];
-        const frameRect = frame.getBoundingClientRect();
-        const limitU = Math.max(0.05, (rect.left - frameRect.left) / rect.width);
-        const limitV = Math.max(0.05, (rect.top - frameRect.top) / rect.height);
-        point.u = clamp((event.clientX - rect.left) / rect.width, -limitU, 1 + limitU);
-        point.v = clamp((event.clientY - rect.top) / rect.height, -limitV, 1 + limitV);
-        place();
-    };
-    const onUp = () => {
-        drag = -1;
-    };
-    let heightDrag = null;
-    const onHeightMove = (event) => {
-        if (!heightDrag)
-            return;
-        const rect = img.getBoundingClientRect();
-        if (rect.height < 2 || mark.nearHeight == null || mark.farHeight == null)
-            return;
-        const next = heightDrag.h + (heightDrag.y - event.clientY) / rect.height;
-        if (heightDrag.which === "near")
-            mark.nearHeight = Math.max(clampBodyHeight(next), mark.farHeight);
-        else
-            mark.farHeight = Math.min(clampBodyHeight(next), mark.nearHeight);
-        place();
-    };
-    const onHeightUp = () => {
-        heightDrag = null;
-    };
-    const bindHeight = (handle, which) => {
-        handle.addEventListener("pointerdown", (event) => {
-            const current = which === "near" ? mark.nearHeight : mark.farHeight;
-            if (current == null)
-                return;
-            heightDrag = { which, y: event.clientY, h: current };
-            handle.setPointerCapture(event.pointerId);
-            event.preventDefault();
-            event.stopPropagation();
-        });
-        handle.addEventListener("pointermove", onHeightMove);
-        handle.addEventListener("pointerup", onHeightUp);
-        handle.addEventListener("pointercancel", onHeightUp);
-    };
-    bindHeight(nearHandle, "near");
-    bindHeight(farHandle, "far");
-    handles.forEach((handle, index) => {
-        handle.addEventListener("pointerdown", (event) => {
-            drag = index;
-            handle.setPointerCapture(event.pointerId);
-            event.preventDefault();
-        });
-        handle.addEventListener("pointermove", onMove);
-        handle.addEventListener("pointerup", onUp);
-        handle.addEventListener("pointercancel", onUp);
-    });
-    const row = document.createElement("div");
-    row.style.cssText = "margin-top:8px;line-height:normal;";
-    const ok = document.createElement("button");
-    ok.textContent = t("corner.make");
-    const cancel = document.createElement("button");
-    cancel.textContent = t("ui.cancel");
-    ok.style.marginRight = "8px";
-    ok.onclick = () => {
-        root.remove();
-        const aspect = imageAspect(img);
-        const heights = mark.nearHeight != null && mark.farHeight != null
-            ? orderBodyHeights(mark.nearHeight, mark.farHeight)
-            : resolvedHeights(mark, aspect);
-        done({
-            corners: copyPoints(mark.corners),
-            pitch: mark.pitch,
-            fov: mark.fov,
-            roomScale: mark.roomScale,
-            nearHeight: heights.near,
-            farHeight: heights.far,
-        }, blocks.map((rect) => ({ ...rect })));
-    };
-    cancel.onclick = () => root.remove();
-    const blocksButton = document.createElement("button");
-    blocksButton.textContent = t("corner.blocks");
-    blocksButton.style.marginRight = "8px";
-    blocksButton.onclick = () => {
-        editBlocks(url, mark, blocks, (next) => {
-            blocks.splice(0, blocks.length, ...next.map((rect) => ({ ...rect })));
-            blocksButton.textContent = blocks.length ? t("corner.blocksCount", { count: blocks.length }) : t("corner.blocks");
-        });
-    };
-    if (blocks.length)
-        blocksButton.textContent = t("corner.blocksCount", { count: blocks.length });
-    row.append(blocksButton, ok, cancel);
-    box.append(frame, row);
-    document.body.appendChild(root);
-    load();
-    if (img.complete && img.naturalWidth > 0)
-        place();
-}
-/** 在背景图上拖出地面不能走的矩形。只挡走路，不遮画面。 */
-function editBlocks(url, mark, initial, done) {
-    const blocks = (initial ?? []).map((rect) => ({ ...rect }));
-    const { root, box } = shell(t("corner.blockHelp"));
-    const { frame, img, miss, load } = squareImage(url);
-    const svg = svgOverlay();
-    frame.appendChild(svg);
-    const layer = document.createElement("div");
-    layer.style.cssText = "position:absolute;inset:0;z-index:2;";
-    frame.appendChild(layer);
-    let draft = null;
-    const paint = () => {
-        if (!root.isConnected)
-            return;
-        const rect = img.getBoundingClientRect();
-        if (rect.width < 2) {
-            requestAnimationFrame(paint);
-            return;
-        }
-        svg.replaceChildren();
-        try {
-            const outline = floorOutline(mark);
-            drawPath(svg, pathOf(outline.length >= 2 ? [[...outline, outline[0]]] : [], img, frame), "rgba(120,220,140,.95)", 2);
-        }
-        catch {
-            // 轮廓画不出来时仍可框选。
-        }
-        layer.replaceChildren();
-        const show = (item, remove) => {
-            const box = document.createElement("div");
-            box.style.cssText = `position:absolute;left:${item.u * 100}%;top:${item.v * 100}%;width:${item.w * 100}%;height:${item.h * 100}%;background:rgba(231,120,90,.28);border:2px solid #e7785a;box-sizing:border-box;`;
-            if (remove) {
-                const close = document.createElement("button");
-                close.textContent = "×";
-                close.style.cssText = "position:absolute;top:0;right:0;width:22px;height:22px;border:0;background:#e7785a;color:#1c1a17;font:bold 16px sans-serif;cursor:pointer;line-height:22px;padding:0;";
-                close.onpointerdown = (event) => {
-                    event.stopPropagation();
-                    event.preventDefault();
-                    remove();
-                };
-                box.appendChild(close);
-            }
-            layer.appendChild(box);
-        };
-        blocks.forEach((item, index) => show(item, () => {
-            blocks.splice(index, 1);
-            paint();
-        }));
-        if (draft) {
-            const u = Math.min(draft.u, draft.x);
-            const v = Math.min(draft.v, draft.y);
-            show({ u, v, w: Math.abs(draft.x - draft.u), h: Math.abs(draft.y - draft.v) }, null);
-        }
-    };
-    const local = (event) => {
-        const rect = img.getBoundingClientRect();
-        return {
-            u: clamp((event.clientX - rect.left) / rect.width, 0, 1),
-            v: clamp((event.clientY - rect.top) / rect.height, 0, 1),
-        };
-    };
-    layer.addEventListener("pointerdown", (event) => {
-        if (event.target !== layer)
-            return;
-        const point = local(event);
-        draft = { u: point.u, v: point.v, x: point.u, y: point.v };
-        layer.setPointerCapture(event.pointerId);
-        paint();
-    });
-    layer.addEventListener("pointermove", (event) => {
-        if (!draft)
-            return;
-        const point = local(event);
-        draft.x = point.u;
-        draft.y = point.v;
-        paint();
-    });
-    const finish = () => {
-        if (!draft)
-            return;
-        const u = Math.min(draft.u, draft.x);
-        const v = Math.min(draft.v, draft.y);
-        const w = Math.abs(draft.x - draft.u);
-        const h = Math.abs(draft.y - draft.v);
-        draft = null;
-        if (w >= 0.02 && h >= 0.02)
-            blocks.push({ u, v, w, h });
-        paint();
-    };
-    layer.addEventListener("pointerup", finish);
-    layer.addEventListener("pointercancel", finish);
-    img.onload = () => {
-        if (img.naturalWidth < 1) {
-            img.style.display = "none";
-            miss.style.display = "grid";
-            return;
-        }
-        paint();
-    };
-    img.onerror = () => {
-        img.style.display = "none";
-        miss.style.display = "grid";
-    };
-    const row = document.createElement("div");
-    row.style.cssText = "margin-top:8px;line-height:normal;";
-    const ok = document.createElement("button");
-    ok.textContent = t("corner.done");
-    const cancel = document.createElement("button");
-    cancel.textContent = t("ui.cancel");
-    ok.style.marginRight = "8px";
-    ok.onclick = () => {
-        root.remove();
-        done(blocks.map((rect) => ({ ...rect })));
-    };
-    cancel.onclick = () => root.remove();
-    row.append(ok, cancel);
-    box.append(frame, row);
-    document.body.appendChild(root);
-    load();
-    if (img.complete && img.naturalWidth > 0)
-        paint();
-}
-function farNames() {
-    return [t("corner.tl"), t("corner.bl"), t("corner.tr"), t("corner.br")];
-}
-/** 虚线按墙面轮廓走：左上、右上、右下、左下。 */
-const FAR_OUTLINE = [0, 2, 3, 1];
-/** 自由视角房间盒：把四个点拖到远处墙面。顺序是左上、左下、右上、右下。 */
-function editFarWall(url, initial, done) {
-    const corners = (initial && initial.length === 4 ? initial : farWallCorners()).map((point) => ({ ...point }));
-    const root = document.createElement("div");
-    root.style.cssText = "position:fixed;inset:0;z-index:200000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;";
-    const box = document.createElement("div");
-    box.style.cssText = "background:#1c1a17;color:#f3efe6;padding:12px;border-radius:8px;max-width:92vw;";
-    const title = document.createElement("div");
-    title.textContent = t("corner.farHelp");
-    title.style.marginBottom = "8px";
-    const frame = document.createElement("div");
-    frame.style.cssText = "position:relative;display:inline-block;max-width:80vw;line-height:0;";
-    const img = document.createElement("img");
-    img.draggable = false;
-    img.alt = "";
-    img.style.cssText = "display:block;max-width:80vw;max-height:70vh;user-select:none;";
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:1;";
-    const polygon = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
-    polygon.setAttribute("fill", "rgba(231,177,90,.2)");
-    polygon.setAttribute("stroke", "#ffe08a");
-    polygon.setAttribute("stroke-width", "2");
-    polygon.setAttribute("stroke-dasharray", "8 6");
-    polygon.setAttribute("stroke-linejoin", "round");
-    svg.appendChild(polygon);
-    frame.append(img, svg);
-    const handles = farNames().map((name, index) => {
-        const handle = document.createElement("div");
-        handle.textContent = `${index + 1} ${name}`;
-        handle.style.cssText = "position:absolute;z-index:2;min-width:22px;height:26px;padding:0 7px;margin:-13px 0 0 -13px;border-radius:13px;border:2px solid #1c1a17;background:#e7b15a;color:#1c1a17;font:bold 12px sans-serif;display:flex;align-items:center;justify-content:center;cursor:grab;white-space:nowrap;touch-action:none;";
-        frame.appendChild(handle);
-        return handle;
-    });
-    const place = () => {
-        const rect = img.getBoundingClientRect();
-        const parent = frame.getBoundingClientRect();
-        if (rect.width < 2 || rect.height < 2)
-            return;
-        const points = corners.map((point) => ({
-            x: rect.left - parent.left + point.u * rect.width,
-            y: rect.top - parent.top + point.v * rect.height,
-        }));
-        polygon.setAttribute("points", FAR_OUTLINE.map((index) => `${points[index].x},${points[index].y}`).join(" "));
-        handles.forEach((handle, index) => {
-            handle.style.left = `${points[index].x}px`;
-            handle.style.top = `${points[index].y}px`;
-        });
-    };
-    const fail = () => {
-        svg.remove();
-        for (const handle of handles)
-            handle.remove();
-        img.style.display = "none";
-        const miss = document.createElement("div");
-        miss.textContent = t("corner.miss");
-        miss.style.cssText = "display:grid;width:min(80vw,720px);height:42vh;place-items:center;color:#a8a39a;font:14px sans-serif;";
-        frame.appendChild(miss);
-    };
-    img.onload = () => {
-        if (img.naturalWidth < 1) {
-            fail();
-            return;
-        }
-        place();
-    };
-    img.onerror = fail;
-    let drag = -1;
-    const onMove = (event) => {
-        if (drag < 0)
-            return;
-        const rect = img.getBoundingClientRect();
-        if (rect.width < 2 || rect.height < 2)
-            return;
-        corners[drag].u = clamp((event.clientX - rect.left) / rect.width, 0, 1);
-        corners[drag].v = clamp((event.clientY - rect.top) / rect.height, 0, 1);
-        place();
-    };
-    const onUp = () => {
-        drag = -1;
-    };
-    handles.forEach((handle, index) => {
-        handle.addEventListener("pointerdown", (event) => {
-            drag = index;
-            handle.setPointerCapture(event.pointerId);
-            event.preventDefault();
-        });
-        handle.addEventListener("pointermove", onMove);
-        handle.addEventListener("pointerup", onUp);
-        handle.addEventListener("pointercancel", onUp);
-    });
-    const row = document.createElement("div");
-    row.style.cssText = "margin-top:8px;line-height:normal;";
-    const ok = document.createElement("button");
-    ok.textContent = t("corner.make");
-    const cancel = document.createElement("button");
-    cancel.textContent = t("ui.cancel");
-    ok.style.marginRight = "8px";
-    ok.onclick = () => {
-        root.remove();
-        done(corners.map((point) => ({ ...point })));
-    };
-    cancel.onclick = () => root.remove();
-    row.append(ok, cancel);
-    box.append(title, frame, row);
-    root.appendChild(box);
-    document.body.appendChild(root);
-    if (!mayDownload(url)) {
-        img.style.display = "none";
-        const miss = document.createElement("div");
-        miss.textContent = t("corner.untrusted");
-        miss.style.cssText = "display:grid;width:min(80vw,720px);height:42vh;place-items:center;color:#a8a39a;font:14px sans-serif;";
-        const domain = trustDomain(url);
-        if (domain) {
-            const trust = document.createElement("button");
-            trust.type = "button";
-            trust.textContent = t("dock.trust");
-            trust.onclick = () => {
-                askTrust(domain, () => {
-                    addTrustedHost(domain);
-                    miss.remove();
-                    img.style.display = "block";
-                    img.src = onlineAsset(url);
-                    if (img.complete && img.naturalWidth > 0)
-                        place();
-                });
-            };
-            miss.append(trust);
-        }
-        frame.appendChild(miss);
-        return;
-    }
-    img.src = onlineAsset(url);
-    if (img.complete && img.naturalWidth > 0)
-        place();
-}
-
 /** 没装插件的玩家不写位置，由本机按入口的位置表给他们安排。 */
 /**
  * 给没写位置的人分配入口里的第几格。
@@ -60341,9 +60651,12 @@ class SceneEditSession {
         this.ui.markUsageDirty();
         this.showCurrent();
     }
-    /** 新建空场景时直接进入背景模式。 */
-    beginBackdropSetup() {
-        this.setSceneMode("2d");
+    /** 从零创建时先选模式，不改已有场景。 */
+    beginCreateSetup() {
+        this.settingUp = true;
+        this.select(null);
+        this.ui.showModeStep();
+        this.syncUi();
     }
     close() {
         this.history.clear();
@@ -60419,6 +60732,8 @@ class SceneEditSession {
             setFar: edit((id, url, name) => this.setFar(id, url, name)),
             setFarDistance: edit((id, distance) => this.setFarDistance(id, distance)),
             finishSetup: () => this.finishSetup(),
+            placeSetupFixed: edit((url, mark, blocks) => this.placeSetupFixed(url, mark, blocks)),
+            placeSetupBox: edit((url, corners) => this.placeSetupBox(url, corners)),
             remove: (id) => this.remove(id),
             moveNode: edit((id, parentId, index) => this.moveNode(id, parentId, index)),
             placeSpawn: edit(() => this.placeSpawn()),
@@ -60701,8 +61016,11 @@ class SceneEditSession {
         this.showCurrent();
         this.syncUi();
         this.ui.message(clean ? t("msg.sceneUrlAdded") : t("msg.sceneAdded"));
-        if (!clean)
-            this.setSceneMode("2d");
+        if (!clean) {
+            this.select(null);
+            this.ui.showModeStep();
+            this.syncUi();
+        }
         else
             this.ui.finishSetup();
     }
@@ -60994,22 +61312,9 @@ class SceneEditSession {
             }
             return;
         }
-        if (mode === "free")
-            this.finishSetup();
-        else if (mode === "2d") {
-            if (this.draft.nodes.some((node) => node.kind === "sheet" && node.url.trim())) {
-                this.finishSetup();
-                this.ui.message(t("msg.sheetReady"));
-            }
-            else {
-                this.ui.showSheetStep();
-                this.ui.message(t("msg.pickSheet"));
-            }
-        }
-        else {
-            this.ui.showBackgroundStep();
-            this.ui.message(t("msg.pickFixed"));
-        }
+        this.ui.showBackgroundStep();
+        this.ui.message(mode === "fixed" ? t("msg.pickFixed") : mode === "2d" ? t("msg.pickSheet") : t("msg.pickRoomBox"));
+        this.syncUi();
     }
     adoptBackground(mode) {
         if (!this.draft)
@@ -61104,7 +61409,7 @@ class SceneEditSession {
         }
         this.world.invalidate();
         if (this.settingUp)
-            this.finishSetup();
+            this.ui.showDoneStep();
     }
     setEnv(source) {
         if (!this.draft)
@@ -61334,8 +61639,23 @@ class SceneEditSession {
             this.world.invalidate();
             this.ui.message(t("msg.roomBoxMade"));
             if (this.settingUp)
-                this.finishSetup();
+                this.ui.showDoneStep();
         });
+    }
+    /** 引导里已经标好运处墙面，不再另开窗口。 */
+    placeSetupBox(url, corners) {
+        if (!this.draft || !url)
+            return;
+        this.checkpoint(null);
+        const node = newNode("roomBox", url, "ground");
+        this.nameNode(node);
+        node.corners = corners;
+        this.draft.nodes.push(node);
+        this.select(node.id);
+        this.world.invalidate();
+        this.ui.message(t("msg.roomBoxMade"));
+        if (this.settingUp)
+            this.ui.showDoneStep();
     }
     addRoomBackground(url) {
         if (!this.draft)
@@ -61366,8 +61686,27 @@ class SceneEditSession {
             this.world.invalidate();
             this.ui.message(t("msg.fixedMade"));
             if (this.settingUp)
-                this.finishSetup();
+                this.ui.showDoneStep();
         });
+    }
+    /** 引导里已经标好地面，不再另开窗口。 */
+    placeSetupFixed(url, mark, blocks) {
+        if (!this.draft || !url)
+            return;
+        this.checkpoint(null);
+        this.draft.mode = "fixed";
+        this.draft.pitch = this.draft.pitch ?? DEFAULT_FIXED_PITCH;
+        this.draft.fov = this.draft.fov ?? DEFAULT_FOV;
+        const node = newNode("fixedRoom", url, "ground");
+        this.nameNode(node);
+        this.applyRoomMark(node, mark);
+        this.storeBlocks(node, blocks);
+        this.draft.nodes.push(node);
+        this.select(node.id);
+        this.world.invalidate();
+        this.ui.message(t("msg.fixedMade"));
+        if (this.settingUp)
+            this.ui.showDoneStep();
     }
     addSky(url) {
         if (!this.draft || !url) {
@@ -61845,6 +62184,8 @@ class PersonalEditSession {
             setFar: noop,
             setFarDistance: noop,
             finishSetup: noop,
+            placeSetupFixed: noop,
+            placeSetupBox: noop,
             remove: (id) => this.remove(id),
             moveNode: noop,
             placeSpawn: noop,
@@ -62574,65 +62915,48 @@ function sourceSize(picture) {
     return null;
 }
 
-/** 2D 播放：把整张背景按原作背景的铺法画进给定矩形。编辑不走这里。 */
-function paintOfficialBackground(picture, bounds, opts) {
+/** 2D 播放：天空和背景已经铺在 1000 画布上，再按原作压暗和染色贴回左侧。 */
+function paintFittedBackground(picture, bounds, dest, opts) {
     const darken = opts.darken ?? 1;
     const tints = opts.tints ?? [];
     const paintTints = () => {
         for (const tint of tints)
             DrawRect(bounds.x, bounds.y, bounds.w, bounds.h, `rgba(${tint.r},${tint.g},${tint.b},${tint.a})`);
     };
-    if (!(darken > 0) || !picture) {
+    if (!(darken > 0) || !picture || !dest) {
         DrawRect(bounds.x, bounds.y, bounds.w, bounds.h, "#000");
         paintTints();
         return;
     }
-    const size = pictureSize$1(picture);
-    const sizeMode = opts.sizeMode ?? DrawingResizeMode.FillOriginalRatio;
-    const [source, dest] = RectFitIntoRect(RectMakeRect(0, 0, size.w, size.h), bounds, sizeMode);
     const blur = opts.blur ?? 0;
-    if (blur > 0)
+    MainCanvas.drawImage(picture, bounds.x, bounds.y, bounds.w, bounds.h, bounds.x, bounds.y, bounds.w, bounds.h);
+    if (blur > 0) {
         MainCanvas.filter = `blur(${blur}px)`;
-    if (opts.inverted) {
-        MainCanvas.save();
-        MainCanvas.translate(dest[0], dest[1] + dest[3]);
-        MainCanvas.scale(1, -1);
-        MainCanvas.drawImage(picture, source[0], source[1], source[2], source[3], 0, 0, dest[2], dest[3]);
-        MainCanvas.restore();
-    }
-    else {
-        MainCanvas.drawImage(picture, ...source, ...dest);
+        MainCanvas.drawImage(picture, dest[0], dest[1], dest[2], dest[3], dest[0], dest[1], dest[2], dest[3]);
+        MainCanvas.filter = "none";
     }
     const filter = ChatRoomData?.Custom?.ImageFilter;
     if (ChatRoomIsCustomized() && filter)
         DrawRect(dest[0], dest[1], dest[2], dest[3], filter);
-    if (blur > 0)
-        MainCanvas.filter = "none";
     if (darken < 1)
         DrawRect(bounds.x, bounds.y, bounds.w, bounds.h, `rgba(0,0,0,${1 - darken})`);
     paintTints();
 }
-function pictureSize$1(picture) {
-    if (picture instanceof HTMLCanvasElement)
-        return { w: picture.width, h: picture.height };
-    if (picture instanceof HTMLImageElement)
-        return { w: picture.naturalWidth || picture.width, h: picture.naturalHeight || picture.height };
-    return { w: 1, h: 1 };
-}
 
 /**
- * 2D 的唯一呈现。播放和编辑都向它要同一张整图：
- * 播放把这张图按原作背景铺进左侧，编辑把这张图放进整图句柄框。
+ * 2D 的唯一呈现。播放把世界画布上铺好的背景贴进左侧，编辑把整图放进句柄框。
  */
 class FlatView {
     picture;
-    grade;
+    frame;
+    play;
     board;
     /** 超过一排人时原作每排各画一次背景，这里按排记下每次的铺法。 */
     hoverMaps = [];
-    constructor(picture, grade, actions) {
+    constructor(picture, frame, play, actions) {
         this.picture = picture;
-        this.grade = grade;
+        this.frame = frame;
+        this.play = play;
         this.board = new FlatBoard(actions);
     }
     setLocked(locked) {
@@ -62650,14 +62974,17 @@ class FlatView {
             return false;
         const options = (opts ?? {});
         const frame = { x: rect.x ?? 0, y: rect.y ?? 0, w: rect.w ?? 0, h: rect.h ?? 0 };
-        const picture = (options.darken ?? 1) > 0 ? this.picture(scene) : null;
-        // 同一帧里各排自上而下画；纵坐标不再增大，说明是新的一帧。
         const last = this.hoverMaps[this.hoverMaps.length - 1];
         if (!last || frame.y <= last.bounds.y)
             this.hoverMaps = [];
-        if (picture)
-            this.hoverMaps.push(fitMap(picture, frame, options.sizeMode ?? DrawingResizeMode.FillOriginalRatio, Boolean(options.inverted)));
-        paintOfficialBackground(picture, frame, options);
+        const size = (options.darken ?? 1) > 0 ? this.frame(scene) : null;
+        if (!size) {
+            paintFittedBackground(null, frame, null, options);
+            return true;
+        }
+        const map = fitMap(size, frame, options.sizeMode ?? DrawingResizeMode.FillOriginalRatio, Boolean(options.inverted));
+        this.hoverMaps.push(map);
+        paintFittedBackground(this.play(scene, frame, map.source, map.dest, map.inverted), frame, map.dest, options);
         return true;
     }
     /** 把左侧画面坐标换成背景图上的 0 到 1。铺法跟刚才那次背景绘制一致。 */
@@ -62706,7 +63033,6 @@ class FlatView {
     }
     /** 光标所在那一排的背景铺法。 */
     mapAt(mouseX, mouseY) {
-        // 后画的排盖在前面的排上，先查后画的。
         for (let i = this.hoverMaps.length - 1; i >= 0; i -= 1) {
             const map = this.hoverMaps[i];
             const [dx, dy, dw, dh] = map.dest;
@@ -62722,21 +63048,11 @@ class FlatView {
     /** 编辑时打开整图。关掉时只藏框。 */
     show(open, rect, scene = null, selected = null) {
         this.board.show(open, open ? rect : null);
-        if (open && scene) {
-            const picture = this.picture(scene);
-            this.board.paint(scene, selected, this.grade(scene, picture));
-        }
+        if (open && scene)
+            this.board.paint(scene, selected, this.picture(scene));
     }
 }
-function pictureSize(picture) {
-    if (picture instanceof HTMLCanvasElement)
-        return { w: picture.width, h: picture.height };
-    if (picture instanceof HTMLImageElement)
-        return { w: picture.naturalWidth || picture.width, h: picture.naturalHeight || picture.height };
-    return { w: 1, h: 1 };
-}
-function fitMap(picture, bounds, sizeMode, inverted) {
-    const size = pictureSize(picture);
+function fitMap(size, bounds, sizeMode, inverted) {
     const [source, dest] = RectFitIntoRect(RectMakeRect(0, 0, size.w, size.h), bounds, sizeMode);
     return { bounds: { ...bounds }, size, source, dest, inverted };
 }
@@ -69543,56 +69859,31 @@ function parseColor(color) {
 }
 
 const MAX_EDGE = 1024;
-/** 横排 2D：一张背景图，图片按背景坐标叠在上面。着色器和房间背景同一套，只采 vUv。 */
+/** 横排 2D：一张背景图，图片按背景坐标叠在上面。着色器和房间背景同一套，只采 vUv。画到世界那一块 GL 上。 */
 class FlatLayer {
     scene = new Scene();
     camera = new OrthographicCamera(0, 1, 0, 1, 0.1, 20);
     geometry = sheetGeometry();
-    canvas = document.createElement("canvas");
-    renderer;
     plates = [];
     layoutKey = "";
-    frameKey = "";
     revision = -1;
     started = performance.now();
+    size = { w: MAX_EDGE, h: MAX_EDGE };
     constructor() {
         this.camera.position.set(0, 0, 5);
-        this.renderer = new WebGLRenderer({
-            canvas: this.canvas,
-            antialias: false,
-            alpha: false,
-            preserveDrawingBuffer: true,
-        });
-        this.renderer.outputColorSpace = SRGBColorSpace;
-        this.renderer.debug.checkShaderErrors = true;
     }
-    /** 编译失败时走和主场景同一套提示。 */
-    setShaderError(handler) {
-        this.renderer.debug.onShaderError = handler;
-    }
-    /**
-     * 画好整张背景（含叠上去的图片）并返回。还没下到背景图时返回 null。
-     * 同一帧里多次铺背景时复用这一张。
-     */
-    paint(data, images, noteShader) {
+    /** 备好背景图和叠图。还没下到背景图时返回 null。 */
+    prepare(data, images, noteShader) {
         const sheet = data.nodes.find((node) => node.kind === "sheet" && node.url.trim());
-        if (!sheet || !this.canvas)
+        if (!sheet)
             return null;
         const map = images.current(sheet.url, "背景图");
         if (!map)
             return null;
-        const sourceImage = map.image;
         const size = imageSize(map);
-        // 子节点存的是相对父节点的值，画之前换成背景图上的实际摆放。
+        this.size = size;
         const placed = worldNodes(data.nodes, { flat: true, aspect: size.w / size.h });
         const overlays = placed.filter((node) => node.kind === "image" || node.kind === "text");
-        const plain = sheet.materialType !== "shader" && overlays.length === 0;
-        if (plain && sourceImage && sourceImage.width > 1 && sourceImage.height > 1) {
-            this.dropPlates();
-            return sourceImage;
-        }
-        const time = (performance.now() - this.started) / 1000;
-        const animated = [sheet, ...overlays].some((node) => /uTime|uClock/.test(node.shader ?? ""));
         const layout = `${size.w}x${size.h}\n${stamp(sheet, overlays)}`;
         if (layout !== this.layoutKey) {
             this.rebuild(sheet, map, overlays, images, size, noteShader);
@@ -69602,26 +69893,38 @@ class FlatLayer {
         else {
             this.syncMaps(sheet, map, overlays, images, size);
         }
-        const frame = `${layout}\n${images.revision}\n${animated ? Math.floor(performance.now() / 16) : ""}`;
         for (const plate of this.plates) {
             if (plate.label)
                 noteShader(plate.source, plate.label);
         }
-        if (frame === this.frameKey && this.canvas.width === size.w && this.canvas.height === size.h)
-            return this.canvas;
+        return { size };
+    }
+    /** 把已经备好的背景图画到给定渲染器上。crop 和 view 用来按原作铺法裁切。 */
+    draw(renderer, clear, crop, view) {
+        const time = (performance.now() - this.started) / 1000;
         for (const plate of this.plates)
             writeTime(plate.material.uniforms, time);
-        if (this.canvas.width !== size.w || this.canvas.height !== size.h)
-            this.renderer.setSize(size.w, size.h, false);
-        this.camera.left = 0;
-        this.camera.right = size.w;
-        this.camera.top = 0;
-        this.camera.bottom = size.h;
+        this.camera.left = crop?.left ?? 0;
+        this.camera.right = crop?.right ?? this.size.w;
+        this.camera.top = crop?.top ?? 0;
+        this.camera.bottom = crop?.bottom ?? this.size.h;
         this.camera.updateProjectionMatrix();
-        this.renderer.setRenderTarget(null);
-        this.renderer.render(this.scene, this.camera);
-        this.frameKey = frame;
-        return this.canvas;
+        const canvas = renderer.domElement;
+        if (view) {
+            renderer.setViewport(view.x, view.canvasH - view.y - view.h, view.w, view.h);
+            renderer.setScissor(view.x, view.canvasH - view.y - view.h, view.w, view.h);
+            renderer.setScissorTest(true);
+        }
+        const autoClear = renderer.autoClear;
+        renderer.autoClear = clear;
+        renderer.setRenderTarget(null);
+        renderer.render(this.scene, this.camera);
+        renderer.autoClear = autoClear;
+        if (view) {
+            renderer.setScissorTest(false);
+            renderer.setViewport(0, 0, canvas.width, canvas.height);
+            renderer.setScissor(0, 0, canvas.width, canvas.height);
+        }
     }
     /** 节点大小按背景图归一。排字要用画面上的真实宽高比，不然字会被压扁。 */
     textMap(node, frame) {
@@ -69700,7 +70003,6 @@ class FlatLayer {
             source,
             label,
             mapKey: bindingKey(source, node.maps, reservedFor(node.kind)),
-            textKey: textStamp(node),
         });
     }
     bindMaps(plate, node, images) {
@@ -69738,7 +70040,6 @@ class FlatLayer {
         }
         this.plates.length = 0;
         this.scene.clear();
-        this.frameKey = "";
     }
 }
 function sheetGeometry() {
@@ -69990,6 +70291,8 @@ class SceneWorld {
     envMapKey = "";
     envWatch = false;
     envFailed = false;
+    flatCanvas = document.createElement("canvas");
+    flatCtx = this.flatCanvas.getContext("2d");
     objectShaders = new Set();
     shaderLabels = new Map();
     ambient;
@@ -70150,7 +70453,7 @@ class SceneWorld {
         this.envMesh.visible = false;
         this.envMesh.raycast = () => { };
         this.scene.add(this.envMesh);
-        this.renderer = new WebGLRenderer({ antialias: true, alpha: false });
+        this.renderer = new WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
         this.renderer.outputColorSpace = SRGBColorSpace;
         this.renderer.setSize(1000, 1000, false);
         const el = this.renderer.domElement;
@@ -70159,9 +70462,6 @@ class SceneWorld {
         el.style.pointerEvents = "none";
         el.style.visibility = "hidden";
         document.body.appendChild(el);
-        this.flat.setShaderError((gl, program, vertex, fragment) => {
-            this.renderer.debug.onShaderError?.(gl, program, vertex, fragment);
-        });
         this.renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
             const source = gl.getShaderSource(fragment) ?? "";
             const log = [gl.getShaderInfoLog(fragment), gl.getShaderInfoLog(vertex), gl.getProgramInfoLog(program)]
@@ -70247,6 +70547,75 @@ class SceneWorld {
     watchScene(data) {
         this.watchSceneImages(data);
         this.modelLoads.length = 0;
+        this.applyEnv(data.env, data.envMaps);
+    }
+    envReady() {
+        return Boolean(this.envMaterial && !this.envFailed && this.envMesh.visible);
+    }
+    /** 只画环境天空。背景模式和固定视角共用这一份着色器。 */
+    renderEnvOnly(data, width, height, view) {
+        if (!this.envMaterial)
+            return;
+        const hidden = [];
+        for (const child of this.scene.children) {
+            if (child === this.envMesh || !child.visible)
+                continue;
+            child.visible = false;
+            hidden.push(child);
+        }
+        const envOn = this.envMesh.visible;
+        const modeWas = this.mode;
+        this.envMesh.visible = true;
+        this.mode = "fixed";
+        this.pitch = data.pitch ?? DEFAULT_FIXED_PITCH;
+        this.roomFov = data.fov ?? DEFAULT_FOV;
+        this.camera.fov = this.roomFov;
+        this.camera.aspect = width / Math.max(1, height);
+        this.applyCamera();
+        const elapsed = this.clock.getElapsedTime();
+        writeTime(this.envMaterial.uniforms, elapsed);
+        const resolution = this.envMaterial.uniforms.uResolution.value;
+        resolution.set(width, height);
+        this.envMaterial.uniforms.uZoom.value = 1;
+        this.envMaterial.uniforms.uCenter.value.set(0, 0);
+        this.envMaterial.uniforms.uFocus.value.copy(this.focus);
+        this.envMesh.position.copy(this.camera.position);
+        if (view) {
+            this.renderer.setViewport(view.x, view.canvasH - view.y - view.h, view.w, view.h);
+            this.renderer.setScissor(view.x, view.canvasH - view.y - view.h, view.w, view.h);
+            this.renderer.setScissorTest(true);
+        }
+        this.renderer.initTexture(this.images.white);
+        this.renderer.render(this.scene, this.camera);
+        if (view) {
+            this.renderer.setScissorTest(false);
+            this.renderer.setViewport(0, 0, this.renderer.domElement.width, this.renderer.domElement.height);
+            this.renderer.setScissor(0, 0, this.renderer.domElement.width, this.renderer.domElement.height);
+        }
+        for (const child of hidden)
+            child.visible = true;
+        this.envMesh.visible = envOn;
+        this.mode = modeWas;
+        this.camera.aspect = 1;
+    }
+    noteFlatShader(source, label) {
+        if (source)
+            this.shaderLabels.set(source, label);
+    }
+    restoreViewSize() {
+        if (this.renderer.domElement.width !== 1000 || this.renderer.domElement.height !== 1000) {
+            this.renderer.setSize(1000, 1000, false);
+        }
+    }
+    copyFlat(width, height) {
+        if (!this.flatCtx)
+            return null;
+        if (this.flatCanvas.width !== width || this.flatCanvas.height !== height) {
+            this.flatCanvas.width = width;
+            this.flatCanvas.height = height;
+        }
+        this.flatCtx.drawImage(this.renderer.domElement, 0, 0, width, height);
+        return this.flatCanvas;
     }
     watchSceneImages(data) {
         const images = sceneImages(data);
@@ -70310,13 +70679,59 @@ class SceneWorld {
             shape.image = image.width / image.height;
         return shape;
     }
-    /** 按原图比例画出 2D 背景。背景图还没下到时返回 null。 */
+    /** 背景图还没下到时返回 null。编辑框用这张整图。 */
+    flatFrame(data) {
+        return this.prepareFlat(data)?.size ?? null;
+    }
+    /** 编辑框里的整图。天空、背景和后处理都在同一块 GL 上做完。 */
     paintFlat(data) {
         this.shaderLabels.clear();
-        return this.flat.paint(data, this.images, (source, label) => {
-            if (source)
-                this.shaderLabels.set(source, label);
-        });
+        const prepared = this.prepareFlat(data);
+        if (!prepared)
+            return null;
+        const { w, h } = prepared.size;
+        if (this.renderer.domElement.width !== w || this.renderer.domElement.height !== h) {
+            this.renderer.setSize(w, h, false);
+        }
+        const canvasHidden = this.renderer.domElement.style.visibility;
+        this.renderer.domElement.style.visibility = "hidden";
+        if (this.envReady())
+            this.renderEnvOnly(data, w, h);
+        else
+            this.renderer.clear();
+        this.flat.draw(this.renderer, !this.envReady());
+        this.post.gradeFramebuffer(this.renderer, data, this.images, (text, label) => {
+            this.shaderLabels.set(text, label);
+        }, this.clock.getElapsedTime());
+        const picture = this.copyFlat(w, h);
+        this.renderer.domElement.style.visibility = canvasHidden || "hidden";
+        this.restoreViewSize();
+        return picture;
+    }
+    /** 播放时把天空和裁好的背景图画进左侧 1000 画布。 */
+    paintFlatPlay(data, bounds, source, dest, inverted = false) {
+        this.shaderLabels.clear();
+        if (!this.prepareFlat(data))
+            return null;
+        this.restoreViewSize();
+        const canvasHidden = this.renderer.domElement.style.visibility;
+        this.renderer.domElement.style.visibility = "hidden";
+        this.renderer.setScissorTest(false);
+        this.renderer.clear();
+        const row = { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h, canvasH: 1000 };
+        if (this.envReady())
+            this.renderEnvOnly(data, bounds.w, bounds.h, row);
+        const crop = inverted
+            ? { left: source[0], right: source[0] + source[2], top: source[1] + source[3], bottom: source[1] }
+            : { left: source[0], right: source[0] + source[2], top: source[1], bottom: source[1] + source[3] };
+        const sheet = { x: dest[0], y: dest[1], w: dest[2], h: dest[3], canvasH: 1000 };
+        this.flat.draw(this.renderer, false, crop, sheet);
+        this.renderer.domElement.style.visibility = canvasHidden || "hidden";
+        return this.renderer.domElement;
+    }
+    prepareFlat(data) {
+        this.applyEnv(data.env, data.envMaps);
+        return this.flat.prepare(data, this.images, (source, label) => this.noteFlatShader(source, label));
     }
     setPitch(pitch) {
         if (!Number.isFinite(pitch))
@@ -70662,6 +71077,7 @@ class SceneWorld {
             this.groundMark = null;
             this.modelLoads.length = 0;
             this.floorGrid.visible = false;
+            this.applyEnv(data.env, data.envMaps);
             return;
         }
         const fixed = data.mode === "fixed";
@@ -71515,10 +71931,14 @@ class SceneWorld {
         }
         this.renderer.initTexture(this.images.white);
         this.renderer.render(this.scene, this.camera);
-        // 只染背景那一档在这里做完。角色还没画上去，整幅画面就在这块画布上。
-        this.post.gradeBackground(this.renderer, this.frame, this.images, (text, label) => {
+        const note = (text, label) => {
             this.shaderLabels.set(text, label);
-        }, elapsed);
+        };
+        // 播放时角色还没画上去，只染背景。编辑时整幅都在这块画布上。
+        if (blit)
+            this.post.gradeBackground(this.renderer, this.frame, this.images, note, elapsed);
+        else
+            this.post.gradeFramebuffer(this.renderer, this.frame, this.images, note, elapsed);
         this.paintSolidOutline();
         if (!blit || !MainCanvas)
             return;
@@ -71531,14 +71951,6 @@ class SceneWorld {
         this.post.gradeContext(this.renderer, MainCanvas, 0, 0, 1000, 1000, scene, this.images, (source, label) => {
             this.shaderLabels.set(source, label);
         }, this.clock.getElapsedTime());
-    }
-    /** 背景模式编辑框里的整图。没有后处理时原样返回。 */
-    gradePicture(scene, source) {
-        if (!source)
-            return null;
-        return this.post.gradeSource(this.renderer, source, scene, this.images, (text, label) => {
-            this.shaderLabels.set(text, label);
-        }, this.clock.getElapsedTime()) ?? source;
     }
     portraitRect(member) {
         const slot = this.portraits.get(member);
@@ -72654,6 +73066,7 @@ class SceneWorld {
         if (raw !== this.envSource) {
             this.envSource = raw;
             this.envMapKey = "";
+            this.envFailed = false;
             if (!raw.trim()) {
                 if (this.envMaterial)
                     this.releaseMaps(this.envMaterial);
@@ -76693,6 +77106,7 @@ class SceneApp {
             showSheetStep: () => this.panel.showSheetStep(),
             showBackgroundStep: () => this.panel.showBackgroundStep(),
             showModeStep: () => this.panel.showModeStep(),
+            showDoneStep: () => this.panel.showDoneStep(),
             setHistory: (canUndo, canRedo) => this.panel.setHistory(canUndo, canRedo),
             forgetInspector: () => this.panel.forgetInspector(),
             markUsageDirty: () => this.panel.markUsageDirty(),
@@ -76785,7 +77199,7 @@ class SceneApp {
             },
         });
         this.play.bindTrust(() => this.downloads.releaseTrusted());
-        this.flat = new FlatView((scene) => this.world.paintFlat(scene), (scene, source) => this.world.gradePicture(scene, source), {
+        this.flat = new FlatView((scene) => this.world.paintFlat(scene), (scene) => this.world.flatFrame(scene), (scene, bounds, source, dest, inverted) => this.world.paintFlatPlay(scene, bounds, source, dest, inverted), {
             select: (id) => this.personalEditing ? this.personal.select(id) : this.session.select(id),
             apply: (id, place) => { if (this.personalEditing)
                 this.personal.applyFlat(id, place);
@@ -76940,7 +77354,16 @@ class SceneApp {
         ensureLocalScene();
         syncDataReady();
         this.anchor(scene);
-        this.world.showEditorCanvas(this.busyEdit(), this.panel.stage);
+        const flat = !modeOf(scene.mode).ownsView;
+        this.world.showEditorCanvas(this.busyEdit() && !flat, this.panel.stage);
+        if (flat) {
+            this.sendMotion();
+            this.maybeAskRoomScripts(scene);
+            this.play.tick(scene);
+            this.play.paintToast();
+            this.play.paint();
+            return;
+        }
         const spawn = scene.spawn ?? this.world.groundEntrance();
         const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
         // 没写位置的人按会员号依次占空位。名单顺序变了也不会让人跟着挪。
@@ -77325,7 +77748,7 @@ class SceneApp {
             this.session.open(book, !existing);
             this.world.invalidate();
             if (!existing) {
-                this.session.beginBackdropSetup();
+                this.session.beginCreateSetup();
             }
             else {
                 const draft = this.draft;

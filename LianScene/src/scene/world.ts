@@ -52,7 +52,7 @@ import { onlineAsset, sameAsset } from "../assetUrl";
 import { addTrustedHost, mayDownload, trustDomain } from "../sync/hostTrust";
 import { ImageLibrary, sceneImages, type ImageAssetItem } from "./imageAssets";
 import { ImageHotspot } from "./hotspot";
-import { FlatLayer } from "./flatLayer";
+import { FlatLayer, type FlatCrop, type FlatViewPort } from "./flatLayer";
 import { PostPass } from "./postPass";
 import { kindLabel, t } from "../locale";
 import { scriptPointer } from "../document/scripts";
@@ -310,6 +310,8 @@ export class SceneWorld {
     private envMapKey = "";
     private envWatch = false;
     private envFailed = false;
+    private readonly flatCanvas = document.createElement("canvas");
+    private readonly flatCtx = this.flatCanvas.getContext("2d");
     private readonly objectShaders = new Set<ShaderMaterial>();
     private readonly shaderLabels = new Map<string, string>();
     private readonly ambient: AmbientLight;
@@ -478,7 +480,7 @@ export class SceneWorld {
         this.envMesh.raycast = () => {};
         this.scene.add(this.envMesh);
 
-        this.renderer = new WebGLRenderer({ antialias: true, alpha: false });
+        this.renderer = new WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
         this.renderer.outputColorSpace = SRGBColorSpace;
         this.renderer.setSize(1000, 1000, false);
         const el = this.renderer.domElement;
@@ -487,9 +489,6 @@ export class SceneWorld {
         el.style.pointerEvents = "none";
         el.style.visibility = "hidden";
         document.body.appendChild(el);
-        this.flat.setShaderError((gl, program, vertex, fragment) => {
-            this.renderer.debug.onShaderError?.(gl, program, vertex, fragment);
-        });
         this.renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
             const source = gl.getShaderSource(fragment) ?? "";
             const log = [gl.getShaderInfoLog(fragment), gl.getShaderInfoLog(vertex), gl.getProgramInfoLog(program as unknown as WebGLProgram)]
@@ -577,6 +576,75 @@ export class SceneWorld {
     watchScene(data: SceneData): void {
         this.watchSceneImages(data);
         this.modelLoads.length = 0;
+        this.applyEnv(data.env, data.envMaps);
+    }
+
+    private envReady(): boolean {
+        return Boolean(this.envMaterial && !this.envFailed && this.envMesh.visible);
+    }
+
+    /** 只画环境天空。背景模式和固定视角共用这一份着色器。 */
+    private renderEnvOnly(data: SceneData, width: number, height: number, view?: FlatViewPort): void {
+        if (!this.envMaterial) return;
+        const hidden: Object3D[] = [];
+        for (const child of this.scene.children) {
+            if (child === this.envMesh || !child.visible) continue;
+            child.visible = false;
+            hidden.push(child);
+        }
+        const envOn = this.envMesh.visible;
+        const modeWas = this.mode;
+        this.envMesh.visible = true;
+        this.mode = "fixed";
+        this.pitch = data.pitch ?? DEFAULT_FIXED_PITCH;
+        this.roomFov = data.fov ?? DEFAULT_FOV;
+        this.camera.fov = this.roomFov;
+        this.camera.aspect = width / Math.max(1, height);
+        this.applyCamera();
+        const elapsed = this.clock.getElapsedTime();
+        writeTime(this.envMaterial.uniforms, elapsed);
+        const resolution = this.envMaterial.uniforms.uResolution.value as Vector2;
+        resolution.set(width, height);
+        this.envMaterial.uniforms.uZoom.value = 1;
+        (this.envMaterial.uniforms.uCenter.value as Vector2).set(0, 0);
+        (this.envMaterial.uniforms.uFocus.value as Vector3).copy(this.focus);
+        this.envMesh.position.copy(this.camera.position);
+        if (view) {
+            this.renderer.setViewport(view.x, view.canvasH - view.y - view.h, view.w, view.h);
+            this.renderer.setScissor(view.x, view.canvasH - view.y - view.h, view.w, view.h);
+            this.renderer.setScissorTest(true);
+        }
+        this.renderer.initTexture(this.images.white);
+        this.renderer.render(this.scene, this.camera);
+        if (view) {
+            this.renderer.setScissorTest(false);
+            this.renderer.setViewport(0, 0, this.renderer.domElement.width, this.renderer.domElement.height);
+            this.renderer.setScissor(0, 0, this.renderer.domElement.width, this.renderer.domElement.height);
+        }
+        for (const child of hidden) child.visible = true;
+        this.envMesh.visible = envOn;
+        this.mode = modeWas;
+        this.camera.aspect = 1;
+    }
+
+    private noteFlatShader(source: string, label: string): void {
+        if (source) this.shaderLabels.set(source, label);
+    }
+
+    private restoreViewSize(): void {
+        if (this.renderer.domElement.width !== 1000 || this.renderer.domElement.height !== 1000) {
+            this.renderer.setSize(1000, 1000, false);
+        }
+    }
+
+    private copyFlat(width: number, height: number): HTMLCanvasElement | null {
+        if (!this.flatCtx) return null;
+        if (this.flatCanvas.width !== width || this.flatCanvas.height !== height) {
+            this.flatCanvas.width = width;
+            this.flatCanvas.height = height;
+        }
+        this.flatCtx.drawImage(this.renderer.domElement, 0, 0, width, height);
+        return this.flatCanvas;
     }
 
     private watchSceneImages(data: SceneData): void {
@@ -635,12 +703,63 @@ export class SceneWorld {
         return shape;
     }
 
-    /** 按原图比例画出 2D 背景。背景图还没下到时返回 null。 */
-    paintFlat(data: SceneData): HTMLCanvasElement | HTMLImageElement | null {
+    /** 背景图还没下到时返回 null。编辑框用这张整图。 */
+    flatFrame(data: SceneData): { w: number; h: number } | null {
+        return this.prepareFlat(data)?.size ?? null;
+    }
+
+    /** 编辑框里的整图。天空、背景和后处理都在同一块 GL 上做完。 */
+    paintFlat(data: SceneData): HTMLCanvasElement | null {
         this.shaderLabels.clear();
-        return this.flat.paint(data, this.images, (source, label) => {
-            if (source) this.shaderLabels.set(source, label);
-        });
+        const prepared = this.prepareFlat(data);
+        if (!prepared) return null;
+        const { w, h } = prepared.size;
+        if (this.renderer.domElement.width !== w || this.renderer.domElement.height !== h) {
+            this.renderer.setSize(w, h, false);
+        }
+        const canvasHidden = this.renderer.domElement.style.visibility;
+        this.renderer.domElement.style.visibility = "hidden";
+        if (this.envReady()) this.renderEnvOnly(data, w, h);
+        else this.renderer.clear();
+        this.flat.draw(this.renderer, !this.envReady());
+        this.post.gradeFramebuffer(this.renderer, data, this.images, (text, label) => {
+            this.shaderLabels.set(text, label);
+        }, this.clock.getElapsedTime());
+        const picture = this.copyFlat(w, h);
+        this.renderer.domElement.style.visibility = canvasHidden || "hidden";
+        this.restoreViewSize();
+        return picture;
+    }
+
+    /** 播放时把天空和裁好的背景图画进左侧 1000 画布。 */
+    paintFlatPlay(
+        data: SceneData,
+        bounds: { x: number; y: number; w: number; h: number },
+        source: [number, number, number, number],
+        dest: [number, number, number, number],
+        inverted = false,
+    ): HTMLCanvasElement | null {
+        this.shaderLabels.clear();
+        if (!this.prepareFlat(data)) return null;
+        this.restoreViewSize();
+        const canvasHidden = this.renderer.domElement.style.visibility;
+        this.renderer.domElement.style.visibility = "hidden";
+        this.renderer.setScissorTest(false);
+        this.renderer.clear();
+        const row: FlatViewPort = { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h, canvasH: 1000 };
+        if (this.envReady()) this.renderEnvOnly(data, bounds.w, bounds.h, row);
+        const crop: FlatCrop = inverted
+            ? { left: source[0], right: source[0] + source[2], top: source[1] + source[3], bottom: source[1] }
+            : { left: source[0], right: source[0] + source[2], top: source[1], bottom: source[1] + source[3] };
+        const sheet: FlatViewPort = { x: dest[0], y: dest[1], w: dest[2], h: dest[3], canvasH: 1000 };
+        this.flat.draw(this.renderer, false, crop, sheet);
+        this.renderer.domElement.style.visibility = canvasHidden || "hidden";
+        return this.renderer.domElement;
+    }
+
+    private prepareFlat(data: SceneData): { size: { w: number; h: number } } | null {
+        this.applyEnv(data.env, data.envMaps);
+        return this.flat.prepare(data, this.images, (source, label) => this.noteFlatShader(source, label));
     }
 
     setPitch(pitch: number): void {
@@ -984,6 +1103,7 @@ export class SceneWorld {
             this.groundMark = null;
             this.modelLoads.length = 0;
             this.floorGrid.visible = false;
+            this.applyEnv(data.env, data.envMaps);
             return;
         }
         const fixed = data.mode === "fixed";
@@ -1790,10 +1910,12 @@ export class SceneWorld {
         }
         this.renderer.initTexture(this.images.white);
         this.renderer.render(this.scene, this.camera);
-        // 只染背景那一档在这里做完。角色还没画上去，整幅画面就在这块画布上。
-        this.post.gradeBackground(this.renderer, this.frame, this.images, (text, label) => {
+        const note = (text: string, label: string) => {
             this.shaderLabels.set(text, label);
-        }, elapsed);
+        };
+        // 播放时角色还没画上去，只染背景。编辑时整幅都在这块画布上。
+        if (blit) this.post.gradeBackground(this.renderer, this.frame, this.images, note, elapsed);
+        else this.post.gradeFramebuffer(this.renderer, this.frame, this.images, note, elapsed);
         this.paintSolidOutline();
         if (!blit || !MainCanvas) return;
         MainCanvas.drawImage(this.renderer.domElement, 0, 0, 1000, 1000);
@@ -1805,14 +1927,6 @@ export class SceneWorld {
         this.post.gradeContext(this.renderer, MainCanvas, 0, 0, 1000, 1000, scene, this.images, (source, label) => {
             this.shaderLabels.set(source, label);
         }, this.clock.getElapsedTime());
-    }
-
-    /** 背景模式编辑框里的整图。没有后处理时原样返回。 */
-    gradePicture(scene: SceneData, source: CanvasImageSource | null): CanvasImageSource | null {
-        if (!source) return null;
-        return this.post.gradeSource(this.renderer, source, scene, this.images, (text, label) => {
-            this.shaderLabels.set(text, label);
-        }, this.clock.getElapsedTime()) ?? source;
     }
 
     portraitRect(member: number): PortraitRect | null {
@@ -2857,6 +2971,7 @@ export class SceneWorld {
         if (raw !== this.envSource) {
             this.envSource = raw;
             this.envMapKey = "";
+            this.envFailed = false;
             if (!raw.trim()) {
                 if (this.envMaterial) this.releaseMaps(this.envMaterial);
                 this.envMaterial?.dispose();

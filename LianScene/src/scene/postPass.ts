@@ -99,9 +99,6 @@ export class PostPass {
     private readonly targets = [makeTarget(), makeTarget()];
     private readonly input = document.createElement("canvas");
     private readonly inputCtx = this.input.getContext("2d");
-    /** 只有 gradeSource 要一张能留着的位图，别的路径直接贴 WebGL 画布。 */
-    private readonly out = document.createElement("canvas");
-    private readonly outCtx = this.out.getContext("2d");
     private readonly clear = new Color();
     /** 只染背景时用它从画面直接取一份，不经过 2D 画布。 */
     private frame: FramebufferTexture | null = null;
@@ -139,26 +136,6 @@ export class PostPass {
         }
     }
 
-    /** 染一张整图，给背景模式的编辑框用。没有后处理时返回空，调用方继续用原图。 */
-    gradeSource(
-        renderer: WebGLRenderer,
-        source: CanvasImageSource,
-        scene: SceneData,
-        images: ImageLibrary,
-        note: (source: string, label: string) => void,
-        time: number,
-    ): HTMLCanvasElement | null {
-        // 编辑框里看的是整张图，两档都要算上。
-        const nodes = postChain(scene.nodes);
-        if (!nodes.length) return null;
-        const size = sourceSize(source);
-        if (!size) return null;
-        if (!this.run(renderer, source, 0, 0, size.w, size.h, nodes, images, note, time)) return null;
-        this.ensureOut(size.w, size.h);
-        this.outCtx?.drawImage(renderer.domElement, 0, 0, size.w, size.h, 0, 0, size.w, size.h);
-        return this.outCtx ? this.out : null;
-    }
-
     /** 编辑时画布上已经是场景。染完再画回这块 WebGL 画布。两档都算上。 */
     gradeFramebuffer(
         renderer: WebGLRenderer,
@@ -171,8 +148,10 @@ export class PostPass {
         const nodes = postChain(scene.nodes);
         if (!nodes.length) return;
         const el = renderer.domElement;
-        // 最后一遍已经画在这块画布上，不用再贴一次。
-        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time);
+        this.ensureFrame(el.width, el.height);
+        if (!this.frame) return;
+        renderer.copyFramebufferToTexture(this.frame);
+        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time, this.frame);
     }
 
     /**
@@ -269,12 +248,6 @@ export class PostPass {
         return true;
     }
 
-    private ensureOut(width: number, height: number): void {
-        if (this.out.width === width && this.out.height === height) return;
-        this.out.width = width;
-        this.out.height = height;
-    }
-
     private materialFor(node: SceneNode, note: (source: string, label: string) => void): ShaderMaterial {
         const source = ensureUv(node.shader?.trim() || "");
         note(source, node.name?.trim() || t("kind.post"));
@@ -354,20 +327,3 @@ function canvasTexture(canvas: HTMLCanvasElement): CanvasTexture {
     return texture;
 }
 
-function sourceSize(source: CanvasImageSource): { w: number; h: number } | null {
-    const width = source instanceof HTMLImageElement ? source.naturalWidth
-        : source instanceof HTMLVideoElement ? source.videoWidth
-        : source instanceof HTMLCanvasElement ? source.width
-        : source instanceof ImageBitmap ? source.width
-        : 0;
-    const height = source instanceof HTMLImageElement ? source.naturalHeight
-        : source instanceof HTMLVideoElement ? source.videoHeight
-        : source instanceof HTMLCanvasElement ? source.height
-        : source instanceof ImageBitmap ? source.height
-        : 0;
-    if (width < 1 || height < 1) return null;
-    const max = 1024;
-    if (width <= max && height <= max) return { w: width, h: height };
-    const scale = max / Math.max(width, height);
-    return { w: Math.max(1, Math.round(width * scale)), h: Math.max(1, Math.round(height * scale)) };
-}

@@ -1,7 +1,7 @@
 import { FlatBoard } from "../editor/flatBoard";
 import type { SceneData, SceneNode } from "../types";
 import { modeOf } from "./modes";
-import { paintOfficialBackground } from "./flatPlay";
+import { paintFittedBackground } from "./flatPlay";
 import { flatWorld } from "../document/transform";
 
 declare function RectMakeRect(x: number, y: number, w: number, h: number): { x: number; y: number; w: number; h: number };
@@ -18,8 +18,7 @@ interface FlatPlace {
 }
 
 /**
- * 2D 的唯一呈现。播放和编辑都向它要同一张整图：
- * 播放把这张图按原作背景铺进左侧，编辑把这张图放进整图句柄框。
+ * 2D 的唯一呈现。播放把世界画布上铺好的背景贴进左侧，编辑把整图放进句柄框。
  */
 export class FlatView {
     private readonly board: FlatBoard;
@@ -28,7 +27,14 @@ export class FlatView {
 
     constructor(
         private readonly picture: (scene: SceneData) => CanvasImageSource | null,
-        private readonly grade: (scene: SceneData, source: CanvasImageSource | null) => CanvasImageSource | null,
+        private readonly frame: (scene: SceneData) => { w: number; h: number } | null,
+        private readonly play: (
+            scene: SceneData,
+            bounds: { x: number; y: number; w: number; h: number },
+            source: [number, number, number, number],
+            dest: [number, number, number, number],
+            inverted: boolean,
+        ) => HTMLCanvasElement | null,
         actions: {
             select(id: string | null): void;
             apply(id: string, place: FlatPlace): void;
@@ -60,12 +66,16 @@ export class FlatView {
             sizeMode?: number;
         };
         const frame = { x: rect.x ?? 0, y: rect.y ?? 0, w: rect.w ?? 0, h: rect.h ?? 0 };
-        const picture = (options.darken ?? 1) > 0 ? this.picture(scene) : null;
-        // 同一帧里各排自上而下画；纵坐标不再增大，说明是新的一帧。
         const last = this.hoverMaps[this.hoverMaps.length - 1];
         if (!last || frame.y <= last.bounds.y) this.hoverMaps = [];
-        if (picture) this.hoverMaps.push(fitMap(picture, frame, options.sizeMode ?? DrawingResizeMode.FillOriginalRatio, Boolean(options.inverted)));
-        paintOfficialBackground(picture, frame, options);
+        const size = (options.darken ?? 1) > 0 ? this.frame(scene) : null;
+        if (!size) {
+            paintFittedBackground(null, frame, null, options);
+            return true;
+        }
+        const map = fitMap(size, frame, options.sizeMode ?? DrawingResizeMode.FillOriginalRatio, Boolean(options.inverted));
+        this.hoverMaps.push(map);
+        paintFittedBackground(this.play(scene, frame, map.source, map.dest, map.inverted), frame, map.dest, options);
         return true;
     }
 
@@ -109,7 +119,6 @@ export class FlatView {
 
     /** 光标所在那一排的背景铺法。 */
     private mapAt(mouseX: number, mouseY: number): FitMap | null {
-        // 后画的排盖在前面的排上，先查后画的。
         for (let i = this.hoverMaps.length - 1; i >= 0; i -= 1) {
             const map = this.hoverMaps[i]!;
             const [dx, dy, dw, dh] = map.dest;
@@ -124,17 +133,8 @@ export class FlatView {
     /** 编辑时打开整图。关掉时只藏框。 */
     show(open: boolean, rect: DOMRect | null, scene: SceneData | null = null, selected: string | null = null): void {
         this.board.show(open, open ? rect : null);
-        if (open && scene) {
-            const picture = this.picture(scene);
-            this.board.paint(scene, selected, this.grade(scene, picture));
-        }
+        if (open && scene) this.board.paint(scene, selected, this.picture(scene));
     }
-}
-
-function pictureSize(picture: CanvasImageSource): { w: number; h: number } {
-    if (picture instanceof HTMLCanvasElement) return { w: picture.width, h: picture.height };
-    if (picture instanceof HTMLImageElement) return { w: picture.naturalWidth || picture.width, h: picture.naturalHeight || picture.height };
-    return { w: 1, h: 1 };
 }
 
 interface FitMap {
@@ -145,8 +145,7 @@ interface FitMap {
     inverted: boolean;
 }
 
-function fitMap(picture: CanvasImageSource, bounds: { x: number; y: number; w: number; h: number }, sizeMode: number, inverted: boolean): FitMap {
-    const size = pictureSize(picture);
+function fitMap(size: { w: number; h: number }, bounds: { x: number; y: number; w: number; h: number }, sizeMode: number, inverted: boolean): FitMap {
     const [source, dest] = RectFitIntoRect(RectMakeRect(0, 0, size.w, size.h), bounds, sizeMode);
     return { bounds: { ...bounds }, size, source, dest, inverted };
 }

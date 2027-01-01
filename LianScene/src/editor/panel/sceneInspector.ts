@@ -15,7 +15,7 @@ export interface SceneInspectorHost {
     book(): RoomBook | null;
     scene(): SceneData | null;
     currentId(): string | null;
-    setupStep(): "mode" | "background" | "sheet" | null;
+    setupStep(): "mode" | "background" | "mark" | "done" | "sheet" | null;
     actions(): EditorActions;
     message(text: string): void;
     inspector(): NodeInspector;
@@ -216,10 +216,10 @@ export class SceneInspector {
         const useEnv = document.createElement("label");
         useEnv.className = "lse-check";
         useEnv.append(toggle, document.createTextNode(t("ui.useEnv")));
-        if (profile.ownsView) fields.push(useEnv);
+        fields.push(useEnv);
         const wrap = document.createElement("div");
         wrap.style.display = "contents";
-        wrap.append(section(t("ui.sceneSettings"), ...fields), ...(profile.ownsView ? [env] : []));
+        wrap.append(section(t("ui.sceneSettings"), ...fields), env);
         return wrap;
     }
 

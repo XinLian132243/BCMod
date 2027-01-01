@@ -237,6 +237,7 @@ export class SceneApp {
             showSheetStep: () => this.panel.showSheetStep(),
             showBackgroundStep: () => this.panel.showBackgroundStep(),
             showModeStep: () => this.panel.showModeStep(),
+            showDoneStep: () => this.panel.showDoneStep(),
             setHistory: (canUndo, canRedo) => this.panel.setHistory(canUndo, canRedo),
             forgetInspector: () => this.panel.forgetInspector(),
             markUsageDirty: () => this.panel.markUsageDirty(),
@@ -326,14 +327,19 @@ export class SceneApp {
             },
         });
         this.play.bindTrust(() => this.downloads.releaseTrusted());
-        this.flat = new FlatView((scene) => this.world.paintFlat(scene), (scene, source) => this.world.gradePicture(scene, source), {
-            select: (id) => this.personalEditing ? this.personal.select(id) : this.session.select(id),
-            apply: (id, place) => { if (this.personalEditing) this.personal.applyFlat(id, place); else this.session.applyFlat(id, place); },
-            begin: () => { if (!this.personalEditing) this.session.beginFlat(); },
-            end: () => { if (this.personalEditing) this.personal.endFlat(); else this.session.endFlat(); },
-            refuse: () => this.personalEditing ? false : this.session.refuseUrlEdit(),
-            pickable: (id) => !this.personalEditing || isMineId(id),
-        });
+        this.flat = new FlatView(
+            (scene) => this.world.paintFlat(scene),
+            (scene) => this.world.flatFrame(scene),
+            (scene, bounds, source, dest, inverted) => this.world.paintFlatPlay(scene, bounds, source, dest, inverted),
+            {
+                select: (id) => this.personalEditing ? this.personal.select(id) : this.session.select(id),
+                apply: (id, place) => { if (this.personalEditing) this.personal.applyFlat(id, place); else this.session.applyFlat(id, place); },
+                begin: () => { if (!this.personalEditing) this.session.beginFlat(); },
+                end: () => { if (this.personalEditing) this.personal.endFlat(); else this.session.endFlat(); },
+                refuse: () => this.personalEditing ? false : this.session.refuseUrlEdit(),
+                pickable: (id) => !this.personalEditing || isMineId(id),
+            },
+        );
         this.bindPointers();
     }
 
@@ -469,7 +475,16 @@ export class SceneApp {
         ensureLocalScene();
         syncDataReady();
         this.anchor(scene);
-        this.world.showEditorCanvas(this.busyEdit(), this.panel.stage);
+        const flat = !modeOf(scene.mode).ownsView;
+        this.world.showEditorCanvas(this.busyEdit() && !flat, this.panel.stage);
+        if (flat) {
+            this.sendMotion();
+            this.maybeAskRoomScripts(scene);
+            this.play.tick(scene);
+            this.play.paintToast();
+            this.play.paint();
+            return;
+        }
         const spawn = scene.spawn ?? this.world.groundEntrance();
         const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
         // 没写位置的人按会员号依次占空位。名单顺序变了也不会让人跟着挪。
@@ -830,7 +845,7 @@ export class SceneApp {
             this.session.open(book, !existing);
             this.world.invalidate();
             if (!existing) {
-                this.session.beginBackdropSetup();
+                this.session.beginCreateSetup();
             } else {
                 const draft = this.draft;
                 if (draft && !draft.mode) draft.mode = "free";

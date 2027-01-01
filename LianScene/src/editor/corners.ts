@@ -25,6 +25,7 @@ function squareImage(url: string, pad = 0): { frame: HTMLDivElement; img: HTMLIm
     img.alt = "";
     const edge = pad > 0 ? "outline:1px dashed rgba(243,239,230,.45);" : "";
     img.style.cssText = `display:block;width:auto;height:auto;max-width:min(78vw,1100px);max-height:68vh;object-fit:contain;user-select:none;background:#111;${edge}`;
+    img.dataset.floor = "1";
     const miss = document.createElement("div");
     miss.textContent = t("corner.miss");
     miss.style.cssText = "display:none;width:min(78vw,720px);height:42vh;place-items:center;color:#a8a39a;font:14px sans-serif;";
@@ -247,10 +248,23 @@ function placePortrait(
 }
 
 /** 拖地面的四个角，并对照主角身高。背景图按原比例显示。 */
-export function editCorners(url: string, initial: Partial<RoomMark> | undefined, blocksIn: ImageRect[] | undefined, done: (mark: RoomMark, blocks: ImageRect[]) => void): void {
+export interface MarkMount {
+    confirm(): void;
+}
+
+export function editCorners(url: string, initial: Partial<RoomMark> | undefined, blocksIn: ImageRect[] | undefined, done: (mark: RoomMark, blocks: ImageRect[]) => void, host?: HTMLElement): MarkMount | void {
     const mark = markFrom(initial);
     const blocks = (blocksIn ?? []).map((rect) => ({ ...rect }));
-    const { root, box } = shell(t("corner.floorHelp"));
+    const hosted = Boolean(host);
+    const framed = hosted ? null : shell(t("corner.floorHelp"));
+    const root = framed?.root ?? host!;
+    const box = framed?.box ?? host!;
+    if (hosted) {
+        const heading = document.createElement("div");
+        heading.textContent = t("corner.floorHelp");
+        heading.style.cssText = "margin-bottom:8px;line-height:1.45;";
+        box.appendChild(heading);
+    }
     const { frame, img, miss, load } = squareImage(url, 160);
     const svg = svgOverlay();
     const nearCanvas = playerPortrait();
@@ -269,8 +283,12 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
         frame.appendChild(handle);
         return handle;
     });
+    let waitMount = 0;
     const place = () => {
-        if (!root.isConnected) return;
+        if (!root.isConnected) {
+            if (waitMount++ < 30) requestAnimationFrame(place);
+            return;
+        }
         const rect = img.getBoundingClientRect();
         const parent = frame.getBoundingClientRect();
         if (rect.width < 2 || rect.height < 2) {
@@ -310,6 +328,21 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
         for (const handle of handles) handle.remove();
         img.style.display = "none";
         miss.style.display = "grid";
+    };
+    const finish = (): void => {
+        if (!hosted) root.remove();
+        const aspect = imageAspect(img);
+        const heights = mark.nearHeight != null && mark.farHeight != null
+            ? orderBodyHeights(mark.nearHeight, mark.farHeight)
+            : resolvedHeights(mark, aspect);
+        done({
+            corners: copyPoints(mark.corners),
+            pitch: mark.pitch,
+            fov: mark.fov,
+            roomScale: mark.roomScale,
+            nearHeight: heights.near,
+            farHeight: heights.far,
+        }, blocks.map((rect) => ({ ...rect })));
     };
     img.onload = () => {
         if (img.naturalWidth < 1) {
@@ -380,21 +413,7 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
     const cancel = document.createElement("button");
     cancel.textContent = t("ui.cancel");
     ok.style.marginRight = "8px";
-    ok.onclick = () => {
-        root.remove();
-        const aspect = imageAspect(img);
-        const heights = mark.nearHeight != null && mark.farHeight != null
-            ? orderBodyHeights(mark.nearHeight, mark.farHeight)
-            : resolvedHeights(mark, aspect);
-        done({
-            corners: copyPoints(mark.corners),
-            pitch: mark.pitch,
-            fov: mark.fov,
-            roomScale: mark.roomScale,
-            nearHeight: heights.near,
-            farHeight: heights.far,
-        }, blocks.map((rect) => ({ ...rect })));
-    };
+    ok.onclick = finish;
     cancel.onclick = () => root.remove();
     const blocksButton = document.createElement("button");
     blocksButton.textContent = t("corner.blocks");
@@ -406,11 +425,15 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
         });
     };
     if (blocks.length) blocksButton.textContent = t("corner.blocksCount", { count: blocks.length });
-    row.append(blocksButton, ok, cancel);
-    box.append(frame, row);
-    document.body.appendChild(root);
+    if (hosted) box.append(frame);
+    else {
+        row.append(blocksButton, ok, cancel);
+        box.append(frame, row);
+        document.body.appendChild(root);
+    }
     load();
     if (img.complete && img.naturalWidth > 0) place();
+    if (hosted) return { confirm: finish };
 }
 
 /** 在背景图上拖出地面不能走的矩形。只挡走路，不遮画面。 */
@@ -536,12 +559,13 @@ function farNames(): string[] {
 const FAR_OUTLINE = [0, 2, 3, 1];
 
 /** 自由视角房间盒：把四个点拖到远处墙面。顺序是左上、左下、右上、右下。 */
-export function editFarWall(url: string, initial: ImagePoint[] | undefined, done: (corners: ImagePoint[]) => void): void {
+export function editFarWall(url: string, initial: ImagePoint[] | undefined, done: (corners: ImagePoint[]) => void, host?: HTMLElement): MarkMount | void {
     const corners = (initial && initial.length === 4 ? initial : farWallCorners()).map((point) => ({ ...point }));
-    const root = document.createElement("div");
-    root.style.cssText = "position:fixed;inset:0;z-index:200000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;";
-    const box = document.createElement("div");
-    box.style.cssText = "background:#1c1a17;color:#f3efe6;padding:12px;border-radius:8px;max-width:92vw;";
+    const hosted = Boolean(host);
+    const root = hosted ? host! : document.createElement("div");
+    if (!hosted) root.style.cssText = "position:fixed;inset:0;z-index:200000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;";
+    const box = hosted ? host! : document.createElement("div");
+    if (!hosted) box.style.cssText = "background:#1c1a17;color:#f3efe6;padding:12px;border-radius:8px;max-width:92vw;";
     const title = document.createElement("div");
     title.textContent = t("corner.farHelp");
     title.style.marginBottom = "8px";
@@ -568,10 +592,18 @@ export function editFarWall(url: string, initial: ImagePoint[] | undefined, done
         frame.appendChild(handle);
         return handle;
     });
+    let waitMount = 0;
     const place = (): void => {
+        if (!root.isConnected) {
+            if (waitMount++ < 30) requestAnimationFrame(place);
+            return;
+        }
         const rect = img.getBoundingClientRect();
         const parent = frame.getBoundingClientRect();
-        if (rect.width < 2 || rect.height < 2) return;
+        if (rect.width < 2 || rect.height < 2) {
+            if (waitMount++ < 30) requestAnimationFrame(place);
+            return;
+        }
         const points = corners.map((point) => ({
             x: rect.left - parent.left + point.u * rect.width,
             y: rect.top - parent.top + point.v * rect.height,
@@ -628,15 +660,19 @@ export function editFarWall(url: string, initial: ImagePoint[] | undefined, done
     const cancel = document.createElement("button");
     cancel.textContent = t("ui.cancel");
     ok.style.marginRight = "8px";
-    ok.onclick = () => {
-        root.remove();
+    const finish = (): void => {
+        if (!hosted) root.remove();
         done(corners.map((point) => ({ ...point })));
     };
+    ok.onclick = finish;
     cancel.onclick = () => root.remove();
-    row.append(ok, cancel);
-    box.append(title, frame, row);
-    root.appendChild(box);
-    document.body.appendChild(root);
+    if (hosted) box.append(title, frame);
+    else {
+        row.append(ok, cancel);
+        box.append(title, frame, row);
+        root.appendChild(box);
+        document.body.appendChild(root);
+    }
     if (!mayDownload(url)) {
         img.style.display = "none";
         const miss = document.createElement("div");
@@ -659,8 +695,10 @@ export function editFarWall(url: string, initial: ImagePoint[] | undefined, done
             miss.append(trust);
         }
         frame.appendChild(miss);
+        if (hosted) return { confirm: finish };
         return;
     }
     img.src = onlineAsset(url);
     if (img.complete && img.naturalWidth > 0) place();
+    if (hosted) return { confirm: finish };
 }

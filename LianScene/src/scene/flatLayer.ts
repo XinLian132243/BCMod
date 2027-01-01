@@ -9,11 +9,11 @@ import {
     ShaderMaterial,
     SRGBColorSpace,
     Vector3,
-    WebGLRenderer,
     type Texture,
+    type WebGLRenderer,
 } from "three";
 import { t } from "../locale";
-import type { SceneData, SceneNode, ShaderParam } from "../types";
+import type { SceneData, SceneNode } from "../types";
 import { BACKDROP_FRAGMENT } from "./roomBox";
 import type { ImageLibrary } from "./imageAssets";
 import { applyShaderParams, bindingKey, ensureUv, IMAGE_FRAGMENT, PLATE_VERTEX, reservedFor, writeTime } from "./shaderPlate";
@@ -29,60 +29,52 @@ interface Plate {
     source: string;
     label: string;
     mapKey: string;
-    textKey: string;
 }
 
-/** 横排 2D：一张背景图，图片按背景坐标叠在上面。着色器和房间背景同一套，只采 vUv。 */
+export interface FlatCrop {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+}
+
+export interface FlatViewPort {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    canvasH: number;
+}
+
+export interface FlatPrepared {
+    size: { w: number; h: number };
+}
+
+/** 横排 2D：一张背景图，图片按背景坐标叠在上面。着色器和房间背景同一套，只采 vUv。画到世界那一块 GL 上。 */
 export class FlatLayer {
     private readonly scene = new Scene();
     private readonly camera = new OrthographicCamera(0, 1, 0, 1, 0.1, 20);
     private readonly geometry = sheetGeometry();
-    private readonly canvas = document.createElement("canvas");
-    private readonly renderer: WebGLRenderer;
     private readonly plates: Plate[] = [];
     private layoutKey = "";
-    private frameKey = "";
     private revision = -1;
     private started = performance.now();
+    private size = { w: MAX_EDGE, h: MAX_EDGE };
 
     constructor() {
         this.camera.position.set(0, 0, 5);
-        this.renderer = new WebGLRenderer({
-            canvas: this.canvas,
-            antialias: false,
-            alpha: false,
-            preserveDrawingBuffer: true,
-        });
-        this.renderer.outputColorSpace = SRGBColorSpace;
-        this.renderer.debug.checkShaderErrors = true;
     }
 
-    /** 编译失败时走和主场景同一套提示。 */
-    setShaderError(handler: WebGLRenderer["debug"]["onShaderError"]): void {
-        this.renderer.debug.onShaderError = handler;
-    }
-
-    /**
-     * 画好整张背景（含叠上去的图片）并返回。还没下到背景图时返回 null。
-     * 同一帧里多次铺背景时复用这一张。
-     */
-    paint(data: SceneData, images: ImageLibrary, noteShader: (source: string, label: string) => void): HTMLCanvasElement | HTMLImageElement | null {
+    /** 备好背景图和叠图。还没下到背景图时返回 null。 */
+    prepare(data: SceneData, images: ImageLibrary, noteShader: (source: string, label: string) => void): FlatPrepared | null {
         const sheet = data.nodes.find((node) => node.kind === "sheet" && node.url.trim());
-        if (!sheet || !this.canvas) return null;
+        if (!sheet) return null;
         const map = images.current(sheet.url, "背景图");
         if (!map) return null;
-        const sourceImage = map.image as (HTMLImageElement | undefined);
         const size = imageSize(map);
-        // 子节点存的是相对父节点的值，画之前换成背景图上的实际摆放。
+        this.size = size;
         const placed = worldNodes(data.nodes, { flat: true, aspect: size.w / size.h });
         const overlays = placed.filter((node) => node.kind === "image" || node.kind === "text");
-        const plain = sheet.materialType !== "shader" && overlays.length === 0;
-        if (plain && sourceImage && sourceImage.width > 1 && sourceImage.height > 1) {
-            this.dropPlates();
-            return sourceImage;
-        }
-        const time = (performance.now() - this.started) / 1000;
-        const animated = [sheet, ...overlays].some((node) => /uTime|uClock/.test(node.shader ?? ""));
         const layout = `${size.w}x${size.h}\n${stamp(sheet, overlays)}`;
         if (layout !== this.layoutKey) {
             this.rebuild(sheet, map, overlays, images, size, noteShader);
@@ -91,23 +83,37 @@ export class FlatLayer {
         } else {
             this.syncMaps(sheet, map, overlays, images, size);
         }
-        const frame = `${layout}\n${images.revision}\n${animated ? Math.floor(performance.now() / 16) : ""}`;
         for (const plate of this.plates) {
             if (plate.label) noteShader(plate.source, plate.label);
         }
-        if (frame === this.frameKey && this.canvas.width === size.w && this.canvas.height === size.h) return this.canvas;
+        return { size };
+    }
 
+    /** 把已经备好的背景图画到给定渲染器上。crop 和 view 用来按原作铺法裁切。 */
+    draw(renderer: WebGLRenderer, clear: boolean, crop?: FlatCrop, view?: FlatViewPort): void {
+        const time = (performance.now() - this.started) / 1000;
         for (const plate of this.plates) writeTime(plate.material.uniforms, time);
-        if (this.canvas.width !== size.w || this.canvas.height !== size.h) this.renderer.setSize(size.w, size.h, false);
-        this.camera.left = 0;
-        this.camera.right = size.w;
-        this.camera.top = 0;
-        this.camera.bottom = size.h;
+        this.camera.left = crop?.left ?? 0;
+        this.camera.right = crop?.right ?? this.size.w;
+        this.camera.top = crop?.top ?? 0;
+        this.camera.bottom = crop?.bottom ?? this.size.h;
         this.camera.updateProjectionMatrix();
-        this.renderer.setRenderTarget(null);
-        this.renderer.render(this.scene, this.camera);
-        this.frameKey = frame;
-        return this.canvas;
+        const canvas = renderer.domElement;
+        if (view) {
+            renderer.setViewport(view.x, view.canvasH - view.y - view.h, view.w, view.h);
+            renderer.setScissor(view.x, view.canvasH - view.y - view.h, view.w, view.h);
+            renderer.setScissorTest(true);
+        }
+        const autoClear = renderer.autoClear;
+        renderer.autoClear = clear;
+        renderer.setRenderTarget(null);
+        renderer.render(this.scene, this.camera);
+        renderer.autoClear = autoClear;
+        if (view) {
+            renderer.setScissorTest(false);
+            renderer.setViewport(0, 0, canvas.width, canvas.height);
+            renderer.setScissor(0, 0, canvas.width, canvas.height);
+        }
     }
 
     /** 节点大小按背景图归一。排字要用画面上的真实宽高比，不然字会被压扁。 */
@@ -201,7 +207,6 @@ export class FlatLayer {
             source,
             label,
             mapKey: bindingKey(source, node.maps, reservedFor(node.kind)),
-            textKey: textStamp(node),
         });
     }
 
@@ -240,7 +245,6 @@ export class FlatLayer {
         }
         this.plates.length = 0;
         this.scene.clear();
-        this.frameKey = "";
     }
 }
 
