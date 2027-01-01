@@ -469,7 +469,6 @@ export class SceneApp {
         const limit = this.moveLimit();
         this.world.walkScale = limit === "slow" ? 0.5 : 1;
         this.world.walkBlocked = limit === "stuck";
-        this.world.leashAnchor = this.heldBy();
         this.world.sync(scene, this.busyEdit());
         if (this.busyEdit()) this.panel.syncAssets(this.downloads.report());
         if (roomHash) this.openedHash = roomHash;
@@ -512,6 +511,8 @@ export class SceneApp {
                 dirty: source.dirty || resumePortraits,
             }];
         });
+        this.world.leashAnchor = this.heldBy();
+        this.world.placeAnchor = this.placingLeash();
         this.world.updatePeople(entries);
         this.pullLeashed();
         if (this.busyEdit()) this.world.showHover(null);
@@ -611,7 +612,10 @@ export class SceneApp {
             this.placing = null;
             if (!from) return;
             const spot = this.world.moveSpot(ndc.x, ndc.y, from.x, from.z, true);
-            if (spot) this.walkMember(member, spot);
+            const held = spot && leashedMembers().includes(member)
+                ? this.world.keepLeash(from.x, from.z, spot, { x: this.world.local.x, z: this.world.local.z })
+                : spot;
+            if (held) this.walkMember(member, held);
         }
     }
 
@@ -651,7 +655,8 @@ export class SceneApp {
         // 房间开了按拘束限制时，完全走不动就只能靠别人「移动TA」。地上的叉已经说明了，不再提示。
         if (this.moveLimit() === "stuck") return true;
         const spot = this.world.moveSpot(ndc.x, ndc.y, undefined, undefined, true);
-        if (spot) this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+        const held = spot ? this.world.keepLeash(this.world.local.x, this.world.local.z, spot) : null;
+        if (held) this.world.localGoal = { x: held.x, y: 0, z: held.z, yaw: this.world.local.yaw };
         return true;
     }
 
@@ -665,7 +670,7 @@ export class SceneApp {
         this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
     }
 
-    /** 动作扩展发出钻进怀里、抱入怀中、拉到身边这类动作时，发起或该走的人按移动TA同一条路走过去。 */
+    /** 动作扩展发出钻进怀里、抱入怀中、拉到身边这类动作时，发起或该走的人按移动TA同一条路走过去。钻进怀里站身前，抱入怀中站身后。 */
     receiveActivity(data: ServerChatRoomMessage | undefined): void {
         if (!data || !this.active() || this.busyEdit()) return;
         const plan = planActivityMove(data);
@@ -712,11 +717,17 @@ export class SceneApp {
         return this.feetOf(this.placing);
     }
 
-    /** 牵着自己的人现在站在哪。没被牵，或对方还没有位置时，不限制走动。 */
+    /** 正在移动自己牵着的人时，光标也收进牵引圈。 */
+    private placingLeash(): { x: number; z: number } | null {
+        if (this.placing == null || !leashedMembers().includes(this.placing)) return null;
+        return { x: this.world.local.x, z: this.world.local.z };
+    }
+
+    /** 牵着自己的人现在站在哪。优先用对方已经同步过来的落脚点。 */
     private heldBy(): { x: number; z: number } | null {
         const holder = leashHolder();
         if (holder == null || holder === Player.MemberNumber) return null;
-        return this.feetOf(holder);
+        return this.leashFeet(holder);
     }
 
     /** 自己牵着的人超出距离时，发移动TA，把对方收进牵引圈。 */
@@ -725,12 +736,22 @@ export class SceneApp {
         const hold = { x: this.world.local.x, z: this.world.local.z };
         for (const member of leashedMembers()) {
             if (member === Player.MemberNumber) continue;
-            const feet = this.feetOf(member);
-            if (!feet || !beyondLeash(feet, hold)) continue;
-            const spot = clampToLeash(feet, hold);
+            const feet = this.leashFeet(member);
+            if (!feet || !beyondLeash(feet, hold, this.world.leashRange)) continue;
+            const spot = clampToLeash(feet, hold, this.world.leashRange);
             const reachable = this.world.reachable(feet.x, feet.z, spot.x, spot.z);
             requestWalk(member, reachable.x, reachable.z, `LianSceneLeash ${member}`);
         }
+    }
+
+    /** 牵引距离按已经同步的落脚点算。画面上的跟随位置会晚一截，不能拿来判断绳子松了没有。 */
+    private leashFeet(member: number): { x: number; z: number } | null {
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        if (!character) return null;
+        if (character.IsPlayer()) return { x: this.world.local.x, z: this.world.local.z };
+        const saved = readPose(character.MapData);
+        if (saved) return { x: saved.x, z: saved.z };
+        return this.feetOf(member);
     }
 
     private feetOf(member: number): { x: number; z: number } | null {
@@ -1266,7 +1287,9 @@ export class SceneApp {
     private sendMotion(): void {
         const moving = this.world.localGoal !== null;
         const now = performance.now();
-        if (moving && now - this.lastSend > 500) {
+        const leashed = leashHolder() != null || leashedMembers().length > 0;
+        const wait = leashed ? 200 : 500;
+        if (moving && now - this.lastSend > wait) {
             writeLocalPose(this.world.local);
             this.lastSend = now;
         }

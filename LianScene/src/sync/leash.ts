@@ -1,21 +1,24 @@
-/**
- * 牵引距离按地图：被牵的人离牵着的人最多 2 格。
- * 地图上一格大约是立绘宽度的 0.9，满身高身体宽 0.875 米，换成约 1.94 米。
- */
-export const LEASH_TILES = 2;
-export const LEASH_RANGE = LEASH_TILES * (0.875 / 0.9);
+import { PORTRAIT_H } from "../scene/roomBox";
 
-declare const ChatRoomLeashList: number[] | undefined;
-declare const ChatRoomLeashPlayer: number | null | undefined;
+/** 默认牵引距离。等于满身高立绘窗口，1.75 米。场景里再改成当前立绘高度。 */
+export const LEASH_RANGE = PORTRAIT_H;
 
-/** 正在牵着自己的人。没被牵时返回 null。 */
+/** 牵引距离跟当前立绘高度走。高度无效时退回默认窗口。 */
+export function leashRangeOf(height: number): number {
+    return Number.isFinite(height) && height > 0.2 ? height : LEASH_RANGE;
+}
+
+/** 正在牵着自己的人。没被牵时返回 null。读页面上的原作变量，模块里不能只靠未声明的名字。 */
 export function leashHolder(): number | null {
-    return typeof ChatRoomLeashPlayer === "number" ? ChatRoomLeashPlayer : null;
+    const holder = (globalThis as { ChatRoomLeashPlayer?: unknown }).ChatRoomLeashPlayer;
+    return typeof holder === "number" ? holder : null;
 }
 
 /** 自己正在牵着的人。 */
 export function leashedMembers(): number[] {
-    return Array.isArray(ChatRoomLeashList) ? ChatRoomLeashList.filter((member) => typeof member === "number") : [];
+    const list = (globalThis as { ChatRoomLeashList?: unknown }).ChatRoomLeashList;
+    if (!Array.isArray(list)) return [];
+    return list.filter((member) => typeof member === "number");
 }
 
 /** 把点收进以 anchor 为圆心、range 为半径的圆里。已经在圈内就原样返回。 */

@@ -36850,25 +36850,6 @@ function testPoint( point, index, localThresholdSq, matrixWorld, raycaster, inte
 
 }
 
-class FramebufferTexture extends Texture {
-
-	constructor( width, height ) {
-
-		super( { width, height } );
-
-		this.isFramebufferTexture = true;
-
-		this.magFilter = NearestFilter;
-		this.minFilter = NearestFilter;
-
-		this.generateMipmaps = false;
-
-		this.needsUpdate = true;
-
-	}
-
-}
-
 class CanvasTexture extends Texture {
 
 	constructor( canvas, mapping, wrapS, wrapT, magFilter, minFilter, format, type, anisotropy ) {
@@ -43796,8 +43777,6 @@ class PostPass {
     input = document.createElement("canvas");
     inputCtx = this.input.getContext("2d");
     clear = new Color();
-    /** 只染背景时用它从画面直接取一份，不经过 2D 画布。 */
-    frame = null;
     inputTexture = null;
     width = 0;
     height = 0;
@@ -43819,7 +43798,7 @@ class PostPass {
             target.drawImage(renderer.domElement, 0, 0, w, h, x, y, w, h);
         }
     }
-    /** 编辑时画布上已经是场景。染完再画回这块 WebGL 画布。两档都算上。 */
+    /** 编辑时画布上已经是场景。染完再画回这块 WebGL 画布。两档都算上。抗锯齿默认画布不能 copyTex，从画布取样。 */
     gradeFramebuffer(renderer, scene, images, note, time) {
         if (!scene)
             return;
@@ -43827,15 +43806,11 @@ class PostPass {
         if (!nodes.length)
             return;
         const el = renderer.domElement;
-        this.ensureFrame(el.width, el.height);
-        if (!this.frame)
-            return;
-        renderer.copyFramebufferToTexture(this.frame);
-        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time, this.frame);
+        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time);
     }
     /**
      * 只染背景那一档。角色还没画上去，画面就在这块画布上。
-     * 取画面用显存到显存的拷贝，整幅那一档的四次像素搬运这里一次都不需要。
+     * 开了抗锯齿的默认画布不能 copyFramebufferToTexture，从画布取样才靠得住。
      */
     gradeBackground(renderer, scene, images, note, time) {
         if (!scene)
@@ -43844,31 +43819,14 @@ class PostPass {
         if (!nodes.length)
             return;
         const el = renderer.domElement;
-        this.ensureFrame(el.width, el.height);
-        if (!this.frame)
-            return;
-        renderer.copyFramebufferToTexture(this.frame);
-        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time, this.frame);
+        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time);
     }
-    ensureFrame(width, height) {
-        if (this.frame && this.frame.image.width === width && this.frame.image.height === height)
-            return;
-        this.frame?.dispose();
-        this.frame = new FramebufferTexture(width, height);
-        this.frame.colorSpace = SRGBColorSpace;
-    }
-    run(renderer, source, sx, sy, width, height, nodes, images, note, time, ready) {
-        // 画面已经在显存里时不碰那张 2D 输入画布，省掉两次整幅搬运。
-        this.ensure(width, height, !ready);
-        const input = ready ?? this.inputTexture;
-        if (!input)
+    run(renderer, source, sx, sy, width, height, nodes, images, note, time) {
+        this.ensure(width, height);
+        if (!this.inputCtx || !this.inputTexture)
             return false;
-        if (!ready) {
-            if (!this.inputCtx || !this.inputTexture)
-                return false;
-            this.inputCtx.drawImage(source, sx, sy, width, height, 0, 0, width, height);
-            this.inputTexture.needsUpdate = true;
-        }
+        this.inputCtx.drawImage(source, sx, sy, width, height, 0, 0, width, height);
+        this.inputTexture.needsUpdate = true;
         const clear = renderer.getClearColor(this.clear);
         const alpha = renderer.getClearAlpha();
         const previous = renderer.getRenderTarget();
@@ -43876,8 +43834,10 @@ class PostPass {
         const keepW = canvas.width;
         const keepH = canvas.height;
         renderer.initTexture(images.white);
+        renderer.initTexture(this.inputTexture);
         renderer.setClearColor(0x000000, 1);
-        let current = input;
+        renderer.setScissorTest(false);
+        let current = this.inputTexture;
         let written = 0;
         try {
             for (let index = 0; index < nodes.length; index += 1) {
@@ -43891,6 +43851,7 @@ class PostPass {
                     // 最后一遍画到画布，由显卡做 sRGB 输出。不要再把像素读回内存。
                     if (canvas.width !== width || canvas.height !== height)
                         renderer.setSize(width, height, false);
+                    renderer.setViewport(0, 0, width, height);
                     renderer.setRenderTarget(null);
                     renderer.render(this.scene, this.camera);
                 }
@@ -43906,6 +43867,7 @@ class PostPass {
         finally {
             if (canvas.width !== keepW || canvas.height !== keepH)
                 renderer.setSize(keepW, keepH, false);
+            renderer.setViewport(0, 0, canvas.width, canvas.height);
             renderer.setRenderTarget(previous);
             renderer.setClearColor(clear, alpha);
         }
@@ -43961,8 +43923,7 @@ class PostPass {
             return images.current(url, name) ?? images.white;
         });
     }
-    /** withInput 为假时不建那张 2D 输入画布，只染背景那一档用不上。 */
-    ensure(width, height, withInput) {
+    ensure(width, height) {
         const sized = this.width === width && this.height === height;
         if (!sized) {
             this.width = width;
@@ -43970,8 +43931,6 @@ class PostPass {
             for (const target of this.targets)
                 target.setSize(width, height);
         }
-        if (!withInput)
-            return;
         if (sized && this.inputTexture)
             return;
         this.input.width = width;
@@ -70093,19 +70052,23 @@ function textStamp(node) {
     ].join("|");
 }
 
-/**
- * 牵引距离按地图：被牵的人离牵着的人最多 2 格。
- * 地图上一格大约是立绘宽度的 0.9，满身高身体宽 0.875 米，换成约 1.94 米。
- */
-const LEASH_TILES = 2;
-const LEASH_RANGE = LEASH_TILES * (0.875 / 0.9);
-/** 正在牵着自己的人。没被牵时返回 null。 */
+/** 默认牵引距离。等于满身高立绘窗口，1.75 米。场景里再改成当前立绘高度。 */
+const LEASH_RANGE = PORTRAIT_H;
+/** 牵引距离跟当前立绘高度走。高度无效时退回默认窗口。 */
+function leashRangeOf(height) {
+    return Number.isFinite(height) && height > 0.2 ? height : LEASH_RANGE;
+}
+/** 正在牵着自己的人。没被牵时返回 null。读页面上的原作变量，模块里不能只靠未声明的名字。 */
 function leashHolder() {
-    return typeof ChatRoomLeashPlayer === "number" ? ChatRoomLeashPlayer : null;
+    const holder = globalThis.ChatRoomLeashPlayer;
+    return typeof holder === "number" ? holder : null;
 }
 /** 自己正在牵着的人。 */
 function leashedMembers() {
-    return Array.isArray(ChatRoomLeashList) ? ChatRoomLeashList.filter((member) => typeof member === "number") : [];
+    const list = globalThis.ChatRoomLeashList;
+    if (!Array.isArray(list))
+        return [];
+    return list.filter((member) => typeof member === "number");
 }
 /** 把点收进以 anchor 为圆心、range 为半径的圆里。已经在圈内就原样返回。 */
 function clampToLeash(spot, anchor, range = LEASH_RANGE) {
@@ -70232,6 +70195,28 @@ function shadowTexture() {
 function bodyWidth(worldH) {
     return worldH * 500 / 1000;
 }
+/** 立绘落脚点离画布底边的像素。画布读不到时当作脚就在底边。 */
+function footInset(canvas) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx || canvas.width < 1 || canvas.height < 1)
+        return 0;
+    const x0 = Math.floor(canvas.width * 0.35);
+    const x1 = Math.max(x0 + 1, Math.ceil(canvas.width * 0.65));
+    try {
+        const data = ctx.getImageData(x0, 0, x1 - x0, canvas.height).data;
+        const row = x1 - x0;
+        for (let y = canvas.height - 1; y >= 0; y--) {
+            for (let x = 0; x < row; x++) {
+                if (data[(y * row + x) * 4 + 3] > 16)
+                    return canvas.height - 1 - y;
+            }
+        }
+    }
+    catch {
+        return 0;
+    }
+    return 0;
+}
 class SceneWorld {
     renderer;
     flat = new FlatLayer();
@@ -70355,6 +70340,8 @@ class SceneWorld {
     walkScale = 1;
     /** 牵着自己的人的落脚点。有值时自己走不出牵引距离。 */
     leashAnchor = null;
+    /** 正在给自己牵着的人挑落点时，圈心是自己。 */
+    placeAnchor = null;
     leashRange = LEASH_RANGE;
     constructor() {
         this.gltf.setCrossOrigin("anonymous");
@@ -71009,8 +70996,10 @@ class SceneWorld {
         if (!slot)
             return;
         const height = slot.mesh.userData.height;
-        const head = new Vector3(0, height, 0).applyQuaternion(slot.mesh.quaternion).add(slot.mesh.position);
-        const feet = slot.mesh.position.clone();
+        const lift = typeof slot.mesh.userData.lift === "number" ? slot.mesh.userData.lift : 0;
+        const up = new Vector3(0, 1, 0).applyQuaternion(slot.mesh.quaternion);
+        const head = up.clone().multiplyScalar(height).add(slot.mesh.position);
+        const feet = up.clone().multiplyScalar(lift).add(slot.mesh.position);
         const a = head.project(this.camera);
         const b = feet.project(this.camera);
         if (a.z > 1 || b.z > 1)
@@ -71597,7 +71586,7 @@ class SceneWorld {
                 shadow.renderOrder = -1;
                 shadow.frustumCulled = false;
                 this.shadows.add(shadow);
-                slot = { mesh, shadow, texture, canvas: entry.canvas, updated: 0, texSize: `${entry.canvas.width}x${entry.canvas.height}`, hotspot: new ImageHotspot() };
+                slot = { mesh, shadow, texture, canvas: entry.canvas, updated: 0, texSize: `${entry.canvas.width}x${entry.canvas.height}`, hotspot: new ImageHotspot(), footInset: 0 };
                 this.portraits.set(entry.member, slot);
             }
             const texSize = `${entry.canvas.width}x${entry.canvas.height}`;
@@ -71610,6 +71599,7 @@ class SceneWorld {
                 slot.texture.needsUpdate = true;
                 slot.updated = now;
                 slot.hotspot.bind(entry.canvas, slot.updated);
+                slot.footInset = footInset(entry.canvas);
             }
             const worldW = worldH * (entry.canvas.width / Math.max(1, entry.canvas.height));
             slot.mesh.position.set(pose.x, BODY_Y, pose.z);
@@ -71620,6 +71610,13 @@ class SceneWorld {
                 const centerY = slot.mesh.position.y + worldH / 2;
                 slot.mesh.lookAt(this.camera.position.x, centerY, this.camera.position.z);
             }
+            // 画布底边不一定是脚。落脚点沿立绘向上，镜头俯视时这个偏移会带到深度上。
+            const lift = worldH * slot.footInset / Math.max(1, entry.canvas.height);
+            const up = this.facePoint.set(0, 1, 0).applyQuaternion(slot.mesh.quaternion);
+            slot.mesh.position.set(pose.x - up.x * lift, BODY_Y - up.y * lift, pose.z - up.z * lift);
+            slot.mesh.userData.footX = pose.x;
+            slot.mesh.userData.footZ = pose.z;
+            slot.mesh.userData.lift = lift;
             slot.mesh.scale.set(worldW, worldH / 2, 1);
             slot.mesh.userData.halfW = worldW / 2;
             slot.mesh.userData.height = worldH;
@@ -71680,8 +71677,9 @@ class SceneWorld {
         this.focusSolid = null;
         if (lead && ndc) {
             const aimed = this.moveSpot(ndc.x, ndc.y, lead.x, lead.z, true);
-            if (aimed)
-                this.showTrail(lead.x, lead.z, aimed.x, aimed.z);
+            const held = aimed ? this.keepLeash(lead.x, lead.z, aimed, this.placeAnchor) : null;
+            if (held)
+                this.showTrail(lead.x, lead.z, held.x, held.z);
             return;
         }
         const goal = this.localGoal;
@@ -71699,7 +71697,8 @@ class SceneWorld {
             }
         }
         const aimed = !goal && ndc ? this.moveSpot(ndc.x, ndc.y) : null;
-        const target = goal ?? aimed;
+        const held = aimed ? this.keepLeash(this.local.x, this.local.z, aimed) : null;
+        const target = goal ?? held;
         if (target)
             this.showTrail(this.local.x, this.local.z, target.x, target.z);
     }
@@ -71982,9 +71981,11 @@ class SceneWorld {
         if (!slot)
             return null;
         const height = slot.mesh.userData.height;
-        const top = new Vector3(0, height, 0).applyQuaternion(slot.mesh.quaternion).add(slot.mesh.position);
+        const lift = typeof slot.mesh.userData.lift === "number" ? slot.mesh.userData.lift : 0;
+        const up = new Vector3(0, 1, 0).applyQuaternion(slot.mesh.quaternion);
+        const top = up.clone().multiplyScalar(height - lift).add(slot.mesh.position).addScaledVector(up, lift);
         const a = top.project(this.camera);
-        const b = slot.mesh.position.clone().project(this.camera);
+        const b = up.clone().multiplyScalar(lift).add(slot.mesh.position).project(this.camera);
         if (a.z > 1 || b.z > 1)
             return null;
         const centerX = (a.x * 0.5 + 0.5) * 1000;
@@ -72128,6 +72129,15 @@ class SceneWorld {
             return spot;
         return this.walkableAt(near.x, near.z) ? near : null;
     }
+    /** 有牵引圈时，把落点收进圈里，再沿直线停在能走到的地方。 */
+    keepLeash(fromX, fromZ, spot, anchor = this.leashAnchor) {
+        if (!anchor)
+            return spot;
+        const clamped = clampToLeash(spot, anchor, this.leashRange);
+        if (Math.hypot(clamped.x - spot.x, clamped.z - spot.z) < 1e-6)
+            return spot;
+        return this.reachable(fromX, fromZ, clamped.x, clamped.z);
+    }
     floorAim(ndcX, ndcY) {
         this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
         const origin = this.raycaster.ray.origin;
@@ -72264,6 +72274,7 @@ class SceneWorld {
     }
     /** 被牵引时，落点和当前位置都收进牵引圈。超出时自己走回圈边。 */
     holdLeash() {
+        this.leashRange = leashRangeOf(this.bodyHeight());
         const hold = this.leashAnchor;
         if (!hold)
             return;
@@ -76749,7 +76760,7 @@ function planActivityMove(data) {
     if (source == null || target == null || source === target)
         return null;
     if (HUG_IN.has(name))
-        return { mover: source, anchor: target, kind: "behind" };
+        return { mover: source, anchor: target, kind: "front" };
     if (HUG_HOLD.has(name))
         return { mover: source, anchor: target, kind: "behind" };
     if (SIDE.has(name))
@@ -76769,10 +76780,11 @@ function activitySpot(kind, anchor, behind) {
         const gap = 150 * PIXEL;
         return { x: anchor.x + lx * gap, z: anchor.z + lz * gap };
     }
-    // 钻进怀里、抱入怀中、移动到身后：完全站到对方身后。固定视角镜头沿 Z，身后只改深度，X 对齐。
+    // 钻进怀里站身前，抱入怀中和移动到身后站身后。固定视角只改深度，X 与对方对齐。
     const gap = 80 * PIXEL;
     const dir = behindDir(behind, anchor.yaw);
-    return { x: anchor.x + dir.x * gap, z: anchor.z + dir.z * gap };
+    const sign = kind === "front" ? -1 : 1;
+    return { x: anchor.x + dir.x * gap * sign, z: anchor.z + dir.z * gap * sign };
 }
 function behindDir(behind, yaw) {
     if (behind) {
@@ -77530,7 +77542,6 @@ class SceneApp {
         const limit = this.moveLimit();
         this.world.walkScale = limit === "slow" ? 0.5 : 1;
         this.world.walkBlocked = limit === "stuck";
-        this.world.leashAnchor = this.heldBy();
         this.world.sync(scene, this.busyEdit());
         if (this.busyEdit())
             this.panel.syncAssets(this.downloads.report());
@@ -77578,6 +77589,8 @@ class SceneApp {
                     dirty: source.dirty || resumePortraits,
                 }];
         });
+        this.world.leashAnchor = this.heldBy();
+        this.world.placeAnchor = this.placingLeash();
         this.world.updatePeople(entries);
         this.pullLeashed();
         if (this.busyEdit())
@@ -77689,8 +77702,11 @@ class SceneApp {
             if (!from)
                 return;
             const spot = this.world.moveSpot(ndc.x, ndc.y, from.x, from.z, true);
-            if (spot)
-                this.walkMember(member, spot);
+            const held = spot && leashedMembers().includes(member)
+                ? this.world.keepLeash(from.x, from.z, spot, { x: this.world.local.x, z: this.world.local.z })
+                : spot;
+            if (held)
+                this.walkMember(member, held);
         }
     }
     /** 2D 模式点背景上的实体。点在角色上时仍走原版。 */
@@ -77738,8 +77754,9 @@ class SceneApp {
         if (this.moveLimit() === "stuck")
             return true;
         const spot = this.world.moveSpot(ndc.x, ndc.y, undefined, undefined, true);
-        if (spot)
-            this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+        const held = spot ? this.world.keepLeash(this.world.local.x, this.world.local.z, spot) : null;
+        if (held)
+            this.world.localGoal = { x: held.x, y: 0, z: held.z, yaw: this.world.local.yaw };
         return true;
     }
     /** 这个房间按拘束限制走动时，自己现在是哪一档。 */
@@ -77750,7 +77767,7 @@ class SceneApp {
     receiveWalk(spot) {
         this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
     }
-    /** 动作扩展发出钻进怀里、抱入怀中、拉到身边这类动作时，发起或该走的人按移动TA同一条路走过去。 */
+    /** 动作扩展发出钻进怀里、抱入怀中、拉到身边这类动作时，发起或该走的人按移动TA同一条路走过去。钻进怀里站身前，抱入怀中站身后。 */
     receiveActivity(data) {
         if (!data || !this.active() || this.busyEdit())
             return;
@@ -77801,12 +77818,18 @@ class SceneApp {
             return null;
         return this.feetOf(this.placing);
     }
-    /** 牵着自己的人现在站在哪。没被牵，或对方还没有位置时，不限制走动。 */
+    /** 正在移动自己牵着的人时，光标也收进牵引圈。 */
+    placingLeash() {
+        if (this.placing == null || !leashedMembers().includes(this.placing))
+            return null;
+        return { x: this.world.local.x, z: this.world.local.z };
+    }
+    /** 牵着自己的人现在站在哪。优先用对方已经同步过来的落脚点。 */
     heldBy() {
         const holder = leashHolder();
         if (holder == null || holder === Player.MemberNumber)
             return null;
-        return this.feetOf(holder);
+        return this.leashFeet(holder);
     }
     /** 自己牵着的人超出距离时，发移动TA，把对方收进牵引圈。 */
     pullLeashed() {
@@ -77816,13 +77839,25 @@ class SceneApp {
         for (const member of leashedMembers()) {
             if (member === Player.MemberNumber)
                 continue;
-            const feet = this.feetOf(member);
-            if (!feet || !beyondLeash(feet, hold))
+            const feet = this.leashFeet(member);
+            if (!feet || !beyondLeash(feet, hold, this.world.leashRange))
                 continue;
-            const spot = clampToLeash(feet, hold);
+            const spot = clampToLeash(feet, hold, this.world.leashRange);
             const reachable = this.world.reachable(feet.x, feet.z, spot.x, spot.z);
             requestWalk(member, reachable.x, reachable.z, `LianSceneLeash ${member}`);
         }
+    }
+    /** 牵引距离按已经同步的落脚点算。画面上的跟随位置会晚一截，不能拿来判断绳子松了没有。 */
+    leashFeet(member) {
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        if (!character)
+            return null;
+        if (character.IsPlayer())
+            return { x: this.world.local.x, z: this.world.local.z };
+        const saved = readPose(character.MapData);
+        if (saved)
+            return { x: saved.x, z: saved.z };
+        return this.feetOf(member);
     }
     feetOf(member) {
         const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
@@ -78378,7 +78413,9 @@ class SceneApp {
     sendMotion() {
         const moving = this.world.localGoal !== null;
         const now = performance.now();
-        if (moving && now - this.lastSend > 500) {
+        const leashed = leashHolder() != null || leashedMembers().length > 0;
+        const wait = leashed ? 200 : 500;
+        if (moving && now - this.lastSend > wait) {
             writeLocalPose(this.world.local);
             this.lastSend = now;
         }

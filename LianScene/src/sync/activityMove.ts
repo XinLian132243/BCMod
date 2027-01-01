@@ -3,7 +3,7 @@
 export interface ActivityMovePlan {
     mover: number;
     anchor: number;
-    kind: "side" | "behind";
+    kind: "side" | "behind" | "front";
 }
 
 /** 满身高 1.75 米、画布 500 像素宽，用来把插件的画面偏移换成米。 */
@@ -36,7 +36,7 @@ export function planActivityMove(data: {
     const source = dictMember(data.Dictionary, SOURCE_KEYS) ?? (typeof data.Sender === "number" ? data.Sender : null);
     const target = dictMember(data.Dictionary, TARGET_KEYS);
     if (source == null || target == null || source === target) return null;
-    if (HUG_IN.has(name)) return { mover: source, anchor: target, kind: "behind" };
+    if (HUG_IN.has(name)) return { mover: source, anchor: target, kind: "front" };
     if (HUG_HOLD.has(name)) return { mover: source, anchor: target, kind: "behind" };
     if (SIDE.has(name)) return { mover: target, anchor: source, kind: "side" };
     if (BEHIND.has(name)) return { mover: source, anchor: target, kind: "behind" };
@@ -58,10 +58,11 @@ export function activitySpot(
         const gap = 150 * PIXEL;
         return { x: anchor.x + lx * gap, z: anchor.z + lz * gap };
     }
-    // 钻进怀里、抱入怀中、移动到身后：完全站到对方身后。固定视角镜头沿 Z，身后只改深度，X 对齐。
+    // 钻进怀里站身前，抱入怀中和移动到身后站身后。固定视角只改深度，X 与对方对齐。
     const gap = 80 * PIXEL;
     const dir = behindDir(behind, anchor.yaw);
-    return { x: anchor.x + dir.x * gap, z: anchor.z + dir.z * gap };
+    const sign = kind === "front" ? -1 : 1;
+    return { x: anchor.x + dir.x * gap * sign, z: anchor.z + dir.z * gap * sign };
 }
 
 function behindDir(behind: { x: number; z: number } | null | undefined, yaw: number): { x: number; z: number } {

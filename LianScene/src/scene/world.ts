@@ -62,7 +62,7 @@ import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlat
 import { sceneModeOf } from "./modes";
 import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, writeTime } from "./shaderPlate";
 import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmBounds, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, referenceCamera, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
-import { LEASH_RANGE, clampToLeash } from "../sync/leash";
+import { LEASH_RANGE, clampToLeash, leashRangeOf } from "../sync/leash";
 import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isEntityKind, isLockedBackdrop, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam, type Vec3 } from "../types";
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
@@ -173,6 +173,26 @@ function bodyWidth(worldH: number): number {
     return worldH * 500 / 1000;
 }
 
+/** 立绘落脚点离画布底边的像素。画布读不到时当作脚就在底边。 */
+function footInset(canvas: HTMLCanvasElement): number {
+    const ctx = canvas.getContext("2d");
+    if (!ctx || canvas.width < 1 || canvas.height < 1) return 0;
+    const x0 = Math.floor(canvas.width * 0.35);
+    const x1 = Math.max(x0 + 1, Math.ceil(canvas.width * 0.65));
+    try {
+        const data = ctx.getImageData(x0, 0, x1 - x0, canvas.height).data;
+        const row = x1 - x0;
+        for (let y = canvas.height - 1; y >= 0; y--) {
+            for (let x = 0; x < row; x++) {
+                if (data[(y * row + x) * 4 + 3] > 16) return canvas.height - 1 - y;
+            }
+        }
+    } catch {
+        return 0;
+    }
+    return 0;
+}
+
 export interface PortraitRect {
     x: number;
     y: number;
@@ -237,7 +257,7 @@ export class SceneWorld {
         this.images.remember(urls.filter((url) => url.trim()).map((url) => ({ url, label: "界面" })));
     }
     private readonly modelStates: ModelState[] = [];
-    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; canvas: HTMLCanvasElement; updated: number; texSize: string; hotspot: ImageHotspot }>();
+    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; canvas: HTMLCanvasElement; updated: number; texSize: string; hotspot: ImageHotspot; footInset: number }>();
     private readonly nodes = new Map<string, Object3D>();
     private readonly surfaces: Object3D[] = [];
     private fallback: Mesh;
@@ -335,6 +355,8 @@ export class SceneWorld {
     walkScale = 1;
     /** 牵着自己的人的落脚点。有值时自己走不出牵引距离。 */
     leashAnchor: { x: number; z: number } | null = null;
+    /** 正在给自己牵着的人挑落点时，圈心是自己。 */
+    placeAnchor: { x: number; z: number } | null = null;
     leashRange = LEASH_RANGE;
 
     constructor() {
@@ -992,8 +1014,10 @@ export class SceneWorld {
         const slot = this.portraits.get(spot.member);
         if (!slot) return;
         const height = slot.mesh.userData.height as number;
-        const head = new Vector3(0, height, 0).applyQuaternion(slot.mesh.quaternion).add(slot.mesh.position);
-        const feet = slot.mesh.position.clone();
+        const lift = typeof slot.mesh.userData.lift === "number" ? slot.mesh.userData.lift : 0;
+        const up = new Vector3(0, 1, 0).applyQuaternion(slot.mesh.quaternion);
+        const head = up.clone().multiplyScalar(height).add(slot.mesh.position);
+        const feet = up.clone().multiplyScalar(lift).add(slot.mesh.position);
         const a = head.project(this.camera);
         const b = feet.project(this.camera);
         if (a.z > 1 || b.z > 1) return;
@@ -1555,7 +1579,7 @@ export class SceneWorld {
                 shadow.renderOrder = -1;
                 shadow.frustumCulled = false;
                 this.shadows.add(shadow);
-                slot = { mesh, shadow, texture, canvas: entry.canvas, updated: 0, texSize: `${entry.canvas.width}x${entry.canvas.height}`, hotspot: new ImageHotspot() };
+                slot = { mesh, shadow, texture, canvas: entry.canvas, updated: 0, texSize: `${entry.canvas.width}x${entry.canvas.height}`, hotspot: new ImageHotspot(), footInset: 0 };
                 this.portraits.set(entry.member, slot);
             }
             const texSize = `${entry.canvas.width}x${entry.canvas.height}`;
@@ -1567,6 +1591,7 @@ export class SceneWorld {
                 slot.texture.needsUpdate = true;
                 slot.updated = now;
                 slot.hotspot.bind(entry.canvas, slot.updated);
+                slot.footInset = footInset(entry.canvas);
             }
             const worldW = worldH * (entry.canvas.width / Math.max(1, entry.canvas.height));
             slot.mesh.position.set(pose.x, BODY_Y, pose.z);
@@ -1576,6 +1601,13 @@ export class SceneWorld {
                 const centerY = slot.mesh.position.y + worldH / 2;
                 slot.mesh.lookAt(this.camera.position.x, centerY, this.camera.position.z);
             }
+            // 画布底边不一定是脚。落脚点沿立绘向上，镜头俯视时这个偏移会带到深度上。
+            const lift = worldH * slot.footInset / Math.max(1, entry.canvas.height);
+            const up = this.facePoint.set(0, 1, 0).applyQuaternion(slot.mesh.quaternion);
+            slot.mesh.position.set(pose.x - up.x * lift, BODY_Y - up.y * lift, pose.z - up.z * lift);
+            slot.mesh.userData.footX = pose.x;
+            slot.mesh.userData.footZ = pose.z;
+            slot.mesh.userData.lift = lift;
             slot.mesh.scale.set(worldW, worldH / 2, 1);
             slot.mesh.userData.halfW = worldW / 2;
             slot.mesh.userData.height = worldH;
@@ -1639,7 +1671,8 @@ export class SceneWorld {
         this.focusSolid = null;
         if (lead && ndc) {
             const aimed = this.moveSpot(ndc.x, ndc.y, lead.x, lead.z, true);
-            if (aimed) this.showTrail(lead.x, lead.z, aimed.x, aimed.z);
+            const held = aimed ? this.keepLeash(lead.x, lead.z, aimed, this.placeAnchor) : null;
+            if (held) this.showTrail(lead.x, lead.z, held.x, held.z);
             return;
         }
         const goal = this.localGoal;
@@ -1657,7 +1690,8 @@ export class SceneWorld {
             }
         }
         const aimed = !goal && ndc ? this.moveSpot(ndc.x, ndc.y) : null;
-        const target = goal ?? aimed;
+        const held = aimed ? this.keepLeash(this.local.x, this.local.z, aimed) : null;
+        const target = goal ?? held;
         if (target) this.showTrail(this.local.x, this.local.z, target.x, target.z);
     }
 
@@ -1916,9 +1950,11 @@ export class SceneWorld {
         const slot = this.portraits.get(member);
         if (!slot) return null;
         const height = slot.mesh.userData.height as number;
-        const top = new Vector3(0, height, 0).applyQuaternion(slot.mesh.quaternion).add(slot.mesh.position);
+        const lift = typeof slot.mesh.userData.lift === "number" ? slot.mesh.userData.lift : 0;
+        const up = new Vector3(0, 1, 0).applyQuaternion(slot.mesh.quaternion);
+        const top = up.clone().multiplyScalar(height - lift).add(slot.mesh.position).addScaledVector(up, lift);
         const a = top.project(this.camera);
-        const b = slot.mesh.position.clone().project(this.camera);
+        const b = up.clone().multiplyScalar(lift).add(slot.mesh.position).project(this.camera);
         if (a.z > 1 || b.z > 1) return null;
         const centerX = (a.x * 0.5 + 0.5) * 1000;
         const y = (-a.y * 0.5 + 0.5) * 1000;
@@ -2051,6 +2087,19 @@ export class SceneWorld {
         return this.walkableAt(near.x, near.z) ? near : null;
     }
 
+    /** 有牵引圈时，把落点收进圈里，再沿直线停在能走到的地方。 */
+    keepLeash(
+        fromX: number,
+        fromZ: number,
+        spot: { x: number; z: number },
+        anchor: { x: number; z: number } | null = this.leashAnchor,
+    ): { x: number; z: number } {
+        if (!anchor) return spot;
+        const clamped = clampToLeash(spot, anchor, this.leashRange);
+        if (Math.hypot(clamped.x - spot.x, clamped.z - spot.z) < 1e-6) return spot;
+        return this.reachable(fromX, fromZ, clamped.x, clamped.z);
+    }
+
     private floorAim(ndcX: number, ndcY: number): { x: number; z: number } | null {
         this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
         const origin = this.raycaster.ray.origin;
@@ -2175,6 +2224,7 @@ export class SceneWorld {
 
     /** 被牵引时，落点和当前位置都收进牵引圈。超出时自己走回圈边。 */
     private holdLeash(): void {
+        this.leashRange = leashRangeOf(this.bodyHeight());
         const hold = this.leashAnchor;
         if (!hold) return;
         if (this.localGoal) {

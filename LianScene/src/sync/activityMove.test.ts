@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { activitySpot, planActivityMove } from "./activityMove";
 
 describe("动作站位", () => {
-    it("钻进怀里时发起的人走到对方身后", () => {
+    it("钻进怀里时发起的人走到对方身前", () => {
         const plan = planActivityMove({
             Type: "Activity",
             Content: "钻进怀里",
@@ -12,7 +12,7 @@ describe("动作站位", () => {
                 { Tag: "DestinationCharacter", MemberNumber: 5 },
             ],
         });
-        expect(plan).toEqual({ mover: 2, anchor: 5, kind: "behind" });
+        expect(plan).toEqual({ mover: 2, anchor: 5, kind: "front" });
     });
 
     it("抱入怀中时发起的人走到对方身后", () => {
@@ -56,7 +56,7 @@ describe("动作站位", () => {
                 { ActivityName: "钻进怀里" },
             ],
         });
-        expect(plan).toEqual({ mover: 2, anchor: 5, kind: "behind" });
+        expect(plan).toEqual({ mover: 2, anchor: 5, kind: "front" });
     });
 
     it("自己对自己做动作时字典里的目标也能读到", () => {
@@ -77,5 +77,11 @@ describe("动作站位", () => {
         const spot = activitySpot("behind", { x: 1.2, z: 0.4, yaw: Math.PI / 2 }, { x: 0, z: -1 });
         expect(spot.x).toBeCloseTo(1.2);
         expect(spot.z).toBeLessThan(0.4);
+    });
+
+    it("固定视角身前只改深度，X 与对方对齐", () => {
+        const spot = activitySpot("front", { x: 1.2, z: 0.4, yaw: Math.PI / 2 }, { x: 0, z: -1 });
+        expect(spot.x).toBeCloseTo(1.2);
+        expect(spot.z).toBeGreaterThan(0.4);
     });
 });

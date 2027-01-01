@@ -1,7 +1,6 @@
 import {
     CanvasTexture,
     Color,
-    FramebufferTexture,
     LinearFilter,
     Mesh,
     NoColorSpace,
@@ -100,8 +99,6 @@ export class PostPass {
     private readonly input = document.createElement("canvas");
     private readonly inputCtx = this.input.getContext("2d");
     private readonly clear = new Color();
-    /** 只染背景时用它从画面直接取一份，不经过 2D 画布。 */
-    private frame: FramebufferTexture | null = null;
     private inputTexture: CanvasTextureType | null = null;
     private width = 0;
     private height = 0;
@@ -136,7 +133,7 @@ export class PostPass {
         }
     }
 
-    /** 编辑时画布上已经是场景。染完再画回这块 WebGL 画布。两档都算上。 */
+    /** 编辑时画布上已经是场景。染完再画回这块 WebGL 画布。两档都算上。抗锯齿默认画布不能 copyTex，从画布取样。 */
     gradeFramebuffer(
         renderer: WebGLRenderer,
         scene: SceneData | null,
@@ -148,15 +145,12 @@ export class PostPass {
         const nodes = postChain(scene.nodes);
         if (!nodes.length) return;
         const el = renderer.domElement;
-        this.ensureFrame(el.width, el.height);
-        if (!this.frame) return;
-        renderer.copyFramebufferToTexture(this.frame);
-        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time, this.frame);
+        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time);
     }
 
     /**
      * 只染背景那一档。角色还没画上去，画面就在这块画布上。
-     * 取画面用显存到显存的拷贝，整幅那一档的四次像素搬运这里一次都不需要。
+     * 开了抗锯齿的默认画布不能 copyFramebufferToTexture，从画布取样才靠得住。
      */
     gradeBackground(
         renderer: WebGLRenderer,
@@ -169,17 +163,7 @@ export class PostPass {
         const nodes = postChain(scene.nodes, "bg");
         if (!nodes.length) return;
         const el = renderer.domElement;
-        this.ensureFrame(el.width, el.height);
-        if (!this.frame) return;
-        renderer.copyFramebufferToTexture(this.frame);
-        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time, this.frame);
-    }
-
-    private ensureFrame(width: number, height: number): void {
-        if (this.frame && this.frame.image.width === width && this.frame.image.height === height) return;
-        this.frame?.dispose();
-        this.frame = new FramebufferTexture(width, height);
-        this.frame.colorSpace = SRGBColorSpace;
+        this.run(renderer, el, 0, 0, el.width, el.height, nodes, images, note, time);
     }
 
     private run(
@@ -193,17 +177,11 @@ export class PostPass {
         images: ImageLibrary,
         note: (source: string, label: string) => void,
         time: number,
-        ready?: Texture,
     ): boolean {
-        // 画面已经在显存里时不碰那张 2D 输入画布，省掉两次整幅搬运。
-        this.ensure(width, height, !ready);
-        const input = ready ?? this.inputTexture;
-        if (!input) return false;
-        if (!ready) {
-            if (!this.inputCtx || !this.inputTexture) return false;
-            this.inputCtx.drawImage(source, sx, sy, width, height, 0, 0, width, height);
-            this.inputTexture.needsUpdate = true;
-        }
+        this.ensure(width, height);
+        if (!this.inputCtx || !this.inputTexture) return false;
+        this.inputCtx.drawImage(source, sx, sy, width, height, 0, 0, width, height);
+        this.inputTexture.needsUpdate = true;
         const clear = renderer.getClearColor(this.clear);
         const alpha = renderer.getClearAlpha();
         const previous = renderer.getRenderTarget();
@@ -211,8 +189,10 @@ export class PostPass {
         const keepW = canvas.width;
         const keepH = canvas.height;
         renderer.initTexture(images.white);
+        renderer.initTexture(this.inputTexture);
         renderer.setClearColor(0x000000, 1);
-        let current: Texture = input;
+        renderer.setScissorTest(false);
+        let current: Texture = this.inputTexture;
         let written = 0;
         try {
             for (let index = 0; index < nodes.length; index += 1) {
@@ -224,6 +204,7 @@ export class PostPass {
                 if (index === nodes.length - 1) {
                     // 最后一遍画到画布，由显卡做 sRGB 输出。不要再把像素读回内存。
                     if (canvas.width !== width || canvas.height !== height) renderer.setSize(width, height, false);
+                    renderer.setViewport(0, 0, width, height);
                     renderer.setRenderTarget(null);
                     renderer.render(this.scene, this.camera);
                 } else {
@@ -236,6 +217,7 @@ export class PostPass {
             }
         } finally {
             if (canvas.width !== keepW || canvas.height !== keepH) renderer.setSize(keepW, keepH, false);
+            renderer.setViewport(0, 0, canvas.width, canvas.height);
             renderer.setRenderTarget(previous);
             renderer.setClearColor(clear, alpha);
         }
@@ -289,15 +271,13 @@ export class PostPass {
         });
     }
 
-    /** withInput 为假时不建那张 2D 输入画布，只染背景那一档用不上。 */
-    private ensure(width: number, height: number, withInput: boolean): void {
+    private ensure(width: number, height: number): void {
         const sized = this.width === width && this.height === height;
         if (!sized) {
             this.width = width;
             this.height = height;
             for (const target of this.targets) target.setSize(width, height);
         }
-        if (!withInput) return;
         if (sized && this.inputTexture) return;
         this.input.width = width;
         this.input.height = height;
