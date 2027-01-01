@@ -275,7 +275,7 @@ export const DEFAULT_FIXED_PITCH = 35 * Math.PI / 180;
 export const FOV_MIN = 18;
 export const FOV_MAX = 64;
 export const DEFAULT_FOV = 50;
-/** 固定视角房间大小。1 时主角按 1.3 米画在场景里。 */
+/** 固定视角房间大小。1 时满身高按 1.75 米画在场景里。 */
 export const ROOM_SCALE_MIN = 0.25;
 export const ROOM_SCALE_MAX = 4;
 export const DEFAULT_ROOM_SCALE = 1;

@@ -47,6 +47,8 @@ export interface PosePort {
     setLocal(pose: ScenePose): void;
     clearGoal(): void;
     snap(member: number, pose: ScenePose): void;
+    walkLocal(x: number, z: number): void;
+    walkOther(member: number, x: number, z: number): void;
     markAnchored(): void;
 }
 
@@ -1442,26 +1444,22 @@ export class SceneEditSession {
             return;
         }
         const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
-        // 站得下的人留在原地，只给站不下的按会员号补空位。
-        const slots = lineupSlots(roster.map((character) => {
-            const saved = character.IsPlayer() ? readPose(Player.MapData) : readPose(character.MapData);
-            return {
-                member: character.MemberNumber as number,
-                placed: Boolean(saved && this.world.walkableAt(saved.x, saved.z)),
-            };
-        }));
+        // 所有人都按会员号重新占入口空位。
+        const slots = lineupSlots(roster.map((character) => ({
+            member: character.MemberNumber as number,
+            placed: false,
+        })));
         let moved = 0;
         for (const character of roster) {
             if (character.MemberNumber == null) continue;
-            const saved = character.IsPlayer() ? readPose(Player.MapData) : readPose(character.MapData);
-            if (saved && this.world.walkableAt(saved.x, saved.z)) continue;
             const spot = this.world.lineupPoint(spawn, slots.get(character.MemberNumber) ?? 0);
             const pose = { x: spot.x, y: 0, z: spot.z, yaw: spawn.rotation.y };
             if (character.IsPlayer()) {
-                this.poses.setLocal(pose);
-                this.poses.clearGoal();
-                writeLocalPose(pose);
+                this.poses.walkLocal(spot.x, spot.z);
                 this.poses.markAnchored();
+            } else if (readPose(character.MapData)) {
+                // 装了插件的人自己走路过去，和「移动TA」同一条路。
+                this.poses.walkOther(character.MemberNumber, spot.x, spot.z);
             } else {
                 this.poses.snap(character.MemberNumber, pose);
             }

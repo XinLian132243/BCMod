@@ -24,6 +24,9 @@ import { ensureLocalScene, pauseLocalSceneVisit, syncLocalSceneHold } from "./sy
 import { clearDataOwners, releaseGonePlayerData } from "./script/host/dataOwners";
 import { readPose, writeLocalPose } from "./sync/pose";
 import { requestWalk } from "./sync/walk";
+import { activitySpot, planActivityMove } from "./sync/activityMove";
+import { paintCharacter } from "./scene/portraitDraw";
+import { beyondLeash, clampToLeash, leashHolder, leashedMembers } from "./sync/leash";
 import type { SceneMessage } from "./sync/envelope";
 import { clearNet, pumpNet, receiveSceneMessage as enqueueIncoming } from "./sync/net";
 import { emptyBook, MAX_ROOM_PACKET_BYTES, moveLimitOf, type MoveLimit, type RoomBook, type SceneData } from "./types";
@@ -48,6 +51,7 @@ const portraitGeneration = new WeakMap<Character, number>();
 const portraitSeen = new WeakMap<Character, number>();
 const portraitPose = new WeakMap<Character, string>();
 const portraitBlink = new WeakMap<Character, boolean>();
+const portraitBake = new WeakMap<Character, HTMLCanvasElement>();
 function callAssetScript(name: string, data: object): void {
     const call = (globalThis as unknown as { CommonCallFunctionByNameWarn?: (name: string, data: object) => void }).CommonCallFunctionByNameWarn;
     if (typeof call === "function") call(name, data);
@@ -62,13 +66,6 @@ function poseSignature(character: Character): string {
     const pose = character.Pose?.join("\0") ?? "";
     const active = character.ActivePose?.join("\0") ?? "";
     return `${character.HeightModifier}\0${active}\0${pose}`;
-}
-
-function portraitYOffset(character: Character): number {
-    const ratio = character.HeightRatio || 1;
-    const proportion = character.HeightRatioProportion ?? 1;
-    const modifier = character.HeightModifier || 0;
-    return 1000 * (1 - ratio) * proportion - modifier * ratio;
 }
 
 /** 与 DrawCharacter 相同：先核对绘制钩子，再跑循环服饰脚本，到点再重画。 */
@@ -98,13 +95,10 @@ function advancePortrait(character: Character): void {
     }
 }
 
-/** 原项目约每 400 毫秒在睁眼和闭眼两张画布之间换一张。 */
-function portraitCanvas(character: Character): HTMLCanvasElement | null {
-    const closed = character.BlinkFactor > 0
+function portraitClosed(character: Character): boolean {
+    return character.BlinkFactor > 0
         && !CommonPhotoMode
         && Math.round(CurrentTime / 400) % character.BlinkFactor === 0;
-    if (closed && character.CanvasBlink) return character.CanvasBlink;
-    return character.Canvas;
 }
 
 function portraitSource(character: Character): { canvas: HTMLCanvasElement; dirty: boolean } | null {
@@ -118,16 +112,20 @@ function portraitSource(character: Character): { canvas: HTMLCanvasElement; dirt
     } else if (poseChanged) {
         portraitPose.set(character, signature);
     }
-    const canvas = portraitCanvas(character);
-    if (!canvas) return null;
-    const closed = canvas === character.CanvasBlink;
+    if (!character.Canvas) return null;
+    const closed = portraitClosed(character);
     const blinkChanged = portraitBlink.get(character) !== closed;
     portraitBlink.set(character, closed);
     const latest = portraitGeneration.get(character) ?? 0;
-    const canvasChanged = portraitSeen.get(character) !== latest;
-    if (canvasChanged) portraitSeen.set(character, latest);
-    if (!canvasChanged && !blinkChanged) return { canvas, dirty: false };
-    return { canvas, dirty: true };
+    const dirty = portraitSeen.get(character) !== latest || blinkChanged;
+    if (dirty) portraitSeen.set(character, latest);
+    let canvas = portraitBake.get(character);
+    if (!canvas) {
+        canvas = document.createElement("canvas");
+        portraitBake.set(character, canvas);
+    }
+    if (!dirty && canvas.width > 0) return { canvas, dirty: false };
+    return paintCharacter(character, canvas) ? { canvas, dirty: true } : null;
 }
 
 export function drawingSuppressed(): boolean {
@@ -249,6 +247,10 @@ export class SceneApp {
                 this.world.localGoal = null;
             },
             snap: (member, pose) => this.world.snapPerson(member, pose),
+            walkLocal: (x, z) => {
+                this.world.localGoal = { x, y: 0, z, yaw: this.world.local.yaw };
+            },
+            walkOther: (member, x, z) => requestWalk(member, x, z),
             markAnchored: () => {
                 this.anchored = true;
             },
@@ -467,6 +469,7 @@ export class SceneApp {
         const limit = this.moveLimit();
         this.world.walkScale = limit === "slow" ? 0.5 : 1;
         this.world.walkBlocked = limit === "stuck";
+        this.world.leashAnchor = this.heldBy();
         this.world.sync(scene, this.busyEdit());
         if (this.busyEdit()) this.panel.syncAssets(this.downloads.report());
         if (roomHash) this.openedHash = roomHash;
@@ -506,12 +509,11 @@ export class SceneApp {
                 pose,
                 canvas: source.canvas,
                 mine,
-                heightRatio: character.HeightRatio || 1,
-                yOffset: portraitYOffset(character),
                 dirty: source.dirty || resumePortraits,
             }];
         });
         this.world.updatePeople(entries);
+        this.pullLeashed();
         if (this.busyEdit()) this.world.showHover(null);
         else {
             const ndc = ndcFromGame();
@@ -663,6 +665,18 @@ export class SceneApp {
         this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
     }
 
+    /** 动作扩展发出钻进怀里、抱入怀中、拉到身边这类动作时，发起或该走的人按移动TA同一条路走过去。 */
+    receiveActivity(data: ServerChatRoomMessage | undefined): void {
+        if (!data || !this.active() || this.busyEdit()) return;
+        const plan = planActivityMove(data);
+        if (!plan || plan.mover !== Player.MemberNumber) return;
+        const anchor = this.personPose(plan.anchor);
+        if (!anchor) return;
+        const aim = activitySpot(plan.kind, anchor, this.world.behindDir());
+        const spot = this.world.reachable(this.world.local.x, this.world.local.z, aim.x, aim.z);
+        this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+    }
+
     /** 只处理 ChatRoomMessageProcessHidden 送来的 LianScene 消息。公屏 Action / Activity 不进 onMessage。 */
     receiveSceneMessage(message: SceneMessage): void {
         enqueueIncoming(message);
@@ -698,6 +712,27 @@ export class SceneApp {
         return this.feetOf(this.placing);
     }
 
+    /** 牵着自己的人现在站在哪。没被牵，或对方还没有位置时，不限制走动。 */
+    private heldBy(): { x: number; z: number } | null {
+        const holder = leashHolder();
+        if (holder == null || holder === Player.MemberNumber) return null;
+        return this.feetOf(holder);
+    }
+
+    /** 自己牵着的人超出距离时，发移动TA，把对方收进牵引圈。 */
+    private pullLeashed(): void {
+        if (!this.active() || this.busyEdit()) return;
+        const hold = { x: this.world.local.x, z: this.world.local.z };
+        for (const member of leashedMembers()) {
+            if (member === Player.MemberNumber) continue;
+            const feet = this.feetOf(member);
+            if (!feet || !beyondLeash(feet, hold)) continue;
+            const spot = clampToLeash(feet, hold);
+            const reachable = this.world.reachable(feet.x, feet.z, spot.x, spot.z);
+            requestWalk(member, reachable.x, reachable.z, `LianSceneLeash ${member}`);
+        }
+    }
+
     private feetOf(member: number): { x: number; z: number } | null {
         const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
         if (!character) return null;
@@ -706,6 +741,14 @@ export class SceneApp {
         if (shown) return shown;
         const saved = readPose(character.MapData);
         return saved ? { x: saved.x, z: saved.z } : null;
+    }
+
+    private personPose(member: number): { x: number; z: number; yaw: number } | null {
+        const feet = this.feetOf(member);
+        if (!feet) return null;
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        const saved = character?.IsPlayer() ? this.world.local : readPose(character?.MapData);
+        return { x: feet.x, z: feet.z, yaw: saved?.yaw ?? 0 };
     }
 
     private walkMember(member: number, spot: { x: number; z: number }): void {

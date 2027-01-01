@@ -1,20 +1,8 @@
 import { AddEquation, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, CustomBlending, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, OneMinusSrcAlphaFactor, PerspectiveCamera, PlaneGeometry, ShaderMaterial, SrcAlphaFactor, SRGBColorSpace, Texture, Vector2, Vector3, Vector4 } from "three";
-import { clampBodyHeight, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultCorners, orderBodyHeights, type ImagePoint, type ImageRect, type SceneNode, type SceneSpawn } from "../types";
+import { clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultCorners, FOV_MAX, FOV_MIN, orderBodyHeights, type ImagePoint, type ImageRect, type SceneNode, type SceneSpawn } from "../types";
 
-/** 立绘在场景里的身高，单位米。房间大小会再除掉。 */
-export const PORTRAIT_H = 1.3;
-/** 原作立绘画布宽度。插件改过画布时不要用这个，改用当时的画布宽度。 */
-export const PORTRAIT_CANVAS_W = 500;
-
-/**
- * 取图时的画布宽度。原作是 500；echo-clothing-ext 这类插件会把画布改成 1000，
- * 但 CanvasDrawWidth 仍是 500，所以只看画布本身的宽度。
- */
-export function portraitCanvasWidth(canvas: { width: number } | null | undefined): number {
-    const width = canvas?.width ?? 0;
-    return width > 0 ? width : PORTRAIT_CANVAS_W;
-}
-
+/** 满身高立绘窗口在场景里的高度，单位米。房间大小会再除掉。高矮由 DrawCharacter 画进这扇窗。 */
+export const PORTRAIT_H = 1.75;
 /** 人物脚底高度。负数往地面里压，鞋子才会踩实。 */
 export const BODY_Y = -0.03;
 
@@ -32,13 +20,6 @@ export interface RoomMark {
     nearHeight?: number;
     /** 最远角上的立绘占背景图高度的比例。不能高于最近处。 */
     farHeight?: number;
-}
-
-export interface StandingBox {
-    u: number;
-    v: number;
-    w: number;
-    h: number;
 }
 
 export function pointInPoly(x: number, z: number, poly: { x: number; z: number }[]): boolean {
@@ -87,6 +68,57 @@ export function roomMarkOf(node: SceneNode, pitch: number, fov: number): RoomMar
     return mark;
 }
 
+function spanRatio(mark: RoomMark, aspect: number, pitch: number, fov: number): number {
+    const ends = heightEnds({ ...mark, pitch, fov }, aspect);
+    if (!ends) return 0;
+    const camera = referenceCamera(pitch, fov);
+    const nearSpan = billboardSpan(camera, ends.near.x, ends.near.z);
+    const farSpan = billboardSpan(camera, ends.far.x, ends.far.z);
+    if (nearSpan < 1e-5 || farSpan < 1e-5) return 0;
+    return nearSpan / farSpan;
+}
+
+/**
+ * 近处和远处身高都由配置给出。视野留在正常范围，俯角按这两个身高反推。
+ * 人物保持同一个世界高度。地面圆可以随俯视压扁，视野不再拉宽到把圆挤窄。
+ */
+export function fitPerspective(mark: RoomMark, aspect: number): void {
+    if (typeof mark.nearHeight !== "number" || typeof mark.farHeight !== "number") return;
+    const ordered = orderBodyHeights(mark.nearHeight, mark.farHeight);
+    mark.nearHeight = ordered.near;
+    mark.farHeight = ordered.far;
+    const target = ordered.near / Math.max(ordered.far, 1e-4);
+    const startPitch = mark.pitch;
+    const startFov = mark.fov;
+    let bestPitch = mark.pitch;
+    let bestFov = mark.fov;
+    let best = Infinity;
+    const consider = (pitch: number, fov: number) => {
+        const ratio = spanRatio(mark, aspect, pitch, fov);
+        if (!(ratio > 0)) return;
+        const err = Math.abs(ratio - target);
+        const drift = Math.abs(pitch - startPitch) + Math.abs(fov - startFov) * 0.002;
+        const bestDrift = Math.abs(bestPitch - startPitch) + Math.abs(bestFov - startFov) * 0.002;
+        if (err < best - 1e-4 || (Math.abs(err - best) <= 1e-4 && drift < bestDrift)) {
+            best = err;
+            bestPitch = pitch;
+            bestFov = fov;
+        }
+    };
+    const pitchMin = 4 * Math.PI / 180;
+    const pitchMax = 55 * Math.PI / 180;
+    for (let pitch = pitchMin; pitch <= pitchMax + 1e-6; pitch += Math.PI / 180) {
+        for (let fov = FOV_MIN; fov <= FOV_MAX + 1e-6; fov += 1) consider(pitch, fov);
+    }
+    for (let pitch = Math.max(pitchMin, bestPitch - Math.PI / 180); pitch <= Math.min(pitchMax, bestPitch + Math.PI / 180) + 1e-6; pitch += Math.PI / 1800) {
+        for (let fov = Math.max(FOV_MIN, bestFov - 1); fov <= Math.min(FOV_MAX, bestFov + 1) + 1e-6; fov += 0.25) {
+            consider(pitch, fov);
+        }
+    }
+    mark.pitch = bestPitch;
+    mark.fov = bestFov;
+}
+
 interface ImageFit {
     x: number;
     y: number;
@@ -113,52 +145,6 @@ function rayThrough(camera: PerspectiveCamera, u: number, v: number, fit: ImageF
     if (dir.lengthSq() < 1e-8) dir.set(0, -0.2, -1);
     dir.normalize();
     return { origin, dir };
-}
-
-function quadCenter(corners: ImagePoint[]): ImagePoint {
-    if (corners.length < 4) return { u: 0.5, v: 0.72 };
-    const a = corners[0];
-    const b = corners[2];
-    const c = corners[1];
-    const d = corners[3];
-    const den = (a.u - b.u) * (c.v - d.v) - (a.v - b.v) * (c.u - d.u);
-    if (Math.abs(den) < 1e-6) {
-        return {
-            u: (a.u + b.u + c.u + d.u) / 4,
-            v: (a.v + b.v + c.v + d.v) / 4,
-        };
-    }
-    const t = ((a.u - c.u) * (c.v - d.v) - (a.v - c.v) * (c.u - d.u)) / den;
-    return { u: a.u + t * (b.u - a.u), v: a.v + t * (b.v - a.v) };
-}
-
-/** 参考立绘脚踩在四个地面点的交叉中心，宽高按这个落点量。 */
-export function standingBox(mark: RoomMark, aspect = 1, heightRatio = 1): StandingBox {
-    const ratio = Number.isFinite(heightRatio) && heightRatio > 0 ? heightRatio : 1;
-    const roomScale = clampRoomScale(mark.roomScale);
-    const fit = imageFit(aspect);
-    const center = gridCenterImage(mark.corners) ?? quadCenter(mark.corners);
-    const camera = referenceCamera(mark.pitch, mark.fov);
-    const ground = hitFloor(camera, center.u, center.v, fit);
-    const depth = gridCompensate(mark, aspect, ground.x, ground.z);
-    const worldH = PORTRAIT_H / roomScale * depth;
-    const worldW = worldH * (portraitCanvasWidth(typeof Player === "undefined" ? null : Player.Canvas) * ratio) / 1000;
-    const feet = ground.clone();
-    feet.y = BODY_Y;
-    const turn = camera.quaternion;
-    const top = new Vector3(0, worldH, 0).applyQuaternion(turn).add(feet);
-    const mid = new Vector3(0, worldH / 2, 0).applyQuaternion(turn).add(feet);
-    const side = new Vector3(worldW / 2, worldH / 2, 0).applyQuaternion(turn).add(feet);
-    const head = top.clone().project(camera);
-    const foot = feet.clone().project(camera);
-    const midNdc = mid.clone().project(camera);
-    const sideNdc = side.clone().project(camera);
-    const hScreen = (-foot.y * 0.5 + 0.5) - (-head.y * 0.5 + 0.5);
-    const wScreen = Math.abs(sideNdc.x - midNdc.x);
-    const size = Number.isFinite(hScreen) && hScreen >= 0.02 && Number.isFinite(wScreen) && head.z <= 1 && foot.z <= 1
-        ? { w: wScreen / fit.w, h: hScreen / fit.h }
-        : { w: (0.42 / roomScale) * (portraitCanvasWidth(typeof Player === "undefined" ? null : Player.Canvas) * ratio) / 1000, h: 0.42 / roomScale };
-    return { u: center.u - size.w / 2, v: center.v - size.h, w: size.w, h: size.h };
 }
 
 function hitFloor(camera: PerspectiveCamera, u: number, v: number, fit: ImageFit): Vector3 {
@@ -242,14 +228,6 @@ function faceGrid(tl: ImagePoint, tr: ImagePoint, bl: ImagePoint, br: ImagePoint
     push(0.5, 0, 0.5, 1);
     push(0, 0.5, 1, 0.5);
     return lines;
-}
-
-/** 绿色网格的正中。四个角的透视中心，不是四个点的平均数。 */
-function gridCenterImage(corners: ImagePoint[]): ImagePoint | null {
-    if (corners.length < 4) return null;
-    const h = solveHomography(corners[0], corners[1], corners[3], corners[2]);
-    if (!h) return null;
-    return applyHomography(h, 0.5, 0.5);
 }
 
 function invertHomography(h: number[]): number[] | null {
@@ -340,19 +318,6 @@ function worldOnGrid(frame: GridFrame, s: number, t: number): Vector3 | null {
 function stOnGrid(frame: GridFrame, x: number, z: number): { s: number; t: number } | null {
     const uv = projectGround(frame.camera, frame.fit, x, z);
     return uv ? applyInverse(frame.inv, uv.u, uv.v) : null;
-}
-
-/** 网格上一小格在画面上占多大。纵深越远，格子越小。 */
-function cellSpan(h: number[], s: number, t: number): number {
-    const w = h[6] * s + h[7] * t + 1;
-    if (Math.abs(w) < 1e-6) return 0;
-    const u = (h[0] * s + h[1] * t + h[2]) / w;
-    const v = (h[3] * s + h[4] * t + h[5]) / w;
-    const duS = (h[0] - u * h[6]) / w;
-    const duT = (h[1] - u * h[7]) / w;
-    const dvS = (h[3] - v * h[6]) / w;
-    const dvT = (h[4] - v * h[7]) / w;
-    return Math.sqrt(Math.abs(duS * dvT - duT * dvS));
 }
 
 function billboardSpan(camera: PerspectiveCamera, x: number, z: number): number {
@@ -468,8 +433,7 @@ export function heightEnds(mark: RoomMark, aspect: number): { near: CornerStand;
 function legacyImageHeight(mark: RoomMark, aspect: number, x: number, z: number): number {
     const fit = imageFit(aspect);
     const camera = referenceCamera(mark.pitch, mark.fov);
-    const depth = gridCompensate(mark, aspect, x, z);
-    const worldH = PORTRAIT_H / clampRoomScale(mark.roomScale) * depth;
+    const worldH = PORTRAIT_H / clampRoomScale(mark.roomScale);
     const span = billboardSpan(camera, x, z);
     if (span < 1e-5) return 0.2;
     return worldH * span / (2 * fit.h);
@@ -488,75 +452,20 @@ export function resolvedHeights(mark: RoomMark, aspect: number): { near: number;
     );
 }
 
-/**
- * 画面身高。两端是配置值，中间按视线纵深的倒数走。
- * 纵深沿地面直线单调变化，对角走不会中途胀大。
- * 最近处不能比最远处矮。
- */
-export function imageHeightAt(mark: RoomMark, aspect: number, x: number, z: number): number {
-    const ends = heightEnds(mark, aspect);
-    const heights = resolvedHeights(mark, aspect);
-    if (!ends || Math.abs(ends.far.distance - ends.near.distance) < 1e-3) return heights.near;
-    const camera = referenceCamera(mark.pitch, mark.fov);
-    const here = viewDepth(camera, x, z);
-    if (Math.abs(heights.near - heights.far) < 1e-4) return heights.near;
-    const slope = (1 / heights.far - 1 / heights.near) / (ends.far.distance - ends.near.distance);
-    const base = 1 / heights.near - slope * ends.near.distance;
-    const denom = base + slope * here;
-    if (!(denom > 1e-4)) return heights.near;
-    return clampBodyHeight(1 / denom);
-}
-
-/** 固定视角房间背景上的立绘身高。自由视角和背景模式不要走这里。没配过两端身高时仍用房间大小。 */
-export function worldHeightAt(mark: RoomMark, aspect: number, x: number, z: number): number {
-    if (typeof mark.nearHeight !== "number" || typeof mark.farHeight !== "number") {
-        return PORTRAIT_H / clampRoomScale(mark.roomScale) * gridCompensate(mark, aspect, x, z);
+/** 固定视角里立绘的世界高度。人物保持同一个高度，远近大小交给透视。 */
+export function worldHeightAt(mark: RoomMark, aspect: number): number {
+    if (typeof mark.nearHeight !== "number") {
+        return PORTRAIT_H / clampRoomScale(mark.roomScale);
     }
+    const ends = heightEnds(mark, aspect);
     const fit = imageFit(aspect);
     const camera = referenceCamera(mark.pitch, mark.fov);
-    const span = billboardSpan(camera, x, z);
+    const at = ends?.near ?? { x: 0, z: 0 };
+    const span = billboardSpan(camera, at.x, at.z);
     if (span < 1e-5) return PORTRAIT_H / clampRoomScale(mark.roomScale);
-    return imageHeightAt(mark, aspect, x, z) * 2 * fit.h / span;
+    return mark.nearHeight * 2 * fit.h / span;
 }
 
-/** 脚踩在给定的图上坐标，身高是背景图高度的 imageH。 */
-export function standingOn(mark: RoomMark, aspect: number, ratio: number, foot: ImagePoint, imageH: number): StandingBox {
-    const heightRatio = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
-    const imageHeight = clampBodyHeight(imageH);
-    const fit = imageFit(aspect);
-    const camera = referenceCamera(mark.pitch, mark.fov);
-    const ground = hitFloor(camera, foot.u, foot.v, fit);
-    const span = billboardSpan(camera, ground.x, ground.z);
-    const worldH = span > 1e-5 ? imageHeight * 2 * fit.h / span : PORTRAIT_H;
-    const worldW = worldH * (portraitCanvasWidth(typeof Player === "undefined" ? null : Player.Canvas) * heightRatio) / 1000;
-    const feet = ground.clone();
-    feet.y = BODY_Y;
-    const turn = camera.quaternion;
-    const mid = new Vector3(0, worldH / 2, 0).applyQuaternion(turn).add(feet);
-    const side = new Vector3(worldW / 2, worldH / 2, 0).applyQuaternion(turn).add(feet);
-    const midNdc = mid.clone().project(camera);
-    const sideNdc = side.clone().project(camera);
-    const wScreen = Math.abs(sideNdc.x - midNdc.x);
-    const w = Number.isFinite(wScreen) && wScreen > 0.002 ? wScreen / fit.w : imageHeight * 0.45;
-    return { u: foot.u - w / 2, v: foot.v - imageHeight, w, h: imageHeight };
-}
-
-/** 固定视角的纵深：人的大小跟着网格收放。地面中央是 1。 */
-export function gridCompensate(mark: RoomMark, aspect: number, x: number, z: number): number {
-    const frame = gridFrame(mark, aspect);
-    if (!frame) return 1;
-    const mid = cellSpan(frame.h, 0.5, 0.5);
-    const st = stOnGrid(frame, x, z);
-    if (!st || mid < 1e-8) return 1;
-    const here = cellSpan(frame.h, st.s, st.t);
-    if (here < 1e-8) return 1;
-    const center = worldOnGrid(frame, 0.5, 0.5);
-    if (!center) return 1;
-    const spanHere = billboardSpan(frame.camera, x, z);
-    const spanCenter = billboardSpan(frame.camera, center.x, center.z);
-    if (spanHere < 1e-6 || spanCenter < 1e-6) return 1;
-    return clamp((here / mid) / (spanHere / spanCenter), 0.2, 4);
-}
 
 /** 地面四边：左上、右上、右下、左下。 */
 export function floorOutline(mark: RoomMark): ImagePoint[] {
@@ -1036,6 +945,7 @@ export function buildRoomBox(node: SceneNode, texture: Texture, pitch: number, f
     const aspect = image && image.width && image.height ? image.width / image.height : 1;
     const fit = imageFit(aspect);
     const mark = roomMarkOf(node, pitch, fov);
+    fitPerspective(mark, aspect);
     const camera = referenceCamera(mark.pitch, mark.fov);
     const floor = mark.corners.map((point) => hitFloor(camera, point.u, point.v, fit));
     const meshes = [backdropMesh(texture, camera, fit, mark.pitch), groundMesh(floor, mark, aspect)];

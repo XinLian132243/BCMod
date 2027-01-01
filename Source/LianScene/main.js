@@ -195,8 +195,8 @@ const messages = {
     "ui.spawnUnset": { zh: "还没单独保存入口。绿框包着当前整块地面，没位置的人就在这块地面上排。要缩小范围，先按当前地面放置，再改大小。", en: "No entrance is saved yet. The green box covers the whole current floor, and people without a spot line up there. To shrink it, place it on the current floor, then change the size." },
     "ui.refitSpawn": { zh: "按当前地面重放", en: "Fit to current floor" },
     "ui.placeSpawn": { zh: "按当前地面放置", en: "Place on current floor" },
-    "ui.reline": { zh: "按入口重排没位置的人", en: "Line up people without a spot" },
-    "ui.relineHint": { zh: "没有地图位置的人，包括没用插件的，按现在的入口从左到右排，排不下再换下一排。已经有位置的人不动。", en: "People without a map spot, including those without this plugin, line up left to right from the current entrance, then on the next row. People who already have a spot stay put." },
+    "ui.reline": { zh: "按入口重排所有人", en: "Line everyone up from the entrance" },
+    "ui.relineHint": { zh: "所有人按现在的入口从左到右重排，排不下再换下一排。装了插件的人自己走过去，没装插件的人直接放到位置上。", en: "Everyone lines up left to right from the current entrance, then on the next row. People with this plugin walk there. People without it are placed directly." },
     "ui.clearSpawn": { zh: "清除入口", en: "Clear entrance" },
     "ui.nodeGone": { zh: "这个节点已经不在了。", en: "This node is gone." },
     "ui.chooseMode": { zh: "选择场景模式", en: "Choose a scene mode" },
@@ -382,8 +382,8 @@ const messages = {
     "msg.floorMissing": { zh: "地面还没准备好，放好房间背景或地面后再放入口", en: "The floor is not ready. Place a room backdrop or a floor, then place the entrance." },
     "msg.spawnFit": { zh: "入口已包住当前地面，记得保存", en: "The entrance covers the current floor. Remember to save." },
     "msg.floorBeforeLineup": { zh: "地面还没准备好，放好后再重排。", en: "The floor is not ready. Place it, then line people up." },
-    "msg.lineupMoved": { zh: "已按现在的入口重排 {count} 个没有位置的人。保存后，其他打开场景的人也会这样排。", en: "Lined up {count} people who had no spot, using the current entrance. After you save, others who open the scene line up the same way." },
-    "msg.lineupNone": { zh: "没有需要重排的人。已经有位置的人保持不动。", en: "Nobody needed a new spot. People who already have one stay put." },
+    "msg.lineupMoved": { zh: "已按现在的入口重排 {count} 人。装了插件的人会自己走过去。", en: "Lined up {count} people from the current entrance. People with this plugin walk there." },
+    "msg.lineupNone": { zh: "房间里没有可以重排的人。", en: "There is nobody to line up." },
     "msg.spawnCleared": { zh: "已清除入口。没单独设置时，整块地面都是入口。记得保存", en: "Entrance cleared. With none saved, the whole floor is the entrance. Remember to save." },
     "msg.compileFail": { zh: "编译失败", en: "Compile failed" },
     "msg.shaderCompileTitle": { zh: "着色器没有编译", en: "The shader did not compile" },
@@ -471,7 +471,7 @@ const messages = {
     "corner.bl": { zh: "左下", en: "Bottom left" },
     "corner.miss": { zh: "图片加载失败", en: "The picture failed to load" },
     "corner.untrusted": { zh: "这个地址还不在白名单里，确认信任后才会下载。", en: "This address is not on the whitelist. It downloads after you trust it." },
-    "corner.floorHelp": { zh: "拖动头顶箭头标记最远和最近身高。", en: "Drag the arrows above the heads to mark the farthest and nearest heights." },
+    "corner.floorHelp": { zh: "拖动近处和远处头顶箭头标记身高。透视按这两个身高计算。", en: "Drag the near and far head arrows to set height. Perspective is calculated from those two heights." },
     "corner.dragNear": { zh: "拖动改最近处的身高", en: "Drag to set the height at the near corner" },
     "corner.dragFar": { zh: "拖动改最远处的身高", en: "Drag to set the height at the far corner" },
     "corner.make": { zh: "生成", en: "Create" },
@@ -1437,7 +1437,7 @@ const DEFAULT_FIXED_PITCH = 35 * Math.PI / 180;
 const FOV_MIN = 18;
 const FOV_MAX = 64;
 const DEFAULT_FOV = 50;
-/** 固定视角房间大小。1 时主角按 1.3 米画在场景里。 */
+/** 固定视角房间大小。1 时满身高按 1.75 米画在场景里。 */
 const ROOM_SCALE_MIN = 0.25;
 const ROOM_SCALE_MAX = 4;
 const DEFAULT_ROOM_SCALE = 1;
@@ -42366,8 +42366,8 @@ if ( typeof window !== 'undefined' ) {
 
 }
 
-/** 立绘在场景里的身高，单位米。房间大小会再除掉。 */
-const PORTRAIT_H = 1.3;
+/** 满身高立绘窗口在场景里的高度，单位米。房间大小会再除掉。高矮由 DrawCharacter 画进这扇窗。 */
+const PORTRAIT_H = 1.75;
 /** 人物脚底高度。负数往地面里压，鞋子才会踩实。 */
 const BODY_Y = -0.03;
 const FLOOR_D = 6;
@@ -42418,6 +42418,60 @@ function roomMarkOf(node, pitch, fov) {
             mark.farHeight = node.farHeight;
     }
     return mark;
+}
+function spanRatio(mark, aspect, pitch, fov) {
+    const ends = heightEnds({ ...mark, pitch, fov }, aspect);
+    if (!ends)
+        return 0;
+    const camera = referenceCamera(pitch, fov);
+    const nearSpan = billboardSpan(camera, ends.near.x, ends.near.z);
+    const farSpan = billboardSpan(camera, ends.far.x, ends.far.z);
+    if (nearSpan < 1e-5 || farSpan < 1e-5)
+        return 0;
+    return nearSpan / farSpan;
+}
+/**
+ * 近处和远处身高都由配置给出。视野留在正常范围，俯角按这两个身高反推。
+ * 人物保持同一个世界高度。地面圆可以随俯视压扁，视野不再拉宽到把圆挤窄。
+ */
+function fitPerspective(mark, aspect) {
+    if (typeof mark.nearHeight !== "number" || typeof mark.farHeight !== "number")
+        return;
+    const ordered = orderBodyHeights(mark.nearHeight, mark.farHeight);
+    mark.nearHeight = ordered.near;
+    mark.farHeight = ordered.far;
+    const target = ordered.near / Math.max(ordered.far, 1e-4);
+    const startPitch = mark.pitch;
+    const startFov = mark.fov;
+    let bestPitch = mark.pitch;
+    let bestFov = mark.fov;
+    let best = Infinity;
+    const consider = (pitch, fov) => {
+        const ratio = spanRatio(mark, aspect, pitch, fov);
+        if (!(ratio > 0))
+            return;
+        const err = Math.abs(ratio - target);
+        const drift = Math.abs(pitch - startPitch) + Math.abs(fov - startFov) * 0.002;
+        const bestDrift = Math.abs(bestPitch - startPitch) + Math.abs(bestFov - startFov) * 0.002;
+        if (err < best - 1e-4 || (Math.abs(err - best) <= 1e-4 && drift < bestDrift)) {
+            best = err;
+            bestPitch = pitch;
+            bestFov = fov;
+        }
+    };
+    const pitchMin = 4 * Math.PI / 180;
+    const pitchMax = 55 * Math.PI / 180;
+    for (let pitch = pitchMin; pitch <= pitchMax + 1e-6; pitch += Math.PI / 180) {
+        for (let fov = FOV_MIN; fov <= FOV_MAX + 1e-6; fov += 1)
+            consider(pitch, fov);
+    }
+    for (let pitch = Math.max(pitchMin, bestPitch - Math.PI / 180); pitch <= Math.min(pitchMax, bestPitch + Math.PI / 180) + 1e-6; pitch += Math.PI / 1800) {
+        for (let fov = Math.max(FOV_MIN, bestFov - 1); fov <= Math.min(FOV_MAX, bestFov + 1) + 1e-6; fov += 0.25) {
+            consider(pitch, fov);
+        }
+    }
+    mark.pitch = bestPitch;
+    mark.fov = bestFov;
 }
 /** 原图盖住整个正方形画面，多出来的边在画面外。v 向下。 */
 function imageFit(aspect) {
@@ -42612,19 +42666,6 @@ function stOnGrid(frame, x, z) {
     const uv = projectGround(frame.camera, frame.fit, x, z);
     return uv ? applyInverse(frame.inv, uv.u, uv.v) : null;
 }
-/** 网格上一小格在画面上占多大。纵深越远，格子越小。 */
-function cellSpan(h, s, t) {
-    const w = h[6] * s + h[7] * t + 1;
-    if (Math.abs(w) < 1e-6)
-        return 0;
-    const u = (h[0] * s + h[1] * t + h[2]) / w;
-    const v = (h[3] * s + h[4] * t + h[5]) / w;
-    const duS = (h[0] - u * h[6]) / w;
-    const duT = (h[1] - u * h[7]) / w;
-    const dvS = (h[3] - v * h[6]) / w;
-    const dvT = (h[4] - v * h[7]) / w;
-    return Math.sqrt(Math.abs(duS * dvT - duT * dvS));
-}
 function billboardSpan(camera, x, z) {
     const feet = new Vector3(x, BODY_Y, z);
     const top = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion).add(feet);
@@ -42736,8 +42777,7 @@ function heightEnds(mark, aspect) {
 function legacyImageHeight(mark, aspect, x, z) {
     const fit = imageFit(aspect);
     const camera = referenceCamera(mark.pitch, mark.fov);
-    const depth = gridCompensate(mark, aspect, x, z);
-    const worldH = PORTRAIT_H / clampRoomScale(mark.roomScale) * depth;
+    const worldH = PORTRAIT_H / clampRoomScale(mark.roomScale);
     const span = billboardSpan(camera, x, z);
     if (span < 1e-5)
         return 0.2;
@@ -42753,59 +42793,19 @@ function resolvedHeights(mark, aspect) {
         return orderBodyHeights(0.42, 0.28);
     return orderBodyHeights(legacyImageHeight(mark, aspect, ends.near.x, ends.near.z), legacyImageHeight(mark, aspect, ends.far.x, ends.far.z));
 }
-/**
- * 画面身高。两端是配置值，中间按视线纵深的倒数走。
- * 纵深沿地面直线单调变化，对角走不会中途胀大。
- * 最近处不能比最远处矮。
- */
-function imageHeightAt(mark, aspect, x, z) {
-    const ends = heightEnds(mark, aspect);
-    const heights = resolvedHeights(mark, aspect);
-    if (!ends || Math.abs(ends.far.distance - ends.near.distance) < 1e-3)
-        return heights.near;
-    const camera = referenceCamera(mark.pitch, mark.fov);
-    const here = viewDepth(camera, x, z);
-    if (Math.abs(heights.near - heights.far) < 1e-4)
-        return heights.near;
-    const slope = (1 / heights.far - 1 / heights.near) / (ends.far.distance - ends.near.distance);
-    const base = 1 / heights.near - slope * ends.near.distance;
-    const denom = base + slope * here;
-    if (!(denom > 1e-4))
-        return heights.near;
-    return clampBodyHeight(1 / denom);
-}
-/** 固定视角房间背景上的立绘身高。自由视角和背景模式不要走这里。没配过两端身高时仍用房间大小。 */
-function worldHeightAt(mark, aspect, x, z) {
-    if (typeof mark.nearHeight !== "number" || typeof mark.farHeight !== "number") {
-        return PORTRAIT_H / clampRoomScale(mark.roomScale) * gridCompensate(mark, aspect, x, z);
+/** 固定视角里立绘的世界高度。人物保持同一个高度，远近大小交给透视。 */
+function worldHeightAt(mark, aspect) {
+    if (typeof mark.nearHeight !== "number") {
+        return PORTRAIT_H / clampRoomScale(mark.roomScale);
     }
+    const ends = heightEnds(mark, aspect);
     const fit = imageFit(aspect);
     const camera = referenceCamera(mark.pitch, mark.fov);
-    const span = billboardSpan(camera, x, z);
+    const at = ends?.near ?? { x: 0, z: 0 };
+    const span = billboardSpan(camera, at.x, at.z);
     if (span < 1e-5)
         return PORTRAIT_H / clampRoomScale(mark.roomScale);
-    return imageHeightAt(mark, aspect, x, z) * 2 * fit.h / span;
-}
-/** 固定视角的纵深：人的大小跟着网格收放。地面中央是 1。 */
-function gridCompensate(mark, aspect, x, z) {
-    const frame = gridFrame(mark, aspect);
-    if (!frame)
-        return 1;
-    const mid = cellSpan(frame.h, 0.5, 0.5);
-    const st = stOnGrid(frame, x, z);
-    if (!st || mid < 1e-8)
-        return 1;
-    const here = cellSpan(frame.h, st.s, st.t);
-    if (here < 1e-8)
-        return 1;
-    const center = worldOnGrid(frame, 0.5, 0.5);
-    if (!center)
-        return 1;
-    const spanHere = billboardSpan(frame.camera, x, z);
-    const spanCenter = billboardSpan(frame.camera, center.x, center.z);
-    if (spanHere < 1e-6 || spanCenter < 1e-6)
-        return 1;
-    return clamp$2((here / mid) / (spanHere / spanCenter), 0.2, 4);
+    return mark.nearHeight * 2 * fit.h / span;
 }
 /** 地面四边：左上、右上、右下、左下。 */
 function floorOutline(mark) {
@@ -43247,6 +43247,7 @@ function buildRoomBox(node, texture, pitch, fov) {
     const aspect = image && image.width && image.height ? image.width / image.height : 1;
     const fit = imageFit(aspect);
     const mark = roomMarkOf(node, pitch, fov);
+    fitPerspective(mark, aspect);
     const camera = referenceCamera(mark.pitch, mark.fov);
     const floor = mark.corners.map((point) => hitFloor(camera, point.u, point.v, fit));
     const meshes = [backdropMesh(texture, camera, fit, mark.pitch), groundMesh(floor, mark, aspect)];
@@ -45679,6 +45680,44 @@ function paintDone(box, host) {
     box.append(title, intro, save, row);
 }
 
+/** 把角色画到离屏画布。走 DrawCharacter，身高和加宽画布都由原作与插件处理。 */
+function drawPortrait(character, dest) {
+    const draw = DrawCharacter;
+    // DrawCharacter 把角色中心放在 X+250。画布加宽后要把落点右移，身子才停在画布正中。
+    const x = dest.canvas.width / 2 - 250;
+    draw(character, x, 0, 1, {
+        destCanvas: dest,
+        drawName: false,
+        drawOverlay: false,
+        drawArousalMeter: false,
+        respectHeightRatio: true,
+    });
+}
+function canvasWidth(character) {
+    return Math.max(500, character.Canvas?.width ?? 500, character.CanvasBlink?.width ?? 0);
+}
+/** 按当前画布宽度画一张 1000 高的立绘。插件若在绘制时才加宽，会再画一次。 */
+function paintCharacter(character, canvas) {
+    const draw = () => {
+        const width = canvasWidth(character);
+        if (canvas.width !== width || canvas.height !== 1000) {
+            canvas.width = width;
+            canvas.height = 1000;
+        }
+        const ctx = canvas.getContext("2d");
+        if (!ctx)
+            return false;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawPortrait(character, ctx);
+        return true;
+    };
+    if (!draw())
+        return null;
+    if (canvasWidth(character) !== canvas.width)
+        draw();
+    return canvas;
+}
+
 function floorNames() {
     return [t("corner.tl"), t("corner.tr"), t("corner.br"), t("corner.bl")];
 }
@@ -45801,7 +45840,6 @@ function heightButton(title) {
     button.append(up, down);
     return button;
 }
-const CANVAS_UPPER$1 = 700;
 /** 主角当前立绘，裁成和场景里一样的站立范围。 */
 function playerPortrait() {
     if (typeof Player === "undefined")
@@ -45813,28 +45851,11 @@ function playerPortrait() {
     catch {
         return null;
     }
-    const source = Player.Canvas;
-    if (!source)
+    if (!Player.Canvas)
         return null;
-    const ratio = Player.HeightRatio || 1;
-    const proportion = Player.HeightRatioProportion ?? 1;
-    const modifier = Player.HeightModifier || 0;
-    const yOffset = 1000 * (1 - ratio) * proportion - modifier * ratio;
-    const srcH = Math.min(source.height, Math.max(1, 1000 / ratio));
-    const shift = Number.isFinite(yOffset) ? yOffset / ratio : 0;
-    const upper = typeof CanvasUpperOverflow === "number" && CanvasUpperOverflow > 0 ? CanvasUpperOverflow : CANVAS_UPPER$1;
-    let srcY = upper - shift;
-    if (srcY < 0)
-        srcY = 0;
-    if (srcY + srcH > source.height)
-        srcY = Math.max(0, source.height - srcH);
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, source.width);
-    canvas.height = Math.max(1, Math.round(srcH));
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx)
+    if (!paintCharacter(Player, canvas))
         return null;
-    ctx.drawImage(source, 0, srcY, source.width, srcH, 0, 0, canvas.width, canvas.height);
     cropToBody(canvas);
     return canvas;
 }
@@ -45978,8 +45999,10 @@ function editCorners(url, initial, blocksIn, done, host) {
             mark.nearHeight = seeded.near;
             mark.farHeight = seeded.far;
         }
-        const ends = heightEnds(mark, aspect);
-        if (ends && nearPortrait && farPortrait) {
+        const view = { ...mark, corners: mark.corners.map((point) => ({ ...point })) };
+        fitPerspective(view, aspect);
+        const ends = heightEnds(view, aspect);
+        if (ends && nearPortrait && farPortrait && mark.nearHeight != null && mark.farHeight != null) {
             placePortrait(nearPortrait, nearHandle, img, frame, ends.near.uv, mark.nearHeight);
             placePortrait(farPortrait, farHandle, img, frame, ends.far.uv, mark.farHeight);
         }
@@ -46007,6 +46030,8 @@ function editCorners(url, initial, blocksIn, done, host) {
         const heights = mark.nearHeight != null && mark.farHeight != null
             ? orderBodyHeights(mark.nearHeight, mark.farHeight)
             : resolvedHeights(mark, aspect);
+        mark.nearHeight = heights.near;
+        mark.farHeight = heights.far;
         done({
             corners: copyPoints(mark.corners),
             pitch: mark.pitch,
@@ -61969,28 +61994,24 @@ class SceneEditSession {
             return;
         }
         const roster = ChatRoomCharacter.filter((character) => character.MemberNumber != null);
-        // 站得下的人留在原地，只给站不下的按会员号补空位。
-        const slots = lineupSlots(roster.map((character) => {
-            const saved = character.IsPlayer() ? readPose(Player.MapData) : readPose(character.MapData);
-            return {
-                member: character.MemberNumber,
-                placed: Boolean(saved && this.world.walkableAt(saved.x, saved.z)),
-            };
-        }));
+        // 所有人都按会员号重新占入口空位。
+        const slots = lineupSlots(roster.map((character) => ({
+            member: character.MemberNumber,
+            placed: false,
+        })));
         let moved = 0;
         for (const character of roster) {
             if (character.MemberNumber == null)
                 continue;
-            const saved = character.IsPlayer() ? readPose(Player.MapData) : readPose(character.MapData);
-            if (saved && this.world.walkableAt(saved.x, saved.z))
-                continue;
             const spot = this.world.lineupPoint(spawn, slots.get(character.MemberNumber) ?? 0);
             const pose = { x: spot.x, y: 0, z: spot.z, yaw: spawn.rotation.y };
             if (character.IsPlayer()) {
-                this.poses.setLocal(pose);
-                this.poses.clearGoal();
-                writeLocalPose(pose);
+                this.poses.walkLocal(spot.x, spot.z);
                 this.poses.markAnchored();
+            }
+            else if (readPose(character.MapData)) {
+                // 装了插件的人自己走路过去，和「移动TA」同一条路。
+                this.poses.walkOther(character.MemberNumber, spot.x, spot.z);
             }
             else {
                 this.poses.snap(character.MemberNumber, pose);
@@ -70072,49 +70093,44 @@ function textStamp(node) {
     ].join("|");
 }
 
+/**
+ * 牵引距离按地图：被牵的人离牵着的人最多 2 格。
+ * 地图上一格大约是立绘宽度的 0.9，满身高身体宽 0.875 米，换成约 1.94 米。
+ */
+const LEASH_TILES = 2;
+const LEASH_RANGE = LEASH_TILES * (0.875 / 0.9);
+/** 正在牵着自己的人。没被牵时返回 null。 */
+function leashHolder() {
+    return typeof ChatRoomLeashPlayer === "number" ? ChatRoomLeashPlayer : null;
+}
+/** 自己正在牵着的人。 */
+function leashedMembers() {
+    return Array.isArray(ChatRoomLeashList) ? ChatRoomLeashList.filter((member) => typeof member === "number") : [];
+}
+/** 把点收进以 anchor 为圆心、range 为半径的圆里。已经在圈内就原样返回。 */
+function clampToLeash(spot, anchor, range = LEASH_RANGE) {
+    const dx = spot.x - anchor.x;
+    const dz = spot.z - anchor.z;
+    const dist = Math.hypot(dx, dz);
+    if (!(dist > range) || dist < 1e-8)
+        return { x: spot.x, z: spot.z };
+    const scale = range / dist;
+    return { x: anchor.x + dx * scale, z: anchor.z + dz * scale };
+}
+function beyondLeash(spot, anchor, range = LEASH_RANGE) {
+    return Math.hypot(spot.x - anchor.x, spot.z - anchor.z) > range;
+}
+
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
-/** 画布是 1:2，按原样贴会又高又瘦。再放大宽度，接近聊天室里看到的身形。 */
-const CANVAS_UPPER = 700;
-/** 原作上方留白。插件改过就跟当时的值，避免取图窗口和实际立绘错位。 */
-function canvasUpper() {
-    try {
-        if (typeof CanvasUpperOverflow === "number" && CanvasUpperOverflow > 0)
-            return CanvasUpperOverflow;
-    }
-    catch {
-        // 页面上还没有这个量时退回原作默认值。
-    }
-    return CANVAS_UPPER;
-}
-/** 立绘上沿以上还有不透明像素时，把头和耳朵算进取图窗口。 */
-function portraitHeadTop(source, limit) {
-    const ctx = source.getContext("2d", { willReadFrequently: true });
-    if (!ctx || source.width < 1 || source.height < 1)
-        return null;
-    const bottom = Math.max(0, Math.min(source.height, Math.ceil(limit)));
-    if (bottom < 1)
-        return null;
-    try {
-        const data = ctx.getImageData(0, 0, source.width, bottom).data;
-        for (let y = 0; y < bottom; y++) {
-            for (let x = 0; x < source.width; x++) {
-                if (data[(y * source.width + x) * 4 + 3] > 0)
-                    return y;
-            }
-        }
-    }
-    catch {
-        return null;
-    }
-    return null;
-}
+/** 基础步行速度，米/秒。缓慢移动时再乘 walkScale。 */
+const WALK_SPEED = 1.7;
 /** 固定视角从开口一侧看向远处墙面。朝向锁住，只在左右轻轻跟着人。 */
 const FIXED_YAW = 0;
 function groundRing() {
     const points = [];
     const steps = 40;
-    const radius = 0.28;
+    const radius = 0.22;
     for (let i = 0; i < steps; i++) {
         const angle = (i / steps) * Math.PI * 2;
         points.push(new Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius));
@@ -70212,44 +70228,9 @@ function shadowTexture() {
     texture.colorSpace = SRGBColorSpace;
     return texture;
 }
-/** 立绘加宽之前的身体宽度，单位米。阴影按这个体型缩放。 */
-function bodyWidth(heightRatio) {
-    const ratio = Number.isFinite(heightRatio) && heightRatio > 0 ? heightRatio : 1;
-    return PORTRAIT_H * (500 * ratio) / 1000;
-}
-/**
- * 照原作 DrawCharacter 在聊天室里的取图窗口：从 700 - YOffset/HR 起取 1000/HR 高、整张画布宽。
- * 窗口超出画布时不夹紧，越界部分留空，缩小身高（HeightRatio 很小）时人才会照原样变小、站在原位。
- * 画布宽度不写死 500：有的插件会把立绘画布加宽（比如两侧多留 250 给大体型服饰），按实际宽度取。
- */
-function paintPortrait(scratch, source, heightRatio, yOffset) {
-    const ratio = Number.isFinite(heightRatio) && heightRatio > 0 ? heightRatio : 1;
-    const srcW = Math.max(1, source.width);
-    let srcH = 1000 / ratio;
-    let srcY = canvasUpper() - (Number.isFinite(yOffset) ? yOffset / ratio : 0);
-    // 第三方放大角色后，头顶会超出原作窗口。把上沿提到实际头顶，脚底仍停在原处。
-    const head = portraitHeadTop(source, srcY);
-    if (head != null && head < srcY) {
-        srcH += srcY - head;
-        srcY = head;
-    }
-    // 人变小时窗口变高，按比例加高贴图，保住人物本身的清晰度。
-    const th = Math.min(2048, Math.max(640, Math.round(640 * srcH / 1000)));
-    const tw = Math.max(1, Math.round(th * srcW / srcH));
-    if (scratch.width !== tw || scratch.height !== th) {
-        scratch.width = tw;
-        scratch.height = th;
-    }
-    const ctx = scratch.getContext("2d", { willReadFrequently: true });
-    if (!ctx)
-        return srcH;
-    ctx.clearRect(0, 0, tw, th);
-    const top = Math.max(0, srcY);
-    const bottom = Math.min(source.height, srcY + srcH);
-    if (bottom <= top)
-        return srcH;
-    ctx.drawImage(source, 0, top, srcW, bottom - top, 0, ((top - srcY) / srcH) * th, tw, ((bottom - top) / srcH) * th);
-    return srcH;
+/** 身子按 500 像素宽落在立绘窗口里。画布加宽只留两侧，阴影不跟着变宽。 */
+function bodyWidth(worldH) {
+    return worldH * 500 / 1000;
 }
 class SceneWorld {
     renderer;
@@ -70372,6 +70353,9 @@ class SceneWorld {
     localGoal = null;
     /** 走路速度倍率。房间按拘束限制时，缓慢状态下减半。 */
     walkScale = 1;
+    /** 牵着自己的人的落脚点。有值时自己走不出牵引距离。 */
+    leashAnchor = null;
+    leashRange = LEASH_RANGE;
     constructor() {
         this.gltf.setCrossOrigin("anonymous");
         this.scene.background = this.skyColor;
@@ -70965,10 +70949,10 @@ class SceneWorld {
         this.camera.setViewOffset(full, full, left, top, view, view);
         return true;
     }
-    /** 这个落点上的立绘身高。两端身高和按纵深缩放只用于固定视角。 */
-    bodyHeight(x, z) {
+    /** 立绘窗口的世界高度。高矮已经画在 DrawCharacter 的结果里。 */
+    bodyHeight() {
         if (this.mode === "fixed" && this.frame?.mode === "fixed" && this.groundMark) {
-            return worldHeightAt(this.groundMark, this.groundAspect, x, z);
+            return worldHeightAt(this.groundMark, this.groundAspect);
         }
         return PORTRAIT_H / this.roomScale;
     }
@@ -70980,7 +70964,7 @@ class SceneWorld {
         const fov = lock?.fov ?? this.roomFov;
         if (Math.abs(this.camera.fov - fov) > 0.01)
             this.camera.fov = fov;
-        const height = this.bodyHeight(this.local.x, this.local.z);
+        const height = this.bodyHeight();
         const nodeFilm = lock ? this.nodeFilm(lock) : null;
         if (nodeFilm) {
             this.film = nodeFilm;
@@ -71138,6 +71122,8 @@ class SceneWorld {
                 url: node.url,
                 role: node.role,
                 corners: node.corners,
+                nearHeight: node.nearHeight,
+                farHeight: node.farHeight,
                 blocks: node.blocks,
                 frontClosed: node.frontClosed,
                 frontColor: node.frontColor,
@@ -71540,8 +71526,18 @@ class SceneWorld {
         const matrix = this.nodeWorldMatrix(id);
         return matrix ? decomposeMatrix(matrix) : null;
     }
+    /** 镜头看向场景的水平方向。固定视角沿 Z，身后站位用它，X 才会对齐。 */
+    behindDir() {
+        const dx = this.focus.x - this.camera.position.x;
+        const dz = this.focus.z - this.camera.position.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 1e-6)
+            return { x: 0, z: -1 };
+        return { x: dx / len, z: dz / len };
+    }
     updatePeople(entries) {
         const dt = Math.min(0.05, this.clock.getDelta());
+        this.holdLeash();
         if (this.localGoal) {
             const end = this.reachable(this.local.x, this.local.z, this.localGoal.x, this.localGoal.z);
             const dx = end.x - this.local.x;
@@ -71553,7 +71549,7 @@ class SceneWorld {
                 this.localGoal = null;
             }
             else {
-                const step = Math.min(dist, 2.2 * this.walkScale * dt);
+                const step = Math.min(dist, WALK_SPEED * this.walkScale * dt);
                 this.local.x += (dx / dist) * step;
                 this.local.z += (dz / dist) * step;
                 this.local.yaw = Math.atan2(dx, dz);
@@ -71570,7 +71566,7 @@ class SceneWorld {
                     member: entry.member,
                     x: pose.x,
                     z: pose.z,
-                    height: this.bodyHeight(pose.x, pose.z),
+                    height: this.bodyHeight(),
                 };
             }
         }
@@ -71578,14 +71574,10 @@ class SceneWorld {
         for (const entry of entries) {
             seen.add(entry.member);
             const pose = entry.mine ? this.local : this.approach(entry.member, entry.pose, dt);
-            const ratio = Number.isFinite(entry.heightRatio) && entry.heightRatio > 0 ? entry.heightRatio : 1;
-            const worldH = this.bodyHeight(pose.x, pose.z);
+            const worldH = this.bodyHeight();
             let slot = this.portraits.get(entry.member);
             if (!slot) {
-                const scratch = document.createElement("canvas");
-                scratch.width = 250;
-                scratch.height = 500;
-                const texture = new CanvasTexture(scratch);
+                const texture = new CanvasTexture(entry.canvas);
                 texture.colorSpace = SRGBColorSpace;
                 texture.generateMipmaps = false;
                 texture.minFilter = LinearFilter;
@@ -71600,44 +71592,38 @@ class SceneWorld {
                     side: DoubleSide,
                 }));
                 mesh.userData.member = entry.member;
-                mesh.userData.canvas = scratch;
                 this.people.add(mesh);
                 const shadow = new Mesh(this.shadowGeometry, this.shadowMaterial);
                 shadow.renderOrder = -1;
                 shadow.frustumCulled = false;
                 this.shadows.add(shadow);
-                slot = { mesh, shadow, texture, scratch, updated: 0, crop: "", texSize: `${scratch.width}x${scratch.height}`, srcH: 1000, hotspot: new ImageHotspot() };
+                slot = { mesh, shadow, texture, canvas: entry.canvas, updated: 0, texSize: `${entry.canvas.width}x${entry.canvas.height}`, hotspot: new ImageHotspot() };
                 this.portraits.set(entry.member, slot);
             }
-            // 身高比例、上下偏移、画布尺寸任一变了都要重取（缩放类服饰、加宽画布的插件会改这些）。
-            const crop = `${entry.yOffset}|${ratio}|${entry.canvas.width}x${entry.canvas.height}|${canvasUpper()}`;
-            if (slot.updated === 0 || entry.dirty || slot.crop !== crop || slot.scratch.width === 0) {
-                slot.srcH = paintPortrait(slot.scratch, entry.canvas, ratio, entry.yOffset);
-                slot.crop = crop;
-                // 尺寸变了时 three 不会重新分配显存。描边已经按新尺寸上传，立绘还停在旧图，人就会比描边矮。
-                const texSize = `${slot.scratch.width}x${slot.scratch.height}`;
+            const texSize = `${entry.canvas.width}x${entry.canvas.height}`;
+            if (slot.updated === 0 || entry.dirty || slot.canvas !== entry.canvas || slot.texSize !== texSize) {
                 if (slot.texSize !== texSize)
                     slot.texture.dispose();
+                slot.texture.image = entry.canvas;
+                slot.canvas = entry.canvas;
                 slot.texSize = texSize;
                 slot.texture.needsUpdate = true;
                 slot.updated = now;
-                slot.hotspot.bind(slot.scratch, slot.updated);
+                slot.hotspot.bind(entry.canvas, slot.updated);
             }
-            // 头顶超出原窗口时网格跟着加高，身子仍按原来身高，名字和图标才能跟着抬上去。
-            const drawH = worldH * (slot.srcH / Math.max(1, 1000 / ratio));
-            const worldW = drawH * (slot.scratch.width / Math.max(1, slot.scratch.height));
+            const worldW = worldH * (entry.canvas.width / Math.max(1, entry.canvas.height));
             slot.mesh.position.set(pose.x, BODY_Y, pose.z);
             if (this.mode === "fixed") {
                 slot.mesh.quaternion.copy(this.camera.quaternion);
             }
             else {
-                const centerY = slot.mesh.position.y + drawH / 2;
+                const centerY = slot.mesh.position.y + worldH / 2;
                 slot.mesh.lookAt(this.camera.position.x, centerY, this.camera.position.z);
             }
-            slot.mesh.scale.set(worldW, drawH / 2, 1);
+            slot.mesh.scale.set(worldW, worldH / 2, 1);
             slot.mesh.userData.halfW = worldW / 2;
-            slot.mesh.userData.height = drawH;
-            const diameter = Math.max(0.28, bodyWidth(ratio) * 0.85);
+            slot.mesh.userData.height = worldH;
+            const diameter = Math.max(0.22, bodyWidth(worldH) * 0.68);
             slot.shadow.position.set(pose.x, GROUND_Y, pose.z);
             slot.shadow.scale.set(diameter, 1, diameter);
             const material = slot.mesh.material;
@@ -71671,7 +71657,7 @@ class SceneWorld {
             current.z = pose.z;
         }
         else {
-            const step = Math.min(dist, 2.2 * dt);
+            const step = Math.min(dist, WALK_SPEED * dt);
             current.x += (dx / dist) * step;
             current.z += (dz / dist) * step;
         }
@@ -71752,7 +71738,7 @@ class SceneWorld {
         const slot = this.portraits.get(member);
         if (!slot)
             return;
-        slot.hotspot.bind(slot.scratch, slot.updated);
+        slot.hotspot.bind(slot.canvas, slot.updated);
         const outline = slot.hotspot.outline();
         if (!outline)
             return;
@@ -72276,6 +72262,22 @@ class SceneWorld {
             z: this.local.z + (z - this.local.z) * near,
         };
     }
+    /** 被牵引时，落点和当前位置都收进牵引圈。超出时自己走回圈边。 */
+    holdLeash() {
+        const hold = this.leashAnchor;
+        if (!hold)
+            return;
+        if (this.localGoal) {
+            const spot = clampToLeash(this.localGoal, hold, this.leashRange);
+            this.localGoal.x = spot.x;
+            this.localGoal.z = spot.z;
+        }
+        const away = Math.hypot(this.local.x - hold.x, this.local.z - hold.z);
+        if (away > this.leashRange + 0.02) {
+            const spot = clampToLeash(this.local, hold, this.leashRange);
+            this.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.local.yaw };
+        }
+    }
     /** 从脚下水平射向目标。墙和陡面挡住时，停在障碍前面。 */
     reachable(x0, z0, x1, z1) {
         const dx = x1 - x0;
@@ -72440,7 +72442,7 @@ class SceneWorld {
         const slot = member == null ? undefined : this.portraits.get(member);
         if (!slot)
             return false;
-        slot.hotspot.bind(slot.scratch, slot.updated);
+        slot.hotspot.bind(slot.canvas, slot.updated);
         return slot.hotspot.hit(uv.x, uv.y);
     }
     /** 背景图还没到时，固定房间先用空白图把地面和取景建好，到了再换成真图。 */
@@ -76698,14 +76700,14 @@ class DownloadPipeline {
 
 const WALK_MESSAGE = "LianSceneWalk";
 /** 让对方客户端按自己的走路逻辑走向这个点。对方没开插件时收不到。 */
-function requestWalk(member, x, z) {
+function requestWalk(member, x, z, coalesce = "") {
     if (!Number.isFinite(member) || !Number.isFinite(x) || !Number.isFinite(z))
         return;
     sendHiddenPacket({
         Content: `${WALK_MESSAGE} ${x.toFixed(3)} ${z.toFixed(3)}`,
         Type: "Hidden",
         Target: member,
-    });
+    }, "high", coalesce);
 }
 /** 从隐藏消息里读出走到哪里。不是这条消息时返回 null。 */
 function readWalk(content) {
@@ -76719,6 +76721,97 @@ function readWalk(content) {
     if (Math.abs(x) > 80 || Math.abs(z) > 80)
         return null;
     return { x, z };
+}
+
+/** 动作扩展里会改站位的动作。像素偏移按对方插件的绘制设置，再换成场景里的米。 */
+/** 满身高 1.75 米、画布 500 像素宽，用来把插件的画面偏移换成米。 */
+const PIXEL = 0.875 / 500;
+const HUG_IN = new Set(["钻进怀里", "钻入怀里"]);
+const HUG_HOLD = new Set(["抱入怀中", "抱在怀里"]);
+const SIDE = new Set(["拉到身边", "拉近"]);
+const BEHIND = new Set(["移动到身后", "躲到身后"]);
+const SOURCE_KEYS = ["SourceCharacter", "SourceCharacterName"];
+const TARGET_KEYS = ["TargetCharacter", "DestinationCharacter", "TargetCharacterName", "DestinationCharacterName"];
+function activityName(content) {
+    const raw = content.trim();
+    // 原作发出的是 ChatOther-ItemTorso-钻进怀里 这种标签，名字在最后一段。
+    const tagged = /^(?:Label-)?Chat(?:Self|Other)-[^-]+-(.+)$/.exec(raw);
+    if (tagged)
+        return tagged[1];
+    return raw.startsWith("Activity") ? raw.slice("Activity".length) : raw;
+}
+function planActivityMove(data) {
+    if (data.Type !== "Activity" && data.Type !== "Action")
+        return null;
+    const name = dictText(data.Dictionary, "ActivityName") ?? activityName(String(data.Content ?? ""));
+    const source = dictMember(data.Dictionary, SOURCE_KEYS) ?? (typeof data.Sender === "number" ? data.Sender : null);
+    const target = dictMember(data.Dictionary, TARGET_KEYS);
+    if (source == null || target == null || source === target)
+        return null;
+    if (HUG_IN.has(name))
+        return { mover: source, anchor: target, kind: "behind" };
+    if (HUG_HOLD.has(name))
+        return { mover: source, anchor: target, kind: "behind" };
+    if (SIDE.has(name))
+        return { mover: target, anchor: source, kind: "side" };
+    if (BEHIND.has(name))
+        return { mover: source, anchor: target, kind: "behind" };
+    return null;
+}
+/** 按对方插件的站位，算出要走过去的点。behind 是镜头看向场景的水平方向，身后沿这个方向再往前一点。 */
+function activitySpot(kind, anchor, behind) {
+    const fx = Math.sin(anchor.yaw);
+    const fz = Math.cos(anchor.yaw);
+    const lx = -fz;
+    const lz = fx;
+    if (kind === "side") {
+        // 拉到身边：被拉的人在左 75 像素，拉的人在右 75 像素。
+        const gap = 150 * PIXEL;
+        return { x: anchor.x + lx * gap, z: anchor.z + lz * gap };
+    }
+    // 钻进怀里、抱入怀中、移动到身后：完全站到对方身后。固定视角镜头沿 Z，身后只改深度，X 对齐。
+    const gap = 80 * PIXEL;
+    const dir = behindDir(behind, anchor.yaw);
+    return { x: anchor.x + dir.x * gap, z: anchor.z + dir.z * gap };
+}
+function behindDir(behind, yaw) {
+    if (behind) {
+        const len = Math.hypot(behind.x, behind.z);
+        if (len > 1e-6)
+            return { x: behind.x / len, z: behind.z / len };
+    }
+    return { x: -Math.sin(yaw), z: -Math.cos(yaw) };
+}
+function dictText(dictionary, key) {
+    if (!Array.isArray(dictionary))
+        return null;
+    for (const item of dictionary) {
+        if (!item || typeof item !== "object")
+            continue;
+        const value = item[key];
+        if (typeof value === "string" && value.trim())
+            return value.trim();
+    }
+    return null;
+}
+function dictMember(dictionary, keys) {
+    if (!Array.isArray(dictionary))
+        return null;
+    for (const item of dictionary) {
+        if (!item || typeof item !== "object")
+            continue;
+        const entry = item;
+        // 新字典是 { SourceCharacter: 2 } / { TargetCharacter: 5 }，旧字典才带 Tag 和 MemberNumber。
+        for (const key of keys) {
+            if (typeof entry[key] === "number" && Number.isFinite(entry[key]))
+                return entry[key];
+        }
+        if (typeof entry.Tag !== "string" || !keys.includes(entry.Tag))
+            continue;
+        if (typeof entry.MemberNumber === "number" && Number.isFinite(entry.MemberNumber))
+            return entry.MemberNumber;
+    }
+    return null;
 }
 
 const SHARE_NOTICE = "LianSceneShare";
@@ -76913,7 +77006,8 @@ class PersonMenu {
         this.root.classList.toggle("flip", rect.right + width > window.innerWidth - 8);
     }
     actionButtons(member) {
-        return ACTIONS.map((action) => {
+        const self = typeof Player !== "undefined" && member === Player.MemberNumber;
+        return ACTIONS.filter((action) => action.id !== "move" || !self).map((action) => {
             const button = document.createElement("button");
             button.type = "button";
             button.dataset.action = action.id;
@@ -77014,6 +77108,7 @@ const portraitGeneration = new WeakMap();
 const portraitSeen = new WeakMap();
 const portraitPose = new WeakMap();
 const portraitBlink = new WeakMap();
+const portraitBake = new WeakMap();
 function callAssetScript(name, data) {
     const call = globalThis.CommonCallFunctionByNameWarn;
     if (typeof call === "function")
@@ -77027,12 +77122,6 @@ function poseSignature(character) {
     const pose = character.Pose?.join("\0") ?? "";
     const active = character.ActivePose?.join("\0") ?? "";
     return `${character.HeightModifier}\0${active}\0${pose}`;
-}
-function portraitYOffset(character) {
-    const ratio = character.HeightRatio || 1;
-    const proportion = character.HeightRatioProportion ?? 1;
-    const modifier = character.HeightModifier || 0;
-    return 1000 * (1 - ratio) * proportion - modifier * ratio;
 }
 /** 与 DrawCharacter 相同：先核对绘制钩子，再跑循环服饰脚本，到点再重画。 */
 function advancePortrait(character) {
@@ -77061,14 +77150,10 @@ function advancePortrait(character) {
         character.MustDraw = false;
     }
 }
-/** 原项目约每 400 毫秒在睁眼和闭眼两张画布之间换一张。 */
-function portraitCanvas(character) {
-    const closed = character.BlinkFactor > 0
+function portraitClosed(character) {
+    return character.BlinkFactor > 0
         && !CommonPhotoMode
         && Math.round(CurrentTime / 400) % character.BlinkFactor === 0;
-    if (closed && character.CanvasBlink)
-        return character.CanvasBlink;
-    return character.Canvas;
 }
 function portraitSource(character) {
     advancePortrait(character);
@@ -77082,19 +77167,23 @@ function portraitSource(character) {
     else if (poseChanged) {
         portraitPose.set(character, signature);
     }
-    const canvas = portraitCanvas(character);
-    if (!canvas)
+    if (!character.Canvas)
         return null;
-    const closed = canvas === character.CanvasBlink;
+    const closed = portraitClosed(character);
     const blinkChanged = portraitBlink.get(character) !== closed;
     portraitBlink.set(character, closed);
     const latest = portraitGeneration.get(character) ?? 0;
-    const canvasChanged = portraitSeen.get(character) !== latest;
-    if (canvasChanged)
+    const dirty = portraitSeen.get(character) !== latest || blinkChanged;
+    if (dirty)
         portraitSeen.set(character, latest);
-    if (!canvasChanged && !blinkChanged)
+    let canvas = portraitBake.get(character);
+    if (!canvas) {
+        canvas = document.createElement("canvas");
+        portraitBake.set(character, canvas);
+    }
+    if (!dirty && canvas.width > 0)
         return { canvas, dirty: false };
-    return { canvas, dirty: true };
+    return paintCharacter(character, canvas) ? { canvas, dirty: true } : null;
 }
 function drawingSuppressed() {
     return suppressBody;
@@ -77212,6 +77301,10 @@ class SceneApp {
                 this.world.localGoal = null;
             },
             snap: (member, pose) => this.world.snapPerson(member, pose),
+            walkLocal: (x, z) => {
+                this.world.localGoal = { x, y: 0, z, yaw: this.world.local.yaw };
+            },
+            walkOther: (member, x, z) => requestWalk(member, x, z),
             markAnchored: () => {
                 this.anchored = true;
             },
@@ -77437,6 +77530,7 @@ class SceneApp {
         const limit = this.moveLimit();
         this.world.walkScale = limit === "slow" ? 0.5 : 1;
         this.world.walkBlocked = limit === "stuck";
+        this.world.leashAnchor = this.heldBy();
         this.world.sync(scene, this.busyEdit());
         if (this.busyEdit())
             this.panel.syncAssets(this.downloads.report());
@@ -77481,12 +77575,11 @@ class SceneApp {
                     pose,
                     canvas: source.canvas,
                     mine,
-                    heightRatio: character.HeightRatio || 1,
-                    yOffset: portraitYOffset(character),
                     dirty: source.dirty || resumePortraits,
                 }];
         });
         this.world.updatePeople(entries);
+        this.pullLeashed();
         if (this.busyEdit())
             this.world.showHover(null);
         else {
@@ -77657,6 +77750,20 @@ class SceneApp {
     receiveWalk(spot) {
         this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
     }
+    /** 动作扩展发出钻进怀里、抱入怀中、拉到身边这类动作时，发起或该走的人按移动TA同一条路走过去。 */
+    receiveActivity(data) {
+        if (!data || !this.active() || this.busyEdit())
+            return;
+        const plan = planActivityMove(data);
+        if (!plan || plan.mover !== Player.MemberNumber)
+            return;
+        const anchor = this.personPose(plan.anchor);
+        if (!anchor)
+            return;
+        const aim = activitySpot(plan.kind, anchor, this.world.behindDir());
+        const spot = this.world.reachable(this.world.local.x, this.world.local.z, aim.x, aim.z);
+        this.world.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.world.local.yaw };
+    }
     /** 只处理 ChatRoomMessageProcessHidden 送来的 LianScene 消息。公屏 Action / Activity 不进 onMessage。 */
     receiveSceneMessage(message) {
         receiveSceneMessage(message);
@@ -77694,6 +77801,29 @@ class SceneApp {
             return null;
         return this.feetOf(this.placing);
     }
+    /** 牵着自己的人现在站在哪。没被牵，或对方还没有位置时，不限制走动。 */
+    heldBy() {
+        const holder = leashHolder();
+        if (holder == null || holder === Player.MemberNumber)
+            return null;
+        return this.feetOf(holder);
+    }
+    /** 自己牵着的人超出距离时，发移动TA，把对方收进牵引圈。 */
+    pullLeashed() {
+        if (!this.active() || this.busyEdit())
+            return;
+        const hold = { x: this.world.local.x, z: this.world.local.z };
+        for (const member of leashedMembers()) {
+            if (member === Player.MemberNumber)
+                continue;
+            const feet = this.feetOf(member);
+            if (!feet || !beyondLeash(feet, hold))
+                continue;
+            const spot = clampToLeash(feet, hold);
+            const reachable = this.world.reachable(feet.x, feet.z, spot.x, spot.z);
+            requestWalk(member, reachable.x, reachable.z, `LianSceneLeash ${member}`);
+        }
+    }
     feetOf(member) {
         const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
         if (!character)
@@ -77705,6 +77835,14 @@ class SceneApp {
             return shown;
         const saved = readPose(character.MapData);
         return saved ? { x: saved.x, z: saved.z } : null;
+    }
+    personPose(member) {
+        const feet = this.feetOf(member);
+        if (!feet)
+            return null;
+        const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
+        const saved = character?.IsPlayer() ? this.world.local : readPose(character?.MapData);
+        return { x: feet.x, z: feet.z, yaw: saved?.yaw ?? 0 };
     }
     walkMember(member, spot) {
         const character = ChatRoomCharacter.find((item) => item.MemberNumber === member);
@@ -78552,7 +78690,9 @@ function install(app, mod) {
                 args[0] = { ...data, Type: "Action" };
             }
         }
-        return next(args);
+        const result = next(args);
+        app.receiveActivity(data);
+        return result;
     });
     if (typeof ChatRoomCharacterViewRightClick === "function") {
         mod.hookFunction("ChatRoomCharacterViewRightClick", 10, (args, next) => {

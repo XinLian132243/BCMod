@@ -87,7 +87,9 @@ export function install(app: SceneApp, mod: ModSDKModAPI): void {
                 args[0] = { ...data, Type: "Action" };
             }
         }
-        return next(args);
+        const result = next(args);
+        app.receiveActivity(data);
+        return result;
     });
     if (typeof ChatRoomCharacterViewRightClick === "function") {
         mod.hookFunction("ChatRoomCharacterViewRightClick", 10, (args, next) => {

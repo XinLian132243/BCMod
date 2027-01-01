@@ -3,13 +3,13 @@ import { sendHiddenPacket } from "./hiddenOut";
 const WALK_MESSAGE = "LianSceneWalk";
 
 /** 让对方客户端按自己的走路逻辑走向这个点。对方没开插件时收不到。 */
-export function requestWalk(member: number, x: number, z: number): void {
+export function requestWalk(member: number, x: number, z: number, coalesce = ""): void {
     if (!Number.isFinite(member) || !Number.isFinite(x) || !Number.isFinite(z)) return;
     sendHiddenPacket({
         Content: `${WALK_MESSAGE} ${x.toFixed(3)} ${z.toFixed(3)}`,
         Type: "Hidden",
         Target: member,
-    });
+    }, "high", coalesce);
 }
 
 /** 从隐藏消息里读出走到哪里。不是这条消息时返回 null。 */

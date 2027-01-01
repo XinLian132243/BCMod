@@ -163,7 +163,8 @@ export class PersonMenu {
     }
 
     private actionButtons(member: number): HTMLButtonElement[] {
-        return ACTIONS.map((action) => {
+        const self = typeof Player !== "undefined" && member === Player.MemberNumber;
+        return ACTIONS.filter((action) => action.id !== "move" || !self).map((action) => {
             const button = document.createElement("button");
             button.type = "button";
             button.dataset.action = action.id;

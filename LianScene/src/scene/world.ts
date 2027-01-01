@@ -61,48 +61,20 @@ import { modeOf } from "./modes";
 import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlate";
 import { sceneModeOf } from "./modes";
 import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, writeTime } from "./shaderPlate";
-import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmBounds, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, portraitCanvasWidth, referenceCamera, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
+import { BACKDROP_FRAGMENT, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, farBackdrop, filmBounds, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, referenceCamera, syncBackdrop, worldHeightAt, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
+import { LEASH_RANGE, clampToLeash } from "../sync/leash";
 import { clampFarDistance, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, defaultImageMaterial, defaultMaterial, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, isEntityKind, isLockedBackdrop, isRoomKind, PITCH_MAX, PITCH_MIN, type NodeRole, type SceneData, type SceneMode, type SceneNode, type ScenePose, type SceneSpawn, type ShaderParam, type Vec3 } from "../types";
 /** 阴影和移动落点贴在地面上，不跟着人物下压。 */
 const GROUND_Y = 0.02;
-/** 画布是 1:2，按原样贴会又高又瘦。再放大宽度，接近聊天室里看到的身形。 */
-const CANVAS_UPPER = 700;
-
-/** 原作上方留白。插件改过就跟当时的值，避免取图窗口和实际立绘错位。 */
-function canvasUpper(): number {
-    try {
-        if (typeof CanvasUpperOverflow === "number" && CanvasUpperOverflow > 0) return CanvasUpperOverflow;
-    } catch {
-        // 页面上还没有这个量时退回原作默认值。
-    }
-    return CANVAS_UPPER;
-}
-
-/** 立绘上沿以上还有不透明像素时，把头和耳朵算进取图窗口。 */
-function portraitHeadTop(source: HTMLCanvasElement, limit: number): number | null {
-    const ctx = source.getContext("2d", { willReadFrequently: true });
-    if (!ctx || source.width < 1 || source.height < 1) return null;
-    const bottom = Math.max(0, Math.min(source.height, Math.ceil(limit)));
-    if (bottom < 1) return null;
-    try {
-        const data = ctx.getImageData(0, 0, source.width, bottom).data;
-        for (let y = 0; y < bottom; y++) {
-            for (let x = 0; x < source.width; x++) {
-                if (data[(y * source.width + x) * 4 + 3]! > 0) return y;
-            }
-        }
-    } catch {
-        return null;
-    }
-    return null;
-}
+/** 基础步行速度，米/秒。缓慢移动时再乘 walkScale。 */
+const WALK_SPEED = 1.7;
 /** 固定视角从开口一侧看向远处墙面。朝向锁住，只在左右轻轻跟着人。 */
 const FIXED_YAW = 0;
 
 function groundRing(): LineLoop {
     const points: Vector3[] = [];
     const steps = 40;
-    const radius = 0.28;
+    const radius = 0.22;
     for (let i = 0; i < steps; i++) {
         const angle = (i / steps) * Math.PI * 2;
         points.push(new Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius));
@@ -196,43 +168,9 @@ function shadowTexture(): CanvasTexture {
     return texture;
 }
 
-/** 立绘加宽之前的身体宽度，单位米。阴影按这个体型缩放。 */
-function bodyWidth(heightRatio: number): number {
-    const ratio = Number.isFinite(heightRatio) && heightRatio > 0 ? heightRatio : 1;
-    return PORTRAIT_H * (500 * ratio) / 1000;
-}
-
-/**
- * 照原作 DrawCharacter 在聊天室里的取图窗口：从 700 - YOffset/HR 起取 1000/HR 高、整张画布宽。
- * 窗口超出画布时不夹紧，越界部分留空，缩小身高（HeightRatio 很小）时人才会照原样变小、站在原位。
- * 画布宽度不写死 500：有的插件会把立绘画布加宽（比如两侧多留 250 给大体型服饰），按实际宽度取。
- */
-function paintPortrait(scratch: HTMLCanvasElement, source: HTMLCanvasElement, heightRatio: number, yOffset: number): number {
-    const ratio = Number.isFinite(heightRatio) && heightRatio > 0 ? heightRatio : 1;
-    const srcW = Math.max(1, source.width);
-    let srcH = 1000 / ratio;
-    let srcY = canvasUpper() - (Number.isFinite(yOffset) ? yOffset / ratio : 0);
-    // 第三方放大角色后，头顶会超出原作窗口。把上沿提到实际头顶，脚底仍停在原处。
-    const head = portraitHeadTop(source, srcY);
-    if (head != null && head < srcY) {
-        srcH += srcY - head;
-        srcY = head;
-    }
-    // 人变小时窗口变高，按比例加高贴图，保住人物本身的清晰度。
-    const th = Math.min(2048, Math.max(640, Math.round(640 * srcH / 1000)));
-    const tw = Math.max(1, Math.round(th * srcW / srcH));
-    if (scratch.width !== tw || scratch.height !== th) {
-        scratch.width = tw;
-        scratch.height = th;
-    }
-    const ctx = scratch.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return srcH;
-    ctx.clearRect(0, 0, tw, th);
-    const top = Math.max(0, srcY);
-    const bottom = Math.min(source.height, srcY + srcH);
-    if (bottom <= top) return srcH;
-    ctx.drawImage(source, 0, top, srcW, bottom - top, 0, ((top - srcY) / srcH) * th, tw, ((bottom - top) / srcH) * th);
-    return srcH;
+/** 身子按 500 像素宽落在立绘窗口里。画布加宽只留两侧，阴影不跟着变宽。 */
+function bodyWidth(worldH: number): number {
+    return worldH * 500 / 1000;
 }
 
 export interface PortraitRect {
@@ -299,7 +237,7 @@ export class SceneWorld {
         this.images.remember(urls.filter((url) => url.trim()).map((url) => ({ url, label: "界面" })));
     }
     private readonly modelStates: ModelState[] = [];
-    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; scratch: HTMLCanvasElement; updated: number; crop: string; texSize: string; srcH: number; hotspot: ImageHotspot }>();
+    private readonly portraits = new Map<number, { mesh: Mesh; shadow: Mesh; texture: CanvasTexture; canvas: HTMLCanvasElement; updated: number; texSize: string; hotspot: ImageHotspot }>();
     private readonly nodes = new Map<string, Object3D>();
     private readonly surfaces: Object3D[] = [];
     private fallback: Mesh;
@@ -395,6 +333,9 @@ export class SceneWorld {
     localGoal: ScenePose | null = null;
     /** 走路速度倍率。房间按拘束限制时，缓慢状态下减半。 */
     walkScale = 1;
+    /** 牵着自己的人的落脚点。有值时自己走不出牵引距离。 */
+    leashAnchor: { x: number; z: number } | null = null;
+    leashRange = LEASH_RANGE;
 
     constructor() {
         this.gltf.setCrossOrigin("anonymous");
@@ -995,10 +936,10 @@ export class SceneWorld {
         return true;
     }
 
-    /** 这个落点上的立绘身高。两端身高和按纵深缩放只用于固定视角。 */
-    private bodyHeight(x: number, z: number): number {
+    /** 立绘窗口的世界高度。高矮已经画在 DrawCharacter 的结果里。 */
+    private bodyHeight(): number {
         if (this.mode === "fixed" && this.frame?.mode === "fixed" && this.groundMark) {
-            return worldHeightAt(this.groundMark, this.groundAspect, x, z);
+            return worldHeightAt(this.groundMark, this.groundAspect);
         }
         return PORTRAIT_H / this.roomScale;
     }
@@ -1010,7 +951,7 @@ export class SceneWorld {
         const pitch = lock?.pitch ?? this.pitch;
         const fov = lock?.fov ?? this.roomFov;
         if (Math.abs(this.camera.fov - fov) > 0.01) this.camera.fov = fov;
-        const height = this.bodyHeight(this.local.x, this.local.z);
+        const height = this.bodyHeight();
         const nodeFilm = lock ? this.nodeFilm(lock) : null;
         if (nodeFilm) {
             this.film = nodeFilm;
@@ -1164,6 +1105,8 @@ export class SceneWorld {
                 url: node.url,
                 role: node.role,
                 corners: node.corners,
+                nearHeight: node.nearHeight,
+                farHeight: node.farHeight,
                 blocks: node.blocks,
                 frontClosed: node.frontClosed,
                 frontColor: node.frontColor,
@@ -1542,8 +1485,18 @@ export class SceneWorld {
         return matrix ? decomposeMatrix(matrix) : null;
     }
 
-    updatePeople(entries: { member: number; pose: ScenePose; canvas: HTMLCanvasElement; mine: boolean; heightRatio: number; yOffset: number; dirty: boolean }[]): void {
+    /** 镜头看向场景的水平方向。固定视角沿 Z，身后站位用它，X 才会对齐。 */
+    behindDir(): { x: number; z: number } {
+        const dx = this.focus.x - this.camera.position.x;
+        const dz = this.focus.z - this.camera.position.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 1e-6) return { x: 0, z: -1 };
+        return { x: dx / len, z: dz / len };
+    }
+
+    updatePeople(entries: { member: number; pose: ScenePose; canvas: HTMLCanvasElement; mine: boolean; dirty: boolean }[]): void {
         const dt = Math.min(0.05, this.clock.getDelta());
+        this.holdLeash();
         if (this.localGoal) {
             const end = this.reachable(this.local.x, this.local.z, this.localGoal.x, this.localGoal.z);
             const dx = end.x - this.local.x;
@@ -1554,7 +1507,7 @@ export class SceneWorld {
                 this.local.z = end.z;
                 this.localGoal = null;
             } else {
-                const step = Math.min(dist, 2.2 * this.walkScale * dt);
+                const step = Math.min(dist, WALK_SPEED * this.walkScale * dt);
                 this.local.x += (dx / dist) * step;
                 this.local.z += (dz / dist) * step;
                 this.local.yaw = Math.atan2(dx, dz);
@@ -1571,7 +1524,7 @@ export class SceneWorld {
                     member: entry.member,
                     x: pose.x,
                     z: pose.z,
-                    height: this.bodyHeight(pose.x, pose.z),
+                    height: this.bodyHeight(),
                 };
             }
         }
@@ -1579,14 +1532,10 @@ export class SceneWorld {
         for (const entry of entries) {
             seen.add(entry.member);
             const pose = entry.mine ? this.local : this.approach(entry.member, entry.pose, dt);
-            const ratio = Number.isFinite(entry.heightRatio) && entry.heightRatio > 0 ? entry.heightRatio : 1;
-            const worldH = this.bodyHeight(pose.x, pose.z);
+            const worldH = this.bodyHeight();
             let slot = this.portraits.get(entry.member);
             if (!slot) {
-                const scratch = document.createElement("canvas");
-                scratch.width = 250;
-                scratch.height = 500;
-                const texture = new CanvasTexture(scratch);
+                const texture = new CanvasTexture(entry.canvas);
                 texture.colorSpace = SRGBColorSpace;
                 texture.generateMipmaps = false;
                 texture.minFilter = LinearFilter;
@@ -1601,42 +1550,36 @@ export class SceneWorld {
                     side: DoubleSide,
                 }));
                 mesh.userData.member = entry.member;
-                mesh.userData.canvas = scratch;
                 this.people.add(mesh);
                 const shadow = new Mesh(this.shadowGeometry, this.shadowMaterial);
                 shadow.renderOrder = -1;
                 shadow.frustumCulled = false;
                 this.shadows.add(shadow);
-                slot = { mesh, shadow, texture, scratch, updated: 0, crop: "", texSize: `${scratch.width}x${scratch.height}`, srcH: 1000, hotspot: new ImageHotspot() };
+                slot = { mesh, shadow, texture, canvas: entry.canvas, updated: 0, texSize: `${entry.canvas.width}x${entry.canvas.height}`, hotspot: new ImageHotspot() };
                 this.portraits.set(entry.member, slot);
             }
-            // 身高比例、上下偏移、画布尺寸任一变了都要重取（缩放类服饰、加宽画布的插件会改这些）。
-            const crop = `${entry.yOffset}|${ratio}|${entry.canvas.width}x${entry.canvas.height}|${canvasUpper()}`;
-            if (slot.updated === 0 || entry.dirty || slot.crop !== crop || slot.scratch.width === 0) {
-                slot.srcH = paintPortrait(slot.scratch, entry.canvas, ratio, entry.yOffset);
-                slot.crop = crop;
-                // 尺寸变了时 three 不会重新分配显存。描边已经按新尺寸上传，立绘还停在旧图，人就会比描边矮。
-                const texSize = `${slot.scratch.width}x${slot.scratch.height}`;
+            const texSize = `${entry.canvas.width}x${entry.canvas.height}`;
+            if (slot.updated === 0 || entry.dirty || slot.canvas !== entry.canvas || slot.texSize !== texSize) {
                 if (slot.texSize !== texSize) slot.texture.dispose();
+                slot.texture.image = entry.canvas;
+                slot.canvas = entry.canvas;
                 slot.texSize = texSize;
                 slot.texture.needsUpdate = true;
                 slot.updated = now;
-                slot.hotspot.bind(slot.scratch, slot.updated);
+                slot.hotspot.bind(entry.canvas, slot.updated);
             }
-            // 头顶超出原窗口时网格跟着加高，身子仍按原来身高，名字和图标才能跟着抬上去。
-            const drawH = worldH * (slot.srcH / Math.max(1, 1000 / ratio));
-            const worldW = drawH * (slot.scratch.width / Math.max(1, slot.scratch.height));
+            const worldW = worldH * (entry.canvas.width / Math.max(1, entry.canvas.height));
             slot.mesh.position.set(pose.x, BODY_Y, pose.z);
             if (this.mode === "fixed") {
                 slot.mesh.quaternion.copy(this.camera.quaternion);
             } else {
-                const centerY = slot.mesh.position.y + drawH / 2;
+                const centerY = slot.mesh.position.y + worldH / 2;
                 slot.mesh.lookAt(this.camera.position.x, centerY, this.camera.position.z);
             }
-            slot.mesh.scale.set(worldW, drawH / 2, 1);
+            slot.mesh.scale.set(worldW, worldH / 2, 1);
             slot.mesh.userData.halfW = worldW / 2;
-            slot.mesh.userData.height = drawH;
-            const diameter = Math.max(0.28, bodyWidth(ratio) * 0.85);
+            slot.mesh.userData.height = worldH;
+            const diameter = Math.max(0.22, bodyWidth(worldH) * 0.68);
             slot.shadow.position.set(pose.x, GROUND_Y, pose.z);
             slot.shadow.scale.set(diameter, 1, diameter);
             const material = slot.mesh.material as MeshBasicMaterial;
@@ -1671,7 +1614,7 @@ export class SceneWorld {
             current.x = pose.x;
             current.z = pose.z;
         } else {
-            const step = Math.min(dist, 2.2 * dt);
+            const step = Math.min(dist, WALK_SPEED * dt);
             current.x += (dx / dist) * step;
             current.z += (dz / dist) * step;
         }
@@ -1752,7 +1695,7 @@ export class SceneWorld {
     private showFocus(member: number): void {
         const slot = this.portraits.get(member);
         if (!slot) return;
-        slot.hotspot.bind(slot.scratch, slot.updated);
+        slot.hotspot.bind(slot.canvas, slot.updated);
         const outline = slot.hotspot.outline();
         if (!outline) return;
         this.syncOutlineTexture(this.focusTexture, outline, slot.hotspot);
@@ -2230,6 +2173,22 @@ export class SceneWorld {
         };
     }
 
+    /** 被牵引时，落点和当前位置都收进牵引圈。超出时自己走回圈边。 */
+    private holdLeash(): void {
+        const hold = this.leashAnchor;
+        if (!hold) return;
+        if (this.localGoal) {
+            const spot = clampToLeash(this.localGoal, hold, this.leashRange);
+            this.localGoal.x = spot.x;
+            this.localGoal.z = spot.z;
+        }
+        const away = Math.hypot(this.local.x - hold.x, this.local.z - hold.z);
+        if (away > this.leashRange + 0.02) {
+            const spot = clampToLeash(this.local, hold, this.leashRange);
+            this.localGoal = { x: spot.x, y: 0, z: spot.z, yaw: this.local.yaw };
+        }
+    }
+
     /** 从脚下水平射向目标。墙和陡面挡住时，停在障碍前面。 */
     reachable(x0: number, z0: number, x1: number, z1: number): { x: number; z: number } {
         const dx = x1 - x0;
@@ -2383,7 +2342,7 @@ export class SceneWorld {
         const member = obj.userData.member as number | undefined;
         const slot = member == null ? undefined : this.portraits.get(member);
         if (!slot) return false;
-        slot.hotspot.bind(slot.scratch, slot.updated);
+        slot.hotspot.bind(slot.canvas, slot.updated);
         return slot.hotspot.hit(uv.x, uv.y);
     }
 

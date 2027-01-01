@@ -2,7 +2,8 @@ import { onlineAsset } from "../assetUrl";
 import { t } from "../locale";
 import { addTrustedHost, mayDownload, trustDomain } from "../sync/hostTrust";
 import { askTrust } from "./trustDialog";
-import { farWallCorners, floorOutline, heightEnds, resolvedHeights, roomGrids, type RoomMark } from "../scene/roomBox";
+import { farWallCorners, fitPerspective, floorOutline, heightEnds, resolvedHeights, roomGrids, type RoomMark } from "../scene/roomBox";
+import { paintCharacter } from "../scene/portraitDraw";
 import { clampBodyHeight, clampRoomScale, DEFAULT_FIXED_PITCH, DEFAULT_FOV, DEFAULT_ROOM_SCALE, FIXED_PITCH_MAX, FIXED_PITCH_MIN, FOV_MAX, FOV_MIN, orderBodyHeights, defaultCorners, type ImagePoint, type ImageRect } from "../types";
 
 function floorNames(): string[] {
@@ -134,8 +135,6 @@ function heightButton(title: string): HTMLButtonElement {
     return button;
 }
 
-const CANVAS_UPPER = 700;
-
 /** 主角当前立绘，裁成和场景里一样的站立范围。 */
 export function playerPortrait(): HTMLCanvasElement | null {
     if (typeof Player === "undefined") return null;
@@ -144,24 +143,9 @@ export function playerPortrait(): HTMLCanvasElement | null {
     } catch {
         return null;
     }
-    const source = Player.Canvas;
-    if (!source) return null;
-    const ratio = Player.HeightRatio || 1;
-    const proportion = Player.HeightRatioProportion ?? 1;
-    const modifier = Player.HeightModifier || 0;
-    const yOffset = 1000 * (1 - ratio) * proportion - modifier * ratio;
-    const srcH = Math.min(source.height, Math.max(1, 1000 / ratio));
-    const shift = Number.isFinite(yOffset) ? yOffset / ratio : 0;
-    const upper = typeof CanvasUpperOverflow === "number" && CanvasUpperOverflow > 0 ? CanvasUpperOverflow : CANVAS_UPPER;
-    let srcY = upper - shift;
-    if (srcY < 0) srcY = 0;
-    if (srcY + srcH > source.height) srcY = Math.max(0, source.height - srcH);
+    if (!Player.Canvas) return null;
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, source.width);
-    canvas.height = Math.max(1, Math.round(srcH));
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return null;
-    ctx.drawImage(source, 0, srcY, source.width, srcH, 0, 0, canvas.width, canvas.height);
+    if (!paintCharacter(Player, canvas)) return null;
     cropToBody(canvas);
     return canvas;
 }
@@ -309,8 +293,10 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
             mark.nearHeight = seeded.near;
             mark.farHeight = seeded.far;
         }
-        const ends = heightEnds(mark, aspect);
-        if (ends && nearPortrait && farPortrait) {
+        const view = { ...mark, corners: mark.corners.map((point) => ({ ...point })) };
+        fitPerspective(view, aspect);
+        const ends = heightEnds(view, aspect);
+        if (ends && nearPortrait && farPortrait && mark.nearHeight != null && mark.farHeight != null) {
             placePortrait(nearPortrait, nearHandle, img, frame, ends.near.uv, mark.nearHeight);
             placePortrait(farPortrait, farHandle, img, frame, ends.far.uv, mark.farHeight);
         }
@@ -336,6 +322,8 @@ export function editCorners(url: string, initial: Partial<RoomMark> | undefined,
         const heights = mark.nearHeight != null && mark.farHeight != null
             ? orderBodyHeights(mark.nearHeight, mark.farHeight)
             : resolvedHeights(mark, aspect);
+        mark.nearHeight = heights.near;
+        mark.farHeight = heights.far;
         done({
             corners: copyPoints(mark.corners),
             pitch: mark.pitch,
