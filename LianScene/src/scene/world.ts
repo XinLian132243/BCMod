@@ -60,7 +60,7 @@ import { decomposeMatrix } from "../document/transform";
 import { modeOf } from "./modes";
 import { defaultTextLook, drawTextPlate, plateAspect, textKey } from "./textPlate";
 import { sceneModeOf } from "./modes";
-import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, writeTime } from "./shaderPlate";
+import { applyShaderParams, BACKDROP_RESERVED, bindingKey, ENV_RESERVED, ENV_VERTEX, ensureUv, OBJECT_RESERVED, OBJECT_VERTEX, shaderDecls, writeTime } from "./shaderPlate";
 import { BACKDROP_FRAGMENT, BASE_CAMERA_FAR, BODY_Y, FLOOR_D, pointInPoly, PORTRAIT_H, ROOM_FOCUS_Y, ROOM_RADIUS, buildRoomBox, cameraFarFor, cameraNearFor, cameraScaleOf, farBackdrop, filmBounds, filmFocus, filmFrame, filmWindow, floorGridWorld, gridEntrance, gridFootprint, gridShift, referenceCamera, referencePose, syncBackdrop, type BackdropLock, type FilmFrame, type RoomMark } from "./roomBox";
 import { PORTRAIT_CANVAS_H, PORTRAIT_CANVAS_W, portraitWorldSize } from "./portraitDraw";
 import { LEASH_RANGE, clampToLeash } from "../sync/leash";
@@ -1163,6 +1163,8 @@ export class SceneWorld {
         if (!draggingId && key !== this.builtKey) {
             this.builtKey = key;
             this.images.resetWaiters();
+            // 环境材质不会跟着房间重建拆掉。回调清掉后要重新挂上，否则图下完了窗户仍是白的。
+            this.envMapKey = "";
             const generation = ++this.loadGeneration;
             this.transform.detach();
             this.clearSky();
@@ -3114,9 +3116,27 @@ export class SceneWorld {
             this.envMesh.visible = true;
             this.envWatch = true;
         }
-        if (!this.envMaterial || mapKey === this.envMapKey) return;
-        this.envMapKey = mapKey;
-        this.attachParams(this.envMaterial, maps, ENV_RESERVED, raw);
+        if (!this.envMaterial) return;
+        if (mapKey !== this.envMapKey) {
+            this.envMapKey = mapKey;
+            this.attachParams(this.envMaterial, maps, ENV_RESERVED, raw);
+            return;
+        }
+        this.refreshEnvMaps(maps);
+    }
+
+    /** 图已经下好、但回调被清掉时，把环境采样器重新指到这张图。 */
+    private refreshEnvMaps(maps: ShaderParam[] | undefined): void {
+        if (!this.envMaterial) return;
+        for (const decl of shaderDecls(this.envSource, ENV_RESERVED)) {
+            if (decl.kind !== "sampler2D") continue;
+            const url = maps?.find((item) => item.name === decl.name)?.url?.trim() ?? "";
+            const texture = url ? this.images.current(url, decl.name) : null;
+            const slot = this.envMaterial.uniforms[decl.name];
+            if (!slot) continue;
+            const next = texture ?? this.images.white;
+            if (slot.value !== next) slot.value = next;
+        }
     }
 
     /** 把扫到的参数写进着色器。贴图没选或还没下到时用空白图，避免采样器落到角色立绘上。 */
