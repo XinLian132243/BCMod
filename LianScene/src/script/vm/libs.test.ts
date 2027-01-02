@@ -1393,6 +1393,31 @@ describe("你画我猜倒计时", () => {
         expect(host.p.slice(0, 2)).toEqual([1, 2]);
     });
 
+    it("作画和公布都能表态，同一轮只能发一次", () => {
+        resetRoom([[1, "甲"], [2, "乙"]]);
+        runUi(1, drawSource, "enter");
+        runUi(2, drawSource, "enter");
+        tickAll(drawSource, 2);
+        runUi(1, drawSource, "ready");
+        runUi(2, drawSource, "ready");
+        tickAll(drawSource, 4);
+        const host = () => room.clients.get(1)!.data.dgh as { s: string; ph: string; d: number };
+        expect(host().ph).toBe("d");
+        const guesser = (room.clients.get(1)!.data.dgh as { d?: number }).d === 1 ? 2 : 1;
+        runUi(guesser, drawSource, "doubt");
+        tickAll(drawSource, 2);
+        expect(said.some((line) => line.includes("表示疑惑"))).toBe(true);
+        runUi(guesser, drawSource, "like");
+        tickAll(drawSource, 2);
+        expect(said.filter((line) => line.includes("点了一个赞") || line.includes("表示疑惑")).length).toBe(1);
+        room.now += 91000;
+        tickAll(drawSource, 4);
+        expect(host().ph).toBe("v");
+        runUi(guesser, drawSource, "dislike");
+        tickAll(drawSource, 2);
+        expect(said.some((line) => line.includes("点了一个踩"))).toBe(false);
+    }, 30000);
+
     it("公布答案按时长参数结束，不沿用作画剩余时间", () => {
         resetRoom([[1, "甲"], [2, "乙"]]);
         runUi(1, drawSource, "enter");
@@ -1640,7 +1665,7 @@ describe("谁是卧底", () => {
         room.now += 9000;
         tickAll(ucSource, 4);
         expect(ucHost()!.x!.out ?? []).toContain(target);
-        expect(said.some((t) => t.includes("出局"))).toBe(true);
+        expect(said.some((t) => t.includes("被投出"))).toBe(true);
     }, 30000);
 
     // 还没轮到的人也能先打草稿，但点发送不算数。
@@ -1697,7 +1722,7 @@ describe("谁是卧底", () => {
         tickAll(ucSource, 4);
         // 若离房的正好是唯一卧底，本局会直接结束并回到大厅。
         if (ucHost()!.s === "p") expect(ucHost()!.x!.out ?? []).toContain(target);
-        else expect(said.some((t) => t.includes("出局") || t.includes("获胜"))).toBe(true);
+        else expect(said.some((t) => t.includes("被投出") || t.includes("获胜"))).toBe(true);
     }, 30000);
 
     // 第二轮不能重新发词：重发会把所有人的身份和词换掉。
@@ -1750,9 +1775,9 @@ describe("谁是卧底", () => {
         return drawn.value;
     }
 
-    function findNode(tree: unknown, id: string): { label?: string; text?: string; value?: string; disabled?: boolean; hidden?: boolean; pack?: string } | null {
-        const walk = (node: unknown): { label?: string; text?: string; value?: string; disabled?: boolean; hidden?: boolean; pack?: string } | null => {
-            const item = node as { id?: string; label?: string; text?: string; value?: string; disabled?: boolean; hidden?: boolean; pack?: string; children?: unknown[] };
+    function findNode(tree: unknown, id: string): { label?: string; text?: string; value?: string; color?: string; disabled?: boolean; hidden?: boolean; pack?: string } | null {
+        const walk = (node: unknown): { label?: string; text?: string; value?: string; color?: string; disabled?: boolean; hidden?: boolean; pack?: string } | null => {
+            const item = node as { id?: string; label?: string; text?: string; value?: string; color?: string; disabled?: boolean; hidden?: boolean; pack?: string; children?: unknown[] };
             if (!item || typeof item !== "object") return null;
             if (item.id === id) return item;
             for (const child of item.children ?? []) {
@@ -1815,6 +1840,38 @@ describe("谁是卧底", () => {
         expect(Object.values(roleMap())).toContain("blank");
     }, 30000);
 
+    it("白板出局后输入猜词能提交，不会提示先写词", () => {
+        const members = [1, 2, 3, 4];
+        enterLobby(members);
+        for (const m of members) {
+            runUi(m, ucSource, "blank");
+            runUi(m, ucSource, "guessRule");
+        }
+        tickAll(ucSource, 2);
+        readyAndDeal(members);
+        const blank = Number(Object.keys(roleMap()).find((id) => roleMap()[id] === "blank"));
+        expect(blank).toBeTruthy();
+        speakAll(members);
+        for (const m of members) {
+            if (m === blank) continue;
+            runUi(m, ucSource, "vt" + blank);
+            tickAll(ucSource, 1);
+        }
+        runUi(blank, ucSource, "vt" + (blank === 1 ? 2 : 1));
+        tickAll(ucSource, 4);
+        expect(ucHost()!.ph).toBe("t");
+        room.now += 9000;
+        tickAll(ucSource, 6);
+        expect(ucHost()!.ph).toBe("g");
+        const pair = room.clients.get(1)!.local.ucPair as { c?: string };
+        runUi(blank, ucSource, "guessDraft", String(pair.c || ""));
+        expect(room.clients.get(blank)!.local.ucGuessDraft).toBe(pair.c);
+        runUi(blank, ucSource, "guess");
+        tickAll(ucSource, 4);
+        expect(String(room.clients.get(blank)!.local.ucNote ?? "")).not.toContain("先写下");
+        expect(ucHost()!.s).toBe("l");
+    }, 30000);
+
     it("白板过半但翻盘未过半，开局关掉猜词", () => {
         const members = [1, 2, 3, 4];
         enterLobby(members);
@@ -1843,10 +1900,15 @@ describe("谁是卧底", () => {
         tickAll(ucSource, 2);
         const watchBtn = findNode(ucTree(5), "blank");
         expect(watchBtn?.disabled).toBe(true);
+        expect(watchBtn?.label).toBe("加入后投票");
         runUi(5, ucSource, "blank");
         tickAll(ucSource, 2);
         expect((room.clients.get(5)!.data.uc as { rb?: number } | undefined)?.rb ?? 0).toBe(0);
         expect(findNode(ucTree(1), "blank")?.label).toBe("已投 2/4");
+        runUi(5, ucSource, "enter");
+        tickAll(ucSource, 2);
+        expect(findNode(ucTree(5), "blank")?.disabled).toBe(false);
+        expect(findNode(ucTree(5), "blank")?.label).toBe("投票 2/5");
     }, 30000);
 
     it("投票按钮按会员号投票，点自己以外的人能记上票", () => {
@@ -1862,6 +1924,36 @@ describe("谁是卧底", () => {
         runUi(1, ucSource, "vt" + target);
         tickAll(ucSource, 3);
         expect(ucHost()!.x!.vt?.[1] ?? ucHost()!.x!.vt?.["1"]).toBe(target);
+    }, 30000);
+
+    it("公屏播角色发言、投票结果、比赛结果和表态", () => {
+        startGame([1, 2, 3]);
+        expect(said.some((line) => line.includes("轮开始") || line.includes("开始投票"))).toBe(false);
+        const speaker = ucHost()!.x!.sp!;
+        runUi(speaker, ucSource, "draft", "是一种饮料");
+        runUi(speaker, ucSource, "send");
+        tickAll(ucSource, 3);
+        expect(said.some((line) => line.includes("是一种饮料"))).toBe(true);
+        runUi(2, ucSource, "doubt");
+        tickAll(ucSource, 2);
+        expect(said.some((line) => line.includes("表示疑惑"))).toBe(true);
+        runUi(2, ucSource, "like");
+        tickAll(ucSource, 2);
+        expect(said.some((line) => line.includes("点了一个赞"))).toBe(false);
+        speakAll([1, 2, 3]);
+        const spy = Number(Object.keys(roleMap()).find((id) => roleMap()[id] === "spy"));
+        for (const m of [1, 2, 3]) {
+            if (m === spy) continue;
+            runUi(m, ucSource, "vt" + spy);
+            tickAll(ucSource, 1);
+        }
+        runUi(spy, ucSource, "vt" + (spy === 1 ? 2 : 1));
+        tickAll(ucSource, 4);
+        expect(said.some((line) => line.includes("被投出"))).toBe(true);
+        expect(said.some((line) => line.includes("开始投票"))).toBe(false);
+        room.now += 9000;
+        tickAll(ucSource, 6);
+        expect(said.some((line) => line.includes("获胜") && line.includes("胜利玩家"))).toBe(true);
     }, 30000);
 
     it("描述和投票时提示该做什么，离开在右下角", () => {
@@ -1880,6 +1972,27 @@ describe("谁是卧底", () => {
         expect(findNode(ucTree(1), "task")?.text).toMatch(/已投票，等待其他人/);
         expect(findNode(ucTree(1), "task")?.text).not.toMatch(/（\d+秒）/);
         expect(findNode(ucTree(2), "task")?.text).toMatch(/选出一名玩家作为卧底投出（\d+秒）/);
+        const last = ucHost()!.x!.od![ucHost()!.x!.od!.length - 1]!;
+        const seat = (ucHost()!.p ?? [1, 2, 3, 4, 5]).indexOf(last);
+        expect(findNode(ucTree(1), "seat" + seat)?.color).not.toBe("#e7b15a");
+    }, 30000);
+
+    it("局中加入的人没有词，也不会轮到发言", () => {
+        startGame([1, 2, 3, 4]);
+        addClient(5, "P5");
+        runUi(5, ucSource, "enter");
+        tickAll(ucSource, 4);
+        expect(ucHost()!.x!.od ?? []).not.toContain(5);
+        expect(room.clients.get(5)!.local.ucWord).toBeFalsy();
+        expect(room.clients.get(5)!.local.ucRole).toBeFalsy();
+        expect(findNode(ucTree(5), "word")?.hidden).toBe(true);
+        expect(findNode(ucTree(5), "task")?.text).toMatch(/下一局/);
+        expect(ucHost()!.x!.sp).not.toBe(5);
+        speakAll([1, 2, 3, 4]);
+        expect(ucHost()!.ph).toBe("v");
+        runUi(5, ucSource, "vt1");
+        tickAll(ucSource, 2);
+        expect(ucHost()!.x!.vt?.[5] ?? ucHost()!.x!.vt?.["5"]).toBeFalsy();
     }, 30000);
 
     it("唱票后先公布结果，结束时写出双方词语并能回大厅", () => {
@@ -1900,8 +2013,8 @@ describe("谁是卧底", () => {
         tickAll(ucSource, 6);
         expect(ucHost()!.s).toBe("l");
         const pair = room.clients.get(1)!.local.ucPair as { c?: string; s?: string };
-        expect(findNode(ucTree(1), "word")?.text).toContain("平民获胜");
-        expect(findNode(ucTree(1), "word")?.text).toContain("胜利玩家：");
+        expect(findNode(ucTree(1), "word")?.text).toMatch(/平民胜利：/);
+        expect(findNode(ucTree(1), "word")?.text).not.toContain("胜利玩家：");
         expect(findNode(ucTree(1), "word")?.text).toContain("平民词：" + pair.c);
         expect(findNode(ucTree(1), "word")?.text).toContain("卧底词：" + pair.s);
         const winners = [1, 2, 3].filter((m) => m !== spy).map((m) => "P" + m);
@@ -1910,13 +2023,15 @@ describe("谁是卧底", () => {
             expect(said.some((line) => line.includes("平民获胜") && line.includes("胜利玩家") && line.includes(name))).toBe(true);
         }
         expect(said.some((line) => line.includes("平民获胜") && line.includes("P" + spy))).toBe(false);
+        expect(findNode(ucTree(1), "revTip")?.text).toBe("回顾");
         const review = [];
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < 28; i++) {
             const row = findNode(ucTree(1), "rev" + i);
             if (row && !row.hidden && row.text) review.push(row.text);
         }
         expect(review.length).toBeGreaterThan(0);
         expect(review.some((line) => line.includes("平民 " + pair.c) || line.includes("卧底 " + pair.s) || line.includes("白板"))).toBe(true);
+        expect(review.some((line) => /第1轮投票：/.test(line) && line.includes("投") && /得票\d+被投出/.test(line))).toBe(true);
         expect(findNode(ucTree(2), "lobby")?.hidden).toBeFalsy();
         expect(findNode(ucTree(1), "status")?.text).toContain("本局结束");
         expect(findNode(ucTree(2), "status")?.text).toContain("本局结束");

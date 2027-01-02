@@ -60,6 +60,7 @@ function onUi(id, value) {
     if (id === "ready") return Party.ready();
     if (id === "like") return Match.vote(1);
     if (id === "dislike") return Match.vote(-1);
+    if (id === "doubt") return Match.vote(2);
     if (id === "board") return Draw.points(String(value || ""));
     if (id === "undo") return Draw.undo();
     if (id.indexOf("ink") === 0) return Draw.useColor(Number(id.slice(3)));
@@ -1140,10 +1141,11 @@ const Match = {
     vote(dir) {
         const game = this.host();
         const mine = Store.mine(Content.key);
-        if (!game || !mine || game.s !== "v" || !this.inPlay(game) || mine.vt || game.d === Room.me()) return;
+        if (!game || !mine || (game.s !== "d" && game.s !== "v") || !this.inPlay(game) || mine.vt || game.d === Room.me()) return;
         Party.patch({ vt: dir });
-        if (dir > 0) Room.say("👍 " + Room.nameOf(Room.me()) + " 点了一个赞");
-        else Room.say("👎 " + Room.nameOf(Room.me()) + " 点了一个踩");
+        if (dir === 1) Room.say("👍 " + Room.nameOf(Room.me()) + " 点了一个赞");
+        else if (dir === -1) Room.say("👎 " + Room.nameOf(Room.me()) + " 点了一个踩");
+        else Room.say("❓ " + Room.nameOf(Room.me()) + " 表示疑惑");
     },
 };
 
@@ -1210,8 +1212,9 @@ const Ui = {
                 { type: "row", gap: 6, wrap: true, grow: 0, children: [
                     { type: "button", id: "enter", label: "加入", hidden: seated },
                     { type: "button", id: "ready", label: mine && mine.rd ? "取消准备" : "准备", hidden: game.s !== "l" || !seated },
-                    { type: "button", id: "like", label: "👍 点赞", hidden: !(game.s === "v" && inPlay && mine && !mine.vt && !drawer) },
-                    { type: "button", id: "dislike", label: "👎 点踩", hidden: !(game.s === "v" && inPlay && mine && !mine.vt && !drawer) },
+                    { type: "button", id: "like", label: "👍 点赞", hidden: !((game.s === "d" || game.s === "v") && inPlay && mine && !mine.vt && !drawer) },
+                    { type: "button", id: "dislike", label: "👎 点踩", hidden: !((game.s === "d" || game.s === "v") && inPlay && mine && !mine.vt && !drawer) },
+                    { type: "button", id: "doubt", label: "❓ 疑惑", hidden: !((game.s === "d" || game.s === "v") && inPlay && mine && !mine.vt && !drawer) },
                     // 退出这一席转为观战，窗口留着，之后可以再点加入。
                     { type: "button", id: "sit", label: "离开", hidden: !seated },
                 ]},

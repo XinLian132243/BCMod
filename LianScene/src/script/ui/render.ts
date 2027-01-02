@@ -134,7 +134,7 @@ function buildNode(live: LiveWindow, node: UiNode, paint: UiPaint): HTMLElement 
         button.dataset.id = node.id ?? "";
         button.textContent = node.label ?? node.text ?? "";
         button.addEventListener("pointerup", (event) => {
-            if (event.button !== 0) return;
+            if (event.button !== 0 || button.disabled) return;
             event.preventDefault();
             event.stopPropagation();
             commitFocusedInput(live, paint);

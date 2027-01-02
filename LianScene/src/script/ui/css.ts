@@ -73,7 +73,7 @@ export function ensureStyle(): void {
 .lsu-btn{min-height:${tap}px;font:inherit;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 :where(.lsu-btn){padding:6px 10px;border:1px solid rgba(255,255,255,.18);border-radius:7px;background:transparent;color:inherit}
 @media (hover:hover){:where(.lsu-btn:hover){background:rgba(255,255,255,.06)}}
-.lsu-btn:disabled{opacity:.55;cursor:default;color:#9a958c}
+.lsu-btn:disabled{opacity:.4;cursor:default;color:#9a958c;pointer-events:none}
 .lsu-input,.lsu-slider{width:100%;min-height:${tap}px}
 .lsu-row>.lsu-input{width:auto;flex:1 1 120px;min-width:0}
 .lsu-input{border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:6px 8px;background:#070709;color:#f7f4ee;font:inherit}
